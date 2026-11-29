@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -11,8 +11,12 @@ type ContatoWhatsapp = { jid: string; nome: string | null; telefone: string | nu
 
 export function NovaConversaModal({
   departamentos,
+  gatilho,
 }: {
   departamentos: { id: string; nome: string }[];
+  // Botão que abre o modal — o "+" do cabeçalho da lista de conversas, no
+  // padrão do Digisac. Sem ele, cai no botão antigo "+ Nova conversa".
+  gatilho?: (abrir: () => void) => ReactNode;
 }) {
   const router = useRouter();
   const [aberto, setAberto] = useState(false);
@@ -84,6 +88,7 @@ export function NovaConversaModal({
   }
 
   if (!aberto) {
+    if (gatilho) return <>{gatilho(() => setAberto(true))}</>;
     return (
       <Button size="md" onClick={() => setAberto(true)}>
         + Nova conversa

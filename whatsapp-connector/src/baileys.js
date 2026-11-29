@@ -652,7 +652,7 @@ async function iniciarConexao() {
   return socket;
 }
 
-async function enviarMensagem({ jid, telefone, corpo }) {
+async function enviarMensagem({ jid, telefone, corpo, conteudo }) {
   if (!socketAtual) {
     throw new Error("Conexão do WhatsApp ainda não está pronta.");
   }
@@ -662,7 +662,9 @@ async function enviarMensagem({ jid, telefone, corpo }) {
   const destino = jid || `${digitosTelefone(telefone)}@s.whatsapp.net`;
 
   try {
-    const resultado = await socketAtual.sendMessage(destino, { text: corpo });
+    // `conteudo` vem pronto de midia.js quando é imagem/vídeo/documento/
+    // áudio; sem ele é texto puro, como sempre foi.
+    const resultado = await socketAtual.sendMessage(destino, conteudo || { text: corpo });
     const id = resultado?.key?.id ?? null;
     if (id) {
       idsEnviadosPorNos.add(id);
