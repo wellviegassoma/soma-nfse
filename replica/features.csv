@@ -1,0 +1,54 @@
+feature,area,priority,original,clone,notes
+Conexão WhatsApp pareada por QR com status visível,conexões,must,yes,yes,/atendimento/conexoes; hoje em PAREANDO
+Alerta quando a conexão cai,conexões,must,yes,no,Digisac mostra aviso "desconectadas involuntariamente"; SOMA não avisa ninguém
+Mais de uma conexão (principal + backup),conexões,should,yes,partial,schema aceita várias; cada uma exige um processo do connector
+Abas Minhas / Fila / Todas com contadores,chat,must,yes,yes,
+Posição na fila (#N) e contador de não lidas por conversa,chat,must,yes,yes,visual do Digisac copiado
+Busca de conversa por nome ou número,chat,must,yes,partial,busca só na agenda da Nova conversa; falta na lista
+Filtros avançados da lista (departamento / atendente / conexão),chat,should,yes,no,
+Grupos de WhatsApp como conversa com autor de cada mensagem,chat,must,yes,partial,grupo vira contato e o autor vai no texto (*Fulano:*); ver docs/atendimento-v2.md
+Mensagens enviadas pelo celular aparecem no chat,chat,must,yes,yes,marcadas como "Enviado pelo celular"
+Responder (assume o chamado),chat,must,yes,yes,
+Nome do atendente no topo da mensagem,chat,must,yes,yes,assinatura *Nome:* (Digisac: ligado para todos)
+Nota interna (comentário),chat,must,yes,yes,
+Enviar foto / vídeo / documento (botão + / colar print / arrastar),chat,must,yes,partial,publicado em 29/11; teste com SOMA Backup pendente
+Gravar e enviar áudio como mensagem de voz,chat,must,yes,partial,publicado em 29/11; teste pendente; depende do ffmpeg na Railway
+Receber e ver mídia (foto / áudio / vídeo / documento),chat,must,yes,yes,arquivos guardados no Vercel Blob
+Status de entrega e leitura (ticks),chat,should,yes,no,schema tem ENTREGUE/LIDA mas o connector não grava
+Responder citando uma mensagem,chat,should,yes,no,
+Reações,chat,could,yes,no,ignoradas na entrada
+Mensagem apagada ou editada refletida no chat,chat,could,yes,no,
+Encaminhar mensagem,chat,could,yes,no,
+Busca dentro da conversa,chat,should,yes,no,
+Emoji no compositor,chat,could,yes,partial,
+Histórico do contato (chamados anteriores na conversa),chat,should,yes,no,
+Transferir para departamento ou atendente com comentário obrigatório,chamados,must,yes,yes,
+Notificação de transferência,chamados,must,yes,partial,vira mensagem de sistema na conversa; sem aviso ao destinatário
+Fechar chamado,chamados,must,yes,yes,
+Assunto e resumo ao fechar,chamados,could,yes,yes,no Digisac não são obrigatórios e há 0 assuntos cadastrados
+Protocolo por chamado,chamados,must,yes,yes,AAAA-NNNNNN
+Iniciar conversa com contato ou grupo,chamados,must,yes,yes,Nova conversa pela agenda sincronizada
+Chamado inativo por 30 min (regra de inatividade),chamados,should,yes,no,configurado no Digisac; efeito exato a confirmar com a equipe
+Som e aviso de nova mensagem,notificações,must,yes,partial,beep no inbox aberto; sem notificação do navegador
+Notificação por departamento e de abertura de chamado,notificações,should,yes,no,ligadas no Digisac
+Presença do operador (online / ausente após 5 min),equipe,should,yes,no,configurado no Digisac
+Departamentos com membros,equipe,must,yes,partial,tabelas existem; sem tela (só Supabase Studio)
+Usuários e cargos,equipe,must,yes,yes,usa usuários e permissões do SOMA Gestão (papel ANALISTA_ATENDIMENTO)
+Lista de contatos (1.894) com busca,contatos,must,yes,partial,agenda sincronizada só no modal de Nova conversa
+Importar contatos por CSV,contatos,could,yes,no,
+Criar grupo de WhatsApp pelo sistema,contatos,could,yes,no,
+Ligação contato/grupo → empresa cliente,contatos,must,partial,partial,SOMA já liga grupo Digisac → empresa (GruposWhatsappForm); no inbox próprio o auto-match por telefone ficou em 0
+Painel Agora (quem atende o quê),supervisão,must,yes,no,usado pela equipe (confirmado em 29/11); print S12
+Histórico de chamados,supervisão,must,yes,no,usado pela equipe (confirmado em 29/11)
+Estatísticas de atendimento (tempos e volume),supervisão,must,yes,no,usado pela equipe (confirmado em 29/11)
+API e webhook para automações do SOMA,integrações,must,yes,no,7 automações usam lib/digisac/client.ts: pedido de nota / extratos / régua / legalização / Newton / Serena / grupos por empresa
+Respostas rápidas,produtividade,could,yes,no,0 cadastradas no Digisac (não usado)
+Tags,produtividade,could,yes,no,0 cadastradas (não usado)
+Agendamento de mensagem,produtividade,could,yes,no,0 cadastrados (não usado)
+Robôs por fluxograma,automação,could,yes,no,0 cadastrados (não usado)
+Horário de atendimento e feriados,automação,could,yes,no,0 feriados; tabela de horário não lida
+Avaliação (CSAT),supervisão,could,yes,no,uso não confirmado
+Kanban / Pessoas / Organizações / Funil,crm,could,yes,skip,não usados
+Campos personalizados / Mensagens interativas / Termos de aceite,outros,could,yes,skip,não usados
+Outros canais (Instagram / Facebook / Telegram / e-mail / SMS / Webchat / Reclame Aqui),canais,could,yes,skip,a SOMA só usa WhatsApp
+IA por crédito do Digisac,ia,could,yes,skip,o SOMA tem IA própria
