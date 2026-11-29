@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { Inter } from "next/font/google";
-import { ArrowLeft, MessageCircleMore, Tablet } from "lucide-react";
+import { ArrowLeft, History, MessageCircleMore, Tablet } from "lucide-react";
 import { requireAtendimentoAccess } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 
@@ -32,6 +32,9 @@ export default async function AtendimentoLayout({
         <nav className="ml-auto flex items-center">
           <IconeBarra href="/atendimento" rotulo="Chat">
             <MessageCircleMore size={20} />
+          </IconeBarra>
+          <IconeBarra href="/atendimento/historico" rotulo="Histórico de chamados">
+            <History size={20} />
           </IconeBarra>
           <IconeBarra href="/atendimento/conexoes" rotulo="Conexões" contador={desconectadas ?? 0}>
             <Tablet size={20} />
