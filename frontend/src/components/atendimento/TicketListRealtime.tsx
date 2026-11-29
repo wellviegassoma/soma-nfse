@@ -99,7 +99,7 @@ export function TicketListRealtime({
   }, [busca, tickets]);
 
   return (
-    <div className="flex h-full flex-col border-r border-at-border bg-white">
+    <div className="flex h-full min-h-0 flex-col border-r border-at-border bg-white">
       <div className="flex h-14 shrink-0 items-center gap-3 border-b border-at-border p-2 pl-5">
         <h5 className="flex-1 text-[14px] font-semibold leading-[17.5px] text-at-text">Conversas</h5>
         <NovaConversaModal
@@ -152,7 +152,7 @@ export function TicketListRealtime({
         })}
       </div>
 
-      <div className="flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {visiveis.length === 0 && (
           <p className="px-4 py-6 text-center text-[14px] text-at-text-muted">
             {busca ? "Nenhuma conversa encontrada." : "Nenhuma conversa aqui."}

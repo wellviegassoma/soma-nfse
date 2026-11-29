@@ -58,7 +58,7 @@ export async function InboxShell({
   const tickets = (data ?? []) as unknown as TicketResumo[];
 
   return (
-    <div className="grid h-full grid-cols-[320px_1fr]">
+    <div className="grid h-full grid-cols-[320px_1fr] grid-rows-[minmax(0,1fr)] overflow-hidden">
       <TicketListRealtime
         tickets={tickets}
         aba={aba}

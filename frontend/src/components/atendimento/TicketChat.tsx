@@ -251,7 +251,7 @@ export function TicketChat({
 
         {/* Área de mensagens */}
         <div
-          className="flex-1 overflow-y-auto px-[75px] py-4"
+          className="min-h-0 flex-1 overflow-y-auto px-[75px] py-4"
           style={{
             backgroundColor: "#EFEFEF",
             backgroundImage: "radial-gradient(rgba(82,101,140,0.07) 1.2px, transparent 1.2px)",
