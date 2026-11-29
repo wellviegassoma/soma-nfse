@@ -3,6 +3,7 @@ require("dotenv").config();
 const express = require("express");
 const { exigirTokenInterno } = require("./auth");
 const { iniciarConexao, enviarMensagem, encerrarConexao } = require("./baileys");
+const { montarConteudoMidia } = require("./midia");
 
 const app = express();
 app.use(express.json());
@@ -23,6 +24,27 @@ app.post("/enviar", exigirTokenInterno, async (req, res) => {
   } catch (err) {
     console.error("Falha ao enviar mensagem:", err.message);
     res.status(502).json({ error: err.message || "Falha ao enviar mensagem." });
+  }
+});
+
+// Mídia mandada pelo inbox (anexo ou áudio gravado). O frontend já subiu o
+// arquivo pro Blob e manda só o pathname — ver
+// frontend/src/app/api/atendimento/mensagens/midia/route.ts.
+const TIPOS_MIDIA = new Set(["image", "video", "audio", "document"]);
+
+app.post("/enviar-midia", exigirTokenInterno, async (req, res) => {
+  const { jid, telefone, pathname, tipo, legenda, nome_arquivo: nomeArquivo, gravado } = req.body || {};
+  if (!(jid || telefone) || !pathname || !TIPOS_MIDIA.has(tipo)) {
+    return res.status(400).json({ error: "Informe jid ou telefone, pathname e tipo (image, video, audio, document)." });
+  }
+
+  try {
+    const conteudo = await montarConteudoMidia({ pathname, tipo, legenda, nomeArquivo, gravado: gravado === true });
+    const whatsappMessageId = await enviarMensagem({ jid, telefone, conteudo });
+    res.json({ whatsapp_message_id: whatsappMessageId });
+  } catch (err) {
+    console.error("Falha ao enviar mídia:", err.message);
+    res.status(502).json({ error: err.message || "Falha ao enviar mídia." });
   }
 });
 
