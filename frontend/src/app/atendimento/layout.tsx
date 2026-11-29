@@ -1,8 +1,9 @@
 import Image from "next/image";
 import Link from "next/link";
 import { Inter } from "next/font/google";
-import { ArrowLeft, ChartColumn, History, MessageCircleMore, Tablet } from "lucide-react";
-import { requireAtendimentoAccess } from "@/lib/auth";
+import { ArrowLeft, ChartColumn, History, MessageCircleMore, Radio, Tablet } from "lucide-react";
+import { requireAtendimentoAccess, requireUser } from "@/lib/auth";
+import { AtendimentoPresenca } from "@/components/atendimento/AtendimentoPresenca";
 import { createClient } from "@/lib/supabase/server";
 
 // Visual do módulo copiado das medidas do Digisac (docs/atendimento-visual.md),
@@ -14,6 +15,7 @@ export default async function AtendimentoLayout({
   children,
 }: LayoutProps<"/atendimento">) {
   await requireAtendimentoAccess();
+  const user = await requireUser();
 
   const supabase = await createClient();
   const { count: desconectadas } = await supabase
@@ -33,6 +35,9 @@ export default async function AtendimentoLayout({
           <IconeBarra href="/atendimento" rotulo="Chat">
             <MessageCircleMore size={20} />
           </IconeBarra>
+          <IconeBarra href="/atendimento/agora" rotulo="Agora">
+            <Radio size={20} />
+          </IconeBarra>
           <IconeBarra href="/atendimento/historico" rotulo="Histórico de chamados">
             <History size={20} />
           </IconeBarra>
@@ -48,6 +53,7 @@ export default async function AtendimentoLayout({
         </nav>
       </header>
       <div className="min-h-0 flex-1">{children}</div>
+      <AtendimentoPresenca userId={user.id} />
     </div>
   );
 }
