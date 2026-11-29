@@ -17,6 +17,7 @@ export type TicketResumo = {
     nome: string | null;
     telefone: string;
     company_id: string | null;
+    avatar_url?: string | null;
   } | null;
   departamento: { nome: string } | null;
   atendente: { full_name: string | null } | null;
@@ -34,7 +35,13 @@ export type TicketDetalhe = {
     telefone: string;
     company_id: string | null;
     company: { id: string; legal_name: string; trade_name: string | null; codigo_cliente: string | null } | null;
+    avatar_url?: string | null;
+    conexao?: { nome: string } | null;
   } | null;
+  // Joins usados só no cabeçalho da conversa (chips de conexão,
+  // departamento e atendente, como no Digisac).
+  departamento?: { nome: string } | null;
+  atendente?: { full_name: string | null } | null;
 };
 
 export type Mensagem = {

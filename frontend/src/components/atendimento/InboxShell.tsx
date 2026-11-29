@@ -19,36 +19,41 @@ export async function InboxShell({
   let query = supabase
     .from("atendimento_tickets")
     .select(
-      "id, protocolo, status, departamento_id, atendente_id, aberto_em, ultima_mensagem_em, ultima_mensagem_preview, ultima_mensagem_remetente_tipo, nao_lida, contato:atendimento_contatos(id, nome, telefone, company_id), departamento:atendimento_departamentos(nome), atendente:profiles(full_name)",
+      "id, protocolo, status, departamento_id, atendente_id, aberto_em, ultima_mensagem_em, ultima_mensagem_preview, ultima_mensagem_remetente_tipo, nao_lida, contato:atendimento_contatos(id, nome, telefone, company_id, avatar_url), departamento:atendimento_departamentos(nome), atendente:profiles(full_name)",
     )
-    .order("ultima_mensagem_em", { ascending: false, nullsFirst: false })
-    .order("aberto_em", { ascending: false })
     .limit(100);
 
   if (aba === "fila") {
-    query = query.eq("status", "FILA");
-  } else if (aba === "minhas") {
-    query = query.eq("atendente_id", user.id).eq("status", "ABERTO");
+    // Igual ao Digisac: a fila mostra por ordem de chegada (quem espera há
+    // mais tempo no topo) e numera a posição (#1, #2...). Mensagem nova não
+    // muda a ordem.
+    query = query.eq("status", "FILA").order("aberto_em", { ascending: true });
+  } else {
+    if (aba === "minhas") {
+      query = query.eq("atendente_id", user.id).eq("status", "ABERTO");
+    }
+    // aba === "todas": sem filtro extra.
+    query = query
+      .order("ultima_mensagem_em", { ascending: false, nullsFirst: false })
+      .order("aberto_em", { ascending: false });
   }
-  // aba === "todas": sem filtro extra.
 
-  // Contador de não lida por aba — independente da aba selecionada, pra
-  // mostrar nas três pílulas ao mesmo tempo (mesmo padrão visual do
-  // Digisac usado como referência).
-  const [{ data, error }, { count: naoLidasFila }, { count: naoLidasMinhas }] = await Promise.all([
-    query,
-    supabase
-      .from("atendimento_tickets")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "FILA")
-      .eq("nao_lida", true),
-    supabase
-      .from("atendimento_tickets")
-      .select("id", { count: "exact", head: true })
-      .eq("atendente_id", user.id)
-      .eq("status", "ABERTO")
-      .eq("nao_lida", true),
-  ]);
+  // "Minhas (5)" e "Fila (5)" no Digisac contam chamados, não mensagens não
+  // lidas — as duas contagens saem independentes da aba selecionada.
+  const [{ data, error }, { count: totalFila }, { count: totalMinhas }, { data: departamentos }] =
+    await Promise.all([
+      query,
+      supabase
+        .from("atendimento_tickets")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "FILA"),
+      supabase
+        .from("atendimento_tickets")
+        .select("id", { count: "exact", head: true })
+        .eq("atendente_id", user.id)
+        .eq("status", "ABERTO"),
+      supabase.from("atendimento_departamentos").select("id, nome").eq("ativo", true).order("nome"),
+    ]);
   if (error) throw error;
   const tickets = (data ?? []) as unknown as TicketResumo[];
 
@@ -58,8 +63,9 @@ export async function InboxShell({
         tickets={tickets}
         aba={aba}
         selectedTicketId={selectedTicketId}
-        naoLidasFila={naoLidasFila ?? 0}
-        naoLidasMinhas={naoLidasMinhas ?? 0}
+        totalFila={totalFila ?? 0}
+        totalMinhas={totalMinhas ?? 0}
+        departamentos={departamentos ?? []}
       />
       <div className="flex min-w-0 flex-col overflow-hidden">{children}</div>
     </div>

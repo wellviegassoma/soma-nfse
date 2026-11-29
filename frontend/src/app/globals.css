@@ -57,3 +57,66 @@ body {
   color: var(--foreground);
   font-feature-settings: "cv11", "ss01";
 }
+
+/* Módulo Atendimento — cores medidas no Digisac em 28/11/2026 (ver docs/atendimento-visual.md).
+   Prefixo at- para não mexer no resto do SOMA Gestão: bg-at-nav-bg, text-at-text-muted, rounded-at-card... */
+@theme {
+  --color-at-nav-bg: #52658C;
+  --color-at-primary: #324B7D;
+  --color-at-primary-fg: #F7F8F8;
+  --color-at-accent: #3C66B9;
+  --color-at-check: #365497;
+  --color-at-page-bg: #F9FBFF;
+  --color-at-text: #24272D;
+  --color-at-text-strong: #1D1F24;
+  --color-at-text-muted: #586171;
+  --color-at-text-th: #3E444E;
+  --color-at-modal-title: #212E4A;
+  --color-at-border: #D7DBE0;
+  --color-at-border-input: #B4BBC5;
+  --color-at-checkbox-border: #6E7A89;
+  --color-at-pill-active-bg: #E1EDF8;
+  --color-at-pill-active-border: #5A92D7;
+  --color-at-avatar-fallback: #CADFF3;
+  --color-at-badge-count: #DC3545;
+  --color-at-tag-new: #D62D24;
+  --color-at-tag-new-2: #DB2727;
+  --color-at-online: #24CE46;
+  --color-at-status-ok: #6EE566;
+  --color-at-status-bad: #F77272;
+  --color-at-warn-bg: #FCF9C5;
+  --color-at-tooltip-bg: #353535;
+  /* conversa (geração legada do Digisac) */
+  --color-at-chat-bg: #EFEFEF;
+  --color-at-bubble-in-border: #D2D5DB;
+  --color-at-bubble-out: #DCF8C6;
+  --color-at-quote-bg: #F2F2F2;
+  --color-at-quote-border: #D9D9D9;
+  --color-at-system-bg: #DCE0E8;
+  --color-at-system-border: #CFD4DF;
+  --color-at-system-text: #2B3549;
+  --color-at-date-chip: #95A7CC;
+  --color-at-composer-bg: #F3F5FC;
+  --color-at-chat-text: #212529;
+  --color-at-chip-connection: #34AF23;
+  --color-at-chip-department: #515151;
+  --color-at-btn-legacy-secondary: #95A7CC;
+  --color-at-btn-legacy-primary: #52658C;
+  --color-at-alert-warn: #EEA236;
+  --color-at-side-label: #3C4965;
+  --color-at-field-disabled: #EDEEF1;
+  --color-at-placeholder: #6E7A89;
+  --color-at-tick-read: #4FC3F7;
+  --color-at-reaction-bg: #E9FFE5;
+  --color-at-chip-attendant: #6C757D;
+  --color-at-icon-header: #6E7A89;
+  --color-at-close-ticket: #DC143C;
+  --color-at-audio-control: #586171;
+  --color-at-note-bg: #FFFF7F;
+  --color-at-deleted-text: #222222;
+  --color-at-overlay: rgb(0 0 0 / .5);
+  --shadow-at-menu: 0 4px 8px rgb(166 184 230 / .32);
+  --radius-at-card: 16px;
+  --radius-at-checkbox: 4px;
+  --container-at-page: 1232px;
+}
