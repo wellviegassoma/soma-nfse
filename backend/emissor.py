@@ -47,6 +47,19 @@ def agora_brasilia() -> datetime:
     return datetime.now(_FUSO_BRASILIA)
 
 
+# O relógio do Sefin Nacional às vezes anda atrás do nosso: em 30/11/2026
+# quatro DPS seguidas voltaram com E0008 com dhEmi só ~2 s antes de
+# gravarmos. Folga de 2 min no dhEmi, sem passar da meia-noite (dCompet
+# do dia não pode ficar depois da data de emissão).
+_FOLGA_DH_EMI = timedelta(minutes=2)
+
+
+def dh_emissao_dps() -> datetime:
+    agora = agora_brasilia()
+    meia_noite = agora.replace(hour=0, minute=0, second=0, microsecond=0)
+    return max(agora - _FOLGA_DH_EMI, meia_noite)
+
+
 def extrair_xml_da_resposta(resposta: dict) -> Optional[str]:
     """
     Extrai o XML da NFS-e de uma resposta do Sefin Nacional, que pode vir
@@ -163,7 +176,7 @@ def emitir_nota(
         codigo_municipio_emissor=prestador.codigo_municipio_ibge,
         serie=prestador.serie_dps or "00001",
         numero_dps=numero_dps,
-        data_emissao=agora_brasilia(),
+        data_emissao=dh_emissao_dps(),
         data_competencia=data_competencia or agora_brasilia().date(),
         prestador=db.DadosPrestador(
             cnpj=prestador.cnpj,
