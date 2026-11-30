@@ -530,7 +530,15 @@ export function EmitirNotaForm({
         )}
 
         <Field label="Descrição" htmlFor="description">
-          <Input id="description" value={description} onChange={(e) => setDescription(e.target.value)} />
+          {/* Várias linhas e cresce com o texto: descrição longa aparece toda,
+              sem rolar para o lado (pedido da equipe, 30/11/2026). */}
+          <textarea
+            id="description"
+            rows={3}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            className="field-sizing-content min-h-24 max-h-80 w-full resize-y rounded-lg border border-border bg-surface px-3.5 py-2.5 text-[15px] leading-snug text-foreground placeholder:text-foreground/40 outline-none transition-shadow focus:border-brand focus:ring-4 focus:ring-brand/15"
+          />
         </Field>
 
         {selectedService && selectedCustomer && (
