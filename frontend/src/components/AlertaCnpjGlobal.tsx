@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { formatarCnpj } from "@/lib/formatters";
+import { alertaCnpjAtivo } from "@/lib/situacao-cnpj-alerta";
 
 // Faixa vermelha fixa em todas as telas do painel (pedido de 19/11/2026):
 // empresa ativa no SOMA cujo CNPJ não está ATIVA na Receita (inapta,
@@ -11,13 +12,16 @@ export async function AlertaCnpjGlobal() {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("cnpj_situacoes")
-    .select("company_id, situacao, data_situacao, motivo, companies!inner(legal_name, trade_name, codigo_cliente, cnpj, ativa)")
+    .select(
+      "company_id, situacao, data_situacao, motivo, alerta_dispensado_situacao, alerta_dispensado_data, companies!inner(legal_name, trade_name, codigo_cliente, cnpj, ativa)",
+    )
     .eq("ok", true)
     .neq("situacao", "ATIVA")
     .eq("companies.ativa", true);
-  if (error || !data?.length) return null;
+  const comAlerta = (data ?? []).filter(alertaCnpjAtivo);
+  if (error || !comAlerta.length) return null;
 
-  const itens = data.map((x) => {
+  const itens = comAlerta.map((x) => {
     const c = (Array.isArray(x.companies) ? x.companies[0] : x.companies) as {
       legal_name: string;
       trade_name: string | null;

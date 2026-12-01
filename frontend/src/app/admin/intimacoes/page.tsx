@@ -10,6 +10,8 @@ import { decodificarEntidades, ehIntimacao, ORIGEM, STATUS_LABEL, type StatusTra
 import { empresasParaLer } from "@/lib/caixa-postal";
 import { TratamentoMensagem } from "./TratamentoMensagem";
 import { ConteudoMensagem } from "./ConteudoMensagem";
+import { DispensarAlertaCnpj } from "./DispensarAlertaCnpj";
+import { alertaCnpjAtivo, CAMPOS_ALERTA_CNPJ } from "@/lib/situacao-cnpj-alerta";
 import { LerCaixaPostalButton } from "./LerCaixaPostalButton";
 import { buscarTudoPaginado } from "@/lib/supabase/paginacao";
 
@@ -106,7 +108,7 @@ export default async function IntimacoesPage({ searchParams }: PageProps<"/admin
   ]);
   const { data: situacoesForaDeAtiva } = await supabase
     .from("cnpj_situacoes")
-    .select("company_id, situacao, data_situacao, motivo, situacao_anterior, mudou_em, verificado_em")
+    .select(CAMPOS_ALERTA_CNPJ)
     .eq("ok", true)
     .neq("situacao", "ATIVA");
   const [{ data: mensagensBrutas, error: erroMsgs }, empresas, { data: leituras }, { data: contagens }, { data: globais }] =
@@ -245,7 +247,9 @@ export default async function IntimacoesPage({ searchParams }: PageProps<"/admin
 
       {(() => {
         // Empresa ativa no SOMA que não está ATIVA na Receita: alerta máximo.
-        const fora = (situacoesForaDeAtiva ?? []).filter((x) => nomeEmpresa.has(x.company_id as string));
+        const fora = (situacoesForaDeAtiva ?? []).filter(
+          (x) => nomeEmpresa.has(x.company_id as string) && alertaCnpjAtivo(x),
+        );
         if (!fora.length) return null;
         return (
           <div className="rounded-xl border-2 border-danger bg-danger p-4 text-white shadow-lg">
@@ -267,6 +271,7 @@ export default async function IntimacoesPage({ searchParams }: PageProps<"/admin
                   {x.data_situacao && <span className="text-xs">desde {dataSemHora(x.data_situacao as string)}</span>}
                   {x.motivo && <span className="text-xs">· {x.motivo}</span>}
                   {x.situacao_anterior && <span className="text-xs">· era {x.situacao_anterior}</span>}
+                  <DispensarAlertaCnpj companyId={x.company_id as string} />
                 </li>
               ))}
             </ul>
