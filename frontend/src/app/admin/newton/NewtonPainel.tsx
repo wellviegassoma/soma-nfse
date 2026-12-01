@@ -76,9 +76,14 @@ export function NewtonPainel({
     for (const n of l.equiparacao.notas) escolha[n.id] = n.sugestao === "DUVIDA" ? n.marcada : n.sugestao === "SIM";
     setEquip({ l, escolha, duvida: l.equiparacao.duvidaPadrao == null ? "" : l.equiparacao.duvidaPadrao ? "SIM" : "NAO" });
   };
+  // Na revisão entram as notas do mês que está sendo fechado; mês anterior do
+  // trimestre só se ainda estiver pendente (dúvida ou marcação ≠ sugestão) —
+  // o resto já foi revisado no fechamento dele e segue valendo no cálculo.
+  const notasDaRevisao = (eq: NonNullable<LinhaNewton["equiparacao"]>) =>
+    eq.notas.filter((n) => n.competencia === competencia || n.sugestao === "DUVIDA" || (n.sugestao === "SIM") !== n.marcada);
   const salvarEquiparacao = () => {
     if (!equip?.l.equiparacao) return;
-    const itens = equip.l.equiparacao.notas.map((n) => ({ notaId: n.id, hospitalar: !!equip.escolha[n.id] }));
+    const itens = notasDaRevisao(equip.l.equiparacao).map((n) => ({ notaId: n.id, hospitalar: !!equip.escolha[n.id] }));
     iniciar(async () => {
       const r = await aplicarEquiparacaoAction({ companyId: equip.l.id, itens, duvidaPadrao: equip.duvida === "" ? null : equip.duvida === "SIM" });
       setMsg("error" in r ? { erro: r.error } : { ok: r.mensagem });
@@ -714,7 +719,7 @@ export function NewtonPainel({
           <div className="mt-8 w-full max-w-4xl rounded-xl bg-background p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
             <h2 className="mb-1 text-base font-semibold">Equiparação hospitalar — {equip.l.nome}</h2>
             <p className="mb-2 text-xs text-foreground/60">
-              Notas do trimestre até {rotuloCompetencia(competencia)} com a sugestão do Newton (regra + o que a equipe já decidiu). Marcado = 8% IRPJ / 12% CSLL. Ao salvar, cada decisão vale para as próximas notas com a mesma descrição.
+              Notas de {rotuloCompetencia(competencia)} com a sugestão do Newton (meses anteriores do trimestre só aparecem se ainda estiverem pendentes) (regra + o que a equipe já decidiu). Marcado = 8% IRPJ / 12% CSLL. Ao salvar, cada decisão vale para as próximas notas com a mesma descrição.
             </p>
             {equip.l.equiparacao.naturezaImpede && (
               <div className="mb-2 rounded-lg bg-rose-50 px-3 py-1.5 text-xs text-rose-900">
@@ -723,9 +728,17 @@ export function NewtonPainel({
             )}
             <div className="mb-2 flex flex-wrap items-center gap-3 text-xs">
               <span>
-                Marcado: <strong>{brl(equip.l.equiparacao.notas.filter((n) => equip.escolha[n.id]).reduce((t, n) => t + n.valor, 0))}</strong> de{" "}
-                {brl(equip.l.equiparacao.notas.reduce((t, n) => t + n.valor, 0))}
+                Marcado: <strong>{brl(notasDaRevisao(equip.l.equiparacao).filter((n) => equip.escolha[n.id]).reduce((t, n) => t + n.valor, 0))}</strong> de{" "}
+                {brl(notasDaRevisao(equip.l.equiparacao).reduce((t, n) => t + n.valor, 0))}
               </span>
+              {(() => {
+                const revisadas = equip.l.equiparacao.notas.filter((n) => !notasDaRevisao(equip.l.equiparacao!).includes(n));
+                return revisadas.length ? (
+                  <span className="text-foreground/55">
+                    + {revisadas.length} nota(s) de mês anterior já revisada(s): {brl(revisadas.filter((n) => n.marcada).reduce((t, n) => t + n.valor, 0))} marcado — entram no trimestre como estão
+                  </span>
+                ) : null;
+              })()}
               <label className="flex items-center gap-1">
                 Descrição genérica (dúvida) nesta empresa:
                 <select value={equip.duvida} onChange={(e) => setEquip({ ...equip, duvida: e.target.value as "" | "SIM" | "NAO" })} className="h-7 rounded border border-border bg-surface px-1">
@@ -748,7 +761,14 @@ export function NewtonPainel({
                   </tr>
                 </thead>
                 <tbody>
-                  {equip.l.equiparacao.notas.map((n) => (
+                  {notasDaRevisao(equip.l.equiparacao).length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="px-2 py-4 text-center text-foreground/55">
+                        Nenhuma nota de {rotuloCompetencia(competencia)} para revisar.
+                      </td>
+                    </tr>
+                  )}
+                  {notasDaRevisao(equip.l.equiparacao).map((n) => (
                     <tr key={n.id} className={cn("border-t border-border", n.sugestao === "DUVIDA" && "bg-amber-50/60")}>
                       <td className="px-2 py-1">
                         <input type="checkbox" checked={!!equip.escolha[n.id]} onChange={(e) => setEquip({ ...equip, escolha: { ...equip.escolha, [n.id]: e.target.checked } })} />
