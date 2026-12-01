@@ -16,6 +16,7 @@ const TABS = [
   { href: "cofre-senhas", label: "Cofre de senhas" },
   { href: "fechamento", label: "Fechamento" },
   { href: "impostos", label: "Impostos" },
+  { href: "analise", label: "Análise" },
   { href: "fator-r", label: "Fator R" },
   { href: "rbt12", label: "RBT12" },
 ];
