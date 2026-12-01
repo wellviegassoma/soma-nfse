@@ -17,7 +17,18 @@ const serviceSchema = z.object({
   companyId: uuidLike,
   name: z.string().trim().min(2, "Informe o nome exibido ao cliente."),
   description: z.string().trim().optional(),
-  nationalTaxCode: z.string().trim().optional(),
+  // cTribNac tem 6 dígitos (item, subitem, desdobramento). "04.01" vira
+  // "040101" — com 4 dígitos a Sefin recusava a nota (E0310).
+  nationalTaxCode: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => {
+      const d = (v ?? "").replace(/\D/g, "");
+      if (!d) return undefined;
+      return d.length === 3 || d.length === 4 ? d.padStart(4, "0") + "01" : d;
+    })
+    .refine((v) => v === undefined || v.length === 6, "O código de tributação nacional tem 6 dígitos (ex.: 04.01.01)."),
   municipalTaxCode: z.string().trim().optional(),
   nbs: z.string().trim().min(1, "Informe o código NBS — obrigatório na NFS-e nacional."),
   issRate: z

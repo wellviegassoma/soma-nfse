@@ -263,6 +263,16 @@ def _somente_digitos(texto: str) -> str:
     return re.sub(r"\D", "", texto or "")
 
 
+def _codigo_trib_nac(codigo: str) -> str:
+    """cTribNac = item(2) + subitem(2) + desdobramento(2). Cadastro com só
+    item+subitem ("0401") virava "000401" no zfill e a Sefin recusava
+    (E0310): completa o desdobramento com "01" (o padrão da lista)."""
+    digitos = _somente_digitos(codigo)
+    if len(digitos) in (3, 4):
+        return digitos.zfill(4) + "01"
+    return digitos.zfill(6)
+
+
 def _tipo_inscricao_federal(documento: str) -> str:
     """1 = CPF, 2 = CNPJ — inferido pelo tamanho do documento (confirmado
     contra exemplo real: prestador CNPJ usa tipo '2')."""
@@ -497,7 +507,7 @@ def gerar_xml_dps(dados: DadosDPS) -> tuple[str, str]:
         "<serv>"
         f"<locPrest><cLocPrestacao>{codigo_municipio_prestacao}</cLocPrestacao></locPrest>"
         "<cServ>"
-        f"<cTribNac>{_somente_digitos(dados.servico.codigo_tributacao_nacional).zfill(6)}</cTribNac>"
+        f"<cTribNac>{_codigo_trib_nac(dados.servico.codigo_tributacao_nacional)}</cTribNac>"
         f"{ctrib_mun_xml}"
         f"<xDescServ>{_escapar(dados.servico.descricao)}</xDescServ>"
         + (f"<cNBS>{_escapar(dados.servico.codigo_nbs)}</cNBS>" if dados.servico.codigo_nbs else "")
