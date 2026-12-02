@@ -47,8 +47,10 @@ export default async function ProcessosPage(
   const statusFiltro = typeof searchParams.status === "string" ? searchParams.status : "";
   const dataInicioDe = typeof searchParams.dataInicioDe === "string" ? searchParams.dataInicioDe : "";
   const dataInicioAte = typeof searchParams.dataInicioAte === "string" ? searchParams.dataInicioAte : "";
-  const ver = searchParams.ver === "responsavel" ? "responsavel" : "tipo";
-  const meus = searchParams.meus === "1";
+  // Padrão: cada um entra vendo só os próprios processos, por responsável.
+  // "meus=0" (botão Todos) ou escolher alguém no filtro abre a visão geral.
+  const ver = searchParams.ver === "tipo" ? "tipo" : "responsavel";
+  const meus = searchParams.meus !== "0" && !responsavelId;
 
   const supabase = await createClient();
 
@@ -178,7 +180,8 @@ export default async function ProcessosPage(
       ...(nomeResp.has(user.id) || porPessoa.has(user.id)
         ? [{ chave: user.id, titulo: `Você — ${nomeResp.get(user.id) ?? ""}`, destaque: true, cards: porPessoa.get(user.id) ?? [] }]
         : []),
-      ...(meus ? [] : [{ chave: "sem", titulo: "Sem responsável", cards: porPessoa.get("") ?? [] }]),
+      // "Sem responsável" só aparece quando tem processo sem dono.
+      ...(porPessoa.has("") ? [{ chave: "sem", titulo: "Sem responsável", cards: porPessoa.get("") ?? [] }] : []),
       ...ids.map((id) => ({ chave: id, titulo: nomeResp.get(id) ?? "Outra pessoa", cards: porPessoa.get(id) ?? [] })),
     ];
   }
@@ -188,8 +191,8 @@ export default async function ProcessosPage(
     if (q) params.set("q", q);
     if (tipo) params.set("tipo", tipo);
     if (responsavelId) params.set("responsavelId", responsavelId);
-    if (ver !== "tipo") params.set("ver", ver);
-    if (meus) params.set("meus", "1");
+    if (ver !== "responsavel") params.set("ver", ver);
+    if (!meus && !responsavelId) params.set("meus", "0");
     if (statusFiltro) params.set("status", statusFiltro);
     if (dataInicioDe) params.set("dataInicioDe", dataInicioDe);
     if (dataInicioAte) params.set("dataInicioAte", dataInicioAte);
@@ -270,13 +273,18 @@ export default async function ProcessosPage(
           <Input name="dataInicioAte" type="date" defaultValue={dataInicioAte} className="w-40" />
         </div>
         {statusFiltro && <input type="hidden" name="status" value={statusFiltro} />}
-        {ver !== "tipo" && <input type="hidden" name="ver" value={ver} />}
-        {meus && <input type="hidden" name="meus" value="1" />}
+        {ver !== "responsavel" && <input type="hidden" name="ver" value={ver} />}
+        {!meus && <input type="hidden" name="meus" value="0" />}
         <Button type="submit" variant="secondary">
           Filtrar
         </Button>
-        {(q || tipo || responsavelId || dataInicioDe || dataInicioAte || statusFiltro || meus) && (
-          <Link href={ver === "tipo" ? "/legalizacao/processos" : "/legalizacao/processos?ver=responsavel"}>
+        {(q || tipo || responsavelId || dataInicioDe || dataInicioAte || statusFiltro) && (
+          <Link
+            href={`/legalizacao/processos?${new URLSearchParams({
+              ...(ver !== "responsavel" ? { ver } : {}),
+              ...(meus ? {} : { meus: "0" }),
+            })}`}
+          >
             <Button type="button" variant="ghost">
               Limpar
             </Button>
@@ -297,7 +305,7 @@ export default async function ProcessosPage(
           ).map(([valor, rotulo]) => (
             <Link
               key={valor}
-              href={query2({ ver: valor === "tipo" ? "" : valor })}
+              href={query2({ ver: valor === "responsavel" ? "" : valor })}
               scroll={false}
               className={cn(
                 "rounded-md px-3 py-1.5 font-medium",
@@ -308,16 +316,28 @@ export default async function ProcessosPage(
             </Link>
           ))}
         </div>
-        <Link
-          href={query2({ meus: meus ? "" : "1", responsavelId: "" })}
-          scroll={false}
-          className={cn(
-            "rounded-lg border px-3 py-1.5 text-sm font-medium",
-            meus ? "border-brand bg-brand/10 text-brand" : "border-border text-foreground/60 hover:bg-surface-muted",
-          )}
-        >
-          {meus ? "✓ " : ""}Só os meus
-        </Link>
+        <div className="inline-flex rounded-lg border border-border bg-surface p-0.5 text-sm">
+          {(
+            [
+              [true, "Só os meus"],
+              [false, "Todos"],
+            ] as const
+          ).map(([valor, rotulo]) => (
+            <Link
+              key={rotulo}
+              href={query2({ meus: valor ? "" : "0", responsavelId: "" })}
+              scroll={false}
+              className={cn(
+                "rounded-md px-3 py-1.5 font-medium",
+                meus === valor && !(valor === false && responsavelId)
+                  ? "bg-brand text-brand-foreground"
+                  : "text-foreground/60 hover:bg-surface-muted",
+              )}
+            >
+              {rotulo}
+            </Link>
+          ))}
+        </div>
         <span className="text-xs text-foreground/50">
           {statusFiltro ? `Mostrando: ${STATUS_LABELS[statusFiltro as StatusEfetivo] ?? statusFiltro}` : "Em andamento (concluídos pelo card “Concluído”)"}
         </span>
