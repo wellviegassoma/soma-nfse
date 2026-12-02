@@ -14,6 +14,7 @@ import {
 } from "@/lib/actions/reforma-tributaria";
 import { NOME_REGIME, type RegimeSimulado } from "@/lib/reforma-tributaria/motor";
 import { Input } from "@/components/ui/Input";
+import { ComunicarCliente } from "./ComunicarCliente";
 import {
   ROTULO_REUNIAO,
   ROTULO_STATUS,
@@ -44,7 +45,10 @@ export function PainelAnalise({
   mudancaSugerida,
   rotuloMelhor,
   montarDados,
+  textoCliente,
 }: {
+  // Texto pronto da análise salva (null enquanto não há análise salva).
+  textoCliente: string | null;
   companyId: string;
   analise: AnaliseReforma | null;
   regimeAtual: RegimeSimulado | null;
@@ -220,6 +224,7 @@ export function PainelAnalise({
         {msg?.ok && <span className="text-sm font-medium text-success">{msg.ok}</span>}
         {msg?.error && <span className="text-sm font-medium text-danger">{msg.error}</span>}
       </div>
+      {textoCliente && <ComunicarCliente key={textoCliente} companyId={companyId} texto={textoCliente} />}
     </Card>
   );
 }

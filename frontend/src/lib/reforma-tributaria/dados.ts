@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { buscarTudoPaginado } from "@/lib/supabase/paginacao";
 import { buscarAgregadoNotasDistribuidas } from "@/lib/notas-distribuidas-agregado";
 import { mesCorrenteBrasilia } from "@/lib/competencia";
+import { formatarDocumentoEmpresa } from "@/lib/formatters";
 import { competenciasRbt12, resolverRbt12 } from "@/lib/faturamento";
 import { buscarAtividade } from "@/lib/simples-nacional-atividades";
 import { sugerirAtividade } from "@/lib/lc116-sugestao-atividade";
@@ -26,6 +27,10 @@ export type BaseEmpresaReforma = {
   id: string;
   nome: string;
   codigoCliente: string | null;
+  // "CNPJ: 00.000.000/0001-00" ou "CPF: …" (null sem documento).
+  documento: string | null;
+  // Últimos 12 meses fechados, mais antigo primeiro (notas + receita manual). Para a imagem ao cliente.
+  receitaMensal: { competencia: string; valor: number }[];
   // CPF (livro caixa / carnê-leão) — sem regime de PJ atual.
   pessoaFisica: boolean;
   taxRegime: TaxRegime | null;
@@ -75,7 +80,7 @@ export async function carregarBasesReforma(
   let companiesQuery = supabase
     .from("companies")
     .select(
-      "id, legal_name, trade_name, codigo_cliente, person_type, data_abertura, tax_regime, sujeito_fator_r, iss_aliquota_padrao, iss_tipo, iss_valor_fixo_profissional, iss_quantidade_profissionais",
+      "id, legal_name, trade_name, codigo_cliente, cnpj, cpf, person_type, data_abertura, tax_regime, sujeito_fator_r, iss_aliquota_padrao, iss_tipo, iss_valor_fixo_profissional, iss_quantidade_profissionais",
     )
     .eq("ativa", true)
     .order("legal_name", { ascending: true });
@@ -281,6 +286,11 @@ export async function carregarBasesReforma(
       id: c.id,
       nome: c.trade_name || c.legal_name,
       codigoCliente: c.codigo_cliente,
+      documento: (() => {
+        const d = formatarDocumentoEmpresa({ cnpj: c.cnpj, cpf: c.cpf });
+        return d ? `${d.label}: ${d.valor}` : null;
+      })(),
+      receitaMensal: [...meses12].reverse().map((m) => ({ competencia: m, valor: receitaMes(m) })),
       pessoaFisica: c.person_type === "PF",
       // PF não tem regime de PJ, mesmo que algum campo antigo esteja preenchido.
       taxRegime: c.person_type === "PF" ? null : (c.tax_regime as TaxRegime | null),

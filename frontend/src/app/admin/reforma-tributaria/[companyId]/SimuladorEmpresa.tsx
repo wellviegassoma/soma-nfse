@@ -36,6 +36,7 @@ export function SimuladorEmpresa({
   inicial,
   sistema,
   analise,
+  textoCliente,
   mesesLivroCaixa,
   folhaInformada,
 }: {
@@ -44,6 +45,7 @@ export function SimuladorEmpresa({
   inicial: EntradaSimulacao;
   sistema: EntradaSimulacao;
   analise: AnaliseReforma | null;
+  textoCliente: string | null;
   mesesLivroCaixa: string[]; // "YYYY-MM", mais antigo primeiro
   folhaInformada: boolean;
 }) {
@@ -243,6 +245,7 @@ export function SimuladorEmpresa({
 
       <PainelAnalise
         companyId={companyId}
+        textoCliente={textoCliente}
         analise={analise}
         regimeAtual={regimeAtual}
         ano={ano}

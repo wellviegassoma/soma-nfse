@@ -38,11 +38,13 @@ export function SimuladorPessoaFisica({
   inicial,
   sistema,
   analise,
+  textoCliente,
 }: {
   companyId: string;
   inicial: EntradaPessoaFisica;
   sistema: EntradaPessoaFisica;
   analise: AnaliseReforma | null;
+  textoCliente: string | null;
 }) {
   const [e, setE] = useState<EntradaPessoaFisica>(inicial);
   const [ano, setAno] = useState<AnoSimulacao>(2027);
@@ -242,6 +244,7 @@ export function SimuladorPessoaFisica({
 
       <PainelAnalise
         companyId={companyId}
+        textoCliente={textoCliente}
         analise={analise}
         regimeAtual={null}
         ano={ano}

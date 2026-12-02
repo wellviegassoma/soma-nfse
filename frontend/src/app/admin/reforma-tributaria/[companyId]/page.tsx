@@ -7,6 +7,7 @@ import { TAX_REGIME_LABELS } from "@/lib/types";
 import { competenciasRbt12 } from "@/lib/faturamento";
 import { mesCorrenteBrasilia } from "@/lib/competencia";
 import { entradaPessoaFisica } from "@/lib/reforma-tributaria/analise";
+import { montarComunicado, textoComunicado } from "@/lib/reforma-tributaria/comunicado";
 import { SimuladorEmpresa } from "./SimuladorEmpresa";
 import { SimuladorPessoaFisica } from "./SimuladorPessoaFisica";
 
@@ -27,6 +28,8 @@ export default async function SimuladorEmpresaPage(props: PageProps<"/admin/refo
     percentualB2b: lerPercentual(sp.b2b, B2B_PADRAO),
   });
   if (!base) notFound();
+  const comunicado = montarComunicado(base);
+  const textoCliente = comunicado ? textoComunicado(comunicado) : null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -65,6 +68,7 @@ export default async function SimuladorEmpresaPage(props: PageProps<"/admin/refo
           inicial={entradaPessoaFisica(base.entradaSistema, base.analise)}
           sistema={entradaPessoaFisica(base.entradaSistema, null)}
           analise={base.analise}
+          textoCliente={textoCliente}
         />
       ) : (
         <SimuladorEmpresa
@@ -73,6 +77,7 @@ export default async function SimuladorEmpresaPage(props: PageProps<"/admin/refo
           inicial={base.entrada}
           sistema={base.entradaSistema}
           analise={base.analise}
+          textoCliente={textoCliente}
           mesesLivroCaixa={[...competenciasRbt12(mesCorrenteBrasilia())].reverse()}
           folhaInformada={base.folhaInformada}
         />

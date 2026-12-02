@@ -36,6 +36,9 @@ const nextConfig: NextConfig = {
       "./node_modules/@napi-rs/canvas-linux-arm64-gnu/**/*",
       "./node_modules/@napi-rs/canvas-linux-arm64-musl/**/*",
     ],
+    // Fontes da imagem da análise da Reforma enviada ao cliente (next/og),
+    // lidas com readFile em runtime.
+    "/admin/reforma-tributaria/*/imagem": ["./assets/fonts/*.ttf"],
   },
 };
 
