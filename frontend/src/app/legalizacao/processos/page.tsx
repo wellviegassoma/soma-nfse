@@ -9,6 +9,7 @@ import { Select } from "@/components/ui/Select";
 import {
   STATUS_LABELS,
   TIPO_PROCESSO_LABELS,
+  TIPOS_SOCIETARIOS,
   andamento,
   hojeSaoPaulo,
   statusEfetivoProcesso,
@@ -37,7 +38,8 @@ export default async function ProcessosPage(
   const searchParams = await props.searchParams;
 
   const q = typeof searchParams.q === "string" ? searchParams.q.trim() : "";
-  const tipo = typeof searchParams.tipo === "string" ? searchParams.tipo : "";
+  const tipoParam = typeof searchParams.tipo === "string" ? searchParams.tipo : "";
+  const tipo = (TIPOS_SOCIETARIOS as readonly string[]).includes(tipoParam) ? tipoParam : "";
   const responsavelId = typeof searchParams.responsavelId === "string" ? searchParams.responsavelId : "";
   const statusFiltro = typeof searchParams.status === "string" ? searchParams.status : "";
   const dataInicioDe = typeof searchParams.dataInicioDe === "string" ? searchParams.dataInicioDe : "";
@@ -50,6 +52,7 @@ export default async function ProcessosPage(
     .select(
       "id, tipo_processo, nome, fluxo_nome, company_id, data_inicio, prazo_final, data_conclusao, responsavel:profiles!legalizacao_processos_responsavel_id_fkey(id, full_name)",
     )
+    .in("tipo_processo", [...TIPOS_SOCIETARIOS])
     .is("arquivado_em", null)
     .order("created_at", { ascending: false });
 
@@ -59,9 +62,15 @@ export default async function ProcessosPage(
   if (dataInicioDe) query = query.gte("data_inicio", dataInicioDe);
   if (dataInicioAte) query = query.lte("data_inicio", dataInicioAte);
 
-  const [{ data: processos, error }, responsaveis] = await Promise.all([
+  const [{ data: processos, error }, responsaveis, { count: renovacoesEmAndamento }] = await Promise.all([
     query,
     listarResponsaveisLegalizacao(),
+    supabase
+      .from("legalizacao_processos")
+      .select("id", { count: "exact", head: true })
+      .eq("tipo_processo", "RENOVACAO")
+      .is("data_conclusao", null)
+      .is("arquivado_em", null),
   ]);
   if (error) throw error;
 
@@ -166,6 +175,9 @@ export default async function ProcessosPage(
           <p className="text-sm text-foreground/60">
             Abertura, alteração contratual e encerramento de empresas — {linhas.length} processo(s) ativo(s).
           </p>
+          <Link href="/legalizacao/renovacoes" className="text-sm font-medium text-brand hover:underline">
+            Renovações de alvará e licenças ({renovacoesEmAndamento ?? 0} em andamento) →
+          </Link>
         </div>
         {podeEditar && (
           <Link href="/legalizacao/processos/novo">
@@ -196,9 +208,9 @@ export default async function ProcessosPage(
           <label className="text-xs font-medium text-foreground/60">Tipo</label>
           <Select name="tipo" defaultValue={tipo} className="w-48">
             <option value="">Todos</option>
-            {Object.entries(TIPO_PROCESSO_LABELS).map(([value, label]) => (
+            {TIPOS_SOCIETARIOS.map((value) => (
               <option key={value} value={value}>
-                {label}
+                {TIPO_PROCESSO_LABELS[value]}
               </option>
             ))}
           </Select>

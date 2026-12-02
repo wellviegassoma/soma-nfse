@@ -85,6 +85,10 @@ export const TIPO_PROCESSO_LABELS: Record<string, string> = {
   RENOVACAO: "Renovação de licença",
 };
 
+// Tipos que aparecem na tela Processos. Renovação de licença tem tela
+// própria (Renovações), então fica de fora da lista societária.
+export const TIPOS_SOCIETARIOS = ["ABERTURA", "ALTERACAO", "ENCERRAMENTO"] as const;
+
 export const ALTERACAO_ITEM_LABELS: Record<string, string> = {
   SOCIOS: "Sócios",
   CESSAO_COTAS: "Cessão de cotas",
