@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Fragment } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { Card } from "@/components/ui/Card";
 import { Select } from "@/components/ui/Select";
@@ -26,14 +27,17 @@ import {
   simularTodos,
 } from "@/lib/reforma-tributaria/motor";
 import { ALIQUOTAS_REFERENCIA, ANOS_SIMULACAO, FONTES_OFICIAIS, type AnoSimulacao } from "@/lib/reforma-tributaria/parametros";
+import { hojeBrasilia } from "@/lib/competencia";
 import {
+  PRAZO_TROCA_REGIME,
   ROTULO_REUNIAO,
   entradaPessoaFisica,
-  formatarDataReuniao,
+  precisaAcao,
   type StatusAnalise,
   type StatusReuniao,
 } from "@/lib/reforma-tributaria/analise";
 import { StatusAnaliseSelect } from "./StatusAnaliseSelect";
+import { EnviadoClienteBotao } from "./EnviadoClienteBotao";
 
 export const metadata = { title: "Reforma Tributária — Painel SOMA" };
 
@@ -85,10 +89,43 @@ function linhaPessoaFisica(b: BaseEmpresaReforma, ano: AnoSimulacao) {
   };
 }
 
+// Grupos da carteira, nesta ordem:
+//   acao      — com mudança e reunião a marcar / cliente informado (laranja, prazo)
+//   enviar    — análise salva, mas a imagem + texto ainda não foi enviada ao cliente
+//   agendada  — reunião agendada (já enviado), só esperando
+//   analisar  — ainda não analisado
+//   concluido — enviado ao cliente e sem mudança / mudança feita
+type Grupo = "acao" | "enviar" | "agendada" | "analisar" | "concluido";
+const ORDEM_GRUPO: Grupo[] = ["acao", "enviar", "agendada", "analisar", "concluido"];
+
+const TITULO_GRUPO: Record<Grupo, { titulo: string; cor: string }> = {
+  acao: { titulo: "Precisam de ação — prazo 31/12/2026", cor: "bg-orange-600 text-white" },
+  enviar: { titulo: "Analisados — falta enviar a análise ao cliente", cor: "bg-sky-600 text-white" },
+  agendada: { titulo: "Reunião agendada", cor: "bg-yellow-300 text-yellow-950" },
+  analisar: { titulo: "Ainda não analisados", cor: "bg-surface-muted text-foreground/70" },
+  concluido: { titulo: "Concluídos — análise enviada ao cliente", cor: "bg-success text-white" },
+};
+
+function grupoDaLinha(l: { status: StatusAnalise; reuniao: StatusReuniao | null; enviadoEm: string | null }): Grupo {
+  if (precisaAcao(l.status, l.reuniao)) return "acao";
+  if (l.status === "PENDENTE") return "analisar";
+  if (!l.enviadoEm) return "enviar";
+  if (l.status === "COM_MUDANCA" && l.reuniao === "AGENDADA") return "agendada";
+  return "concluido";
+}
+
+// Dias corridos de hoje (Brasília) até a data "YYYY-MM-DD" (negativo = vencido).
+function diasAte(data: string): number {
+  const [a, m, d] = hojeBrasilia().split("-").map(Number);
+  const [a2, m2, d2] = data.split("-").map(Number);
+  return Math.round((Date.UTC(a2, m2 - 1, d2) - Date.UTC(a, m - 1, d)) / 86_400_000);
+}
+
 function reuniaoDaLinha(b: BaseEmpresaReforma, status: StatusAnalise) {
   return {
     reuniao: status === "COM_MUDANCA" ? (b.analise?.reuniao ?? null) : null,
     reuniaoData: status === "COM_MUDANCA" ? (b.analise?.reuniaoData ?? null) : null,
+    enviadoEm: status !== "PENDENTE" ? (b.analise?.comunicadoEnviadoEm ?? null) : null,
   };
 }
 
@@ -114,7 +151,9 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
   const custos = lerPercentual(sp.custos, CUSTOS_CREDITAVEIS_PADRAO);
   const b2b = lerPercentual(sp.b2b, B2B_PADRAO);
   const filtro =
-    sp.filtro === "troca" || sp.filtro === "sem-receita" || sp.filtro === "reunioes" ? sp.filtro : "todas";
+    sp.filtro === "troca" || sp.filtro === "sem-receita" || sp.filtro === "reunioes" || sp.filtro === "acoes" || sp.filtro === "enviar"
+      ? sp.filtro
+      : "todas";
 
   const supabase = await createClient();
   const bases = await carregarBasesReforma(supabase, { custosCreditaveisPct: custos, percentualB2b: b2b });
@@ -159,11 +198,15 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
         economiaMudanca,
       };
     })
-    // Não analisadas primeiro; já analisadas (verde/amarelo) vão para o fim.
-    // Dentro de cada grupo, pela ordem do código do cliente.
+    // Ordem: 1) precisa de ação do escritório (laranja) — cliente informado
+    // (falta fazer a troca) antes de reunião a marcar; 2) reunião agendada;
+    // 3) não analisadas; 4) já resolvidas/sem mudança. Dentro de cada grupo,
+    // pela ordem do código do cliente.
     .sort(
       (x, y) =>
-        Number(x.status !== "PENDENTE") - Number(y.status !== "PENDENTE") ||
+        ORDEM_GRUPO.indexOf(grupoDaLinha(x)) - ORDEM_GRUPO.indexOf(grupoDaLinha(y)) ||
+        // Dentro de "precisam de ação": fazer a troca antes de marcar reunião.
+        Number(x.reuniao !== "INFORMADO") - Number(y.reuniao !== "INFORMADO") ||
         compararCodigo(x.b.codigoCliente, y.b.codigoCliente) ||
         x.b.nome.localeCompare(y.b.nome, "pt-BR"),
     );
@@ -172,6 +215,10 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
   const comMudanca = linhas.filter((l) => l.status === "COM_MUDANCA");
   const contaReuniao = (r: StatusReuniao) => comMudanca.filter((l) => (l.reuniao ?? "A_MARCAR") === r).length;
   const reunioesEmAberto = comMudanca.filter((l) => l.reuniao !== "RESOLVIDO");
+  const comAcao = linhas.filter((l) => precisaAcao(l.status, l.reuniao));
+  const faltaEnviar = linhas.filter((l) => l.status !== "PENDENTE" && !l.enviadoEm);
+  const enviados = linhas.filter((l) => l.enviadoEm).length;
+  const diasPrazo = diasAte(PRAZO_TROCA_REGIME);
 
   const visiveis =
     filtro === "troca"
@@ -180,7 +227,11 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
         ? linhas.filter((l) => l.semReceita)
         : filtro === "reunioes"
           ? reunioesEmAberto
-          : linhas;
+          : filtro === "acoes"
+            ? comAcao
+            : filtro === "enviar"
+              ? faltaEnviar
+              : linhas;
   const comparaveis = linhas.filter((l) => l.atualHoje && l.atualNoAno);
   const totalHoje = comparaveis.reduce((a, l) => a + l.atualHoje!.total, 0);
   const totalAno = comparaveis.reduce((a, l) => a + l.atualNoAno!.total, 0);
@@ -198,6 +249,42 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
           Base: últimos 12 meses de notas e folha do sistema.
         </p>
       </div>
+
+      {comAcao.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl border-2 border-orange-600 bg-orange-100 px-5 py-4">
+          <div className="flex items-baseline gap-3">
+            <span className="text-4xl font-bold text-orange-700">{comAcao.length}</span>
+            <div>
+              <div className="text-base font-bold text-orange-900">
+                {comAcao.length === 1 ? "cliente precisa de ação sua" : "clientes precisam de ação sua"}
+              </div>
+              <div className="text-sm text-orange-900/80">
+                {contaReuniao("INFORMADO")} já informado(s) — fazer a troca · {contaReuniao("A_MARCAR")} reunião(ões) a
+                marcar
+              </div>
+            </div>
+          </div>
+          <div className="rounded-lg bg-orange-600 px-4 py-2 text-white">
+            <div className="text-xs font-semibold uppercase tracking-wide">Prazo para a troca valer em 2027</div>
+            <div className="text-lg font-bold">
+              31/12/2026 ·{" "}
+              {diasPrazo > 0 ? `faltam ${diasPrazo} dias` : diasPrazo === 0 ? "é hoje" : `venceu há ${-diasPrazo} dias`}
+            </div>
+          </div>
+          {filtro !== "acoes" && (
+            <Link
+              href={`/admin/reforma-tributaria?ano=${ano}&custos=${custos * 100}&b2b=${b2b * 100}&filtro=acoes`}
+              className="ml-auto inline-flex h-10 items-center rounded-lg bg-orange-700 px-4 text-sm font-semibold text-white hover:bg-orange-800"
+            >
+              Ver só esses clientes
+            </Link>
+          )}
+          <p className="w-full text-xs text-orange-900/70">
+            Prazo da SOMA para deixar as trocas feitas. O prazo legal da opção pelo Simples e da saída do Simples é o
+            último dia útil de janeiro (29/01/2027).
+          </p>
+        </div>
+      )}
 
       <Card className="p-6">
         <form className="flex flex-wrap items-end gap-3">
@@ -228,6 +315,8 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                 <option value="todas">Todos os clientes</option>
                 <option value="troca">Só com troca recomendada</option>
                 <option value="sem-receita">Só sem receita no sistema</option>
+                <option value="acoes">Só com ação pendente (laranja)</option>
+                <option value="enviar">Só falta enviar a análise ao cliente</option>
                 <option value="reunioes">Só reuniões em aberto</option>
               </Select>
             </Field>
@@ -283,6 +372,11 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
             {" · "}
             <span className="text-foreground/50">{linhas.filter((l) => l.status === "PENDENTE").length} a analisar</span>
           </div>
+          <div className="mt-1 text-xs">
+            <span className="font-semibold text-sky-700">{faltaEnviar.length} falta enviar ao cliente</span>
+            {" · "}
+            <span className="text-success">{enviados} já enviada(s)</span>
+          </div>
         </Card>
         <Card className="p-4">
           <div className="text-xs text-foreground/50">Imposto/ano hoje (regime atual)</div>
@@ -318,24 +412,56 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
             </tr>
           </thead>
           <tbody>
-            {visiveis.map((l) => (
+            {visiveis.map((l, i) => {
+              const grupo = grupoDaLinha(l);
+              const novoGrupo = i === 0 || grupoDaLinha(visiveis[i - 1]) !== grupo;
+              const qtdGrupo = novoGrupo ? visiveis.filter((x) => grupoDaLinha(x) === grupo).length : 0;
+              return (
+              <Fragment key={l.b.id}>
+              {novoGrupo && (
+                <tr>
+                  <td colSpan={9} className="px-0 pb-0 pt-4 first:pt-0">
+                    <div className={cn("px-4 py-2 text-sm font-bold", TITULO_GRUPO[grupo].cor)}>
+                      {TITULO_GRUPO[grupo].titulo} · {qtdGrupo}
+                    </div>
+                  </td>
+                </tr>
+              )}
               <tr
-                key={l.b.id}
                 className={cn(
                   "border-b border-border/60 last:border-0",
                   l.status === "SEM_MUDANCA" && "bg-success/15 shadow-[inset_4px_0_0_var(--success)]",
+                  // Precisa de ação do escritório (reunião a marcar ou cliente informado,
+                  // falta fazer a troca): laranja forte, barra grossa — tem prazo.
+                  precisaAcao(l.status, l.reuniao) &&
+                    "bg-orange-100 shadow-[inset_8px_0_0_var(--color-orange-600)]",
+                  // Reunião agendada: só esperando — amarelo.
                   l.status === "COM_MUDANCA" &&
-                    l.reuniao !== "RESOLVIDO" &&
+                    l.reuniao === "AGENDADA" &&
                     "bg-yellow-100 shadow-[inset_4px_0_0_var(--color-yellow-400)]",
                   // Mudança já feita com o cliente: sai do amarelo (nada pendente).
                   l.status === "COM_MUDANCA" &&
                     l.reuniao === "RESOLVIDO" &&
                     "bg-success/15 shadow-[inset_4px_0_0_var(--color-yellow-400)]",
+                  // Analisado, mas a análise ainda não foi enviada ao cliente: azul.
+                  grupo === "enviar" &&
+                    !precisaAcao(l.status, l.reuniao) &&
+                    "bg-sky-50 shadow-[inset_6px_0_0_var(--color-sky-600)]",
                   l.status === "PENDENTE" && "hover:bg-surface-muted/50",
                 )}
               >
                 <td className="px-4 py-3">
                   <div className="font-medium text-foreground">
+                    {precisaAcao(l.status, l.reuniao) && (
+                      <span className="mr-2 inline-flex rounded bg-orange-600 px-1.5 py-0.5 align-middle text-[11px] font-bold tracking-wide text-white">
+                        {l.reuniao === "INFORMADO" ? "FAZER A TROCA" : "MARCAR REUNIÃO"}
+                      </span>
+                    )}
+                    {l.status !== "PENDENTE" && !l.enviadoEm && (
+                      <span className="mr-2 inline-flex rounded bg-sky-600 px-1.5 py-0.5 align-middle text-[11px] font-bold tracking-wide text-white">
+                        ENVIAR AO CLIENTE
+                      </span>
+                    )}
                     {l.b.codigoCliente ? <span className="text-foreground/45">#{l.b.codigoCliente} </span> : null}
                     {l.b.nome}
                   </div>
@@ -382,14 +508,13 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                       <div
                         className={cn(
                           "mt-1 text-xs font-medium",
-                          (l.reuniao ?? "A_MARCAR") === "A_MARCAR" && "text-danger",
+                          (l.reuniao ?? "A_MARCAR") === "A_MARCAR" && "font-bold text-orange-700",
                           l.reuniao === "AGENDADA" && "text-brand",
-                          l.reuniao === "INFORMADO" && "text-yellow-800",
+                          l.reuniao === "INFORMADO" && "font-bold text-orange-700",
                           l.reuniao === "RESOLVIDO" && "text-success",
                         )}
                       >
                         {ROTULO_REUNIAO[l.reuniao ?? "A_MARCAR"]}
-                        {l.reuniaoData ? ` · ${formatarDataReuniao(l.reuniaoData)}` : ""}
                       </div>
                       {(l.melhor || l.melhorPf) && (
                         <div className="mt-1 text-xs text-foreground/50">
@@ -455,12 +580,11 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                 <td className="px-4 py-3">
                   {/* key: remonta com o que está salvo quando a lista recarrega */}
                   <StatusAnaliseSelect
-                    key={`${l.status}-${l.mudancaPara ?? ""}-${l.reuniao ?? ""}-${l.reuniaoData ?? ""}`}
+                    key={`${l.status}-${l.mudancaPara ?? ""}-${l.reuniao ?? ""}`}
                     companyId={l.b.id}
                     status={l.status}
                     mudancaPara={l.mudancaPara}
                     reuniao={l.reuniao}
-                    reuniaoData={l.reuniaoData}
                     regimeAtual={l.regimeAtual}
                     sugestao={
                       l.melhorPf
@@ -472,6 +596,11 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                           : null
                     }
                   />
+                  {l.status !== "PENDENTE" && (
+                    <div className="mt-1.5">
+                      <EnviadoClienteBotao companyId={l.b.id} enviadoEm={l.enviadoEm} />
+                    </div>
+                  )}
                 </td>
                 <td className="px-4 py-3 text-right">
                   <Link
@@ -482,7 +611,9 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                   </Link>
                 </td>
               </tr>
-            ))}
+              </Fragment>
+              );
+            })}
             {visiveis.length === 0 && (
               <tr>
                 <td colSpan={9} className="px-4 py-8 text-center text-foreground/50">

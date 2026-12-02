@@ -14,10 +14,11 @@ import {
   type StatusReuniao,
 } from "@/lib/reforma-tributaria/analise";
 
+// A_MARCAR e INFORMADO dependem de ação do escritório: laranja forte.
 export const COR_REUNIAO: Record<StatusReuniao, string> = {
-  A_MARCAR: "border-danger/50 text-danger focus:ring-danger/20",
+  A_MARCAR: "border-orange-600 bg-orange-600 text-white focus:ring-orange-400/40",
   AGENDADA: "border-brand/50 text-brand focus:ring-brand/20",
-  INFORMADO: "border-yellow-500 text-yellow-800 focus:ring-yellow-400/40",
+  INFORMADO: "border-orange-600 bg-orange-600 text-white focus:ring-orange-400/40",
   RESOLVIDO: "border-success/50 text-success focus:ring-success/20",
 };
 
@@ -31,13 +32,11 @@ export function StatusAnaliseSelect({
   regimeAtual,
   sugestao,
   reuniao,
-  reuniaoData,
 }: {
   companyId: string;
   status: StatusAnalise;
   mudancaPara: RegimeSimulado | null;
   reuniao: StatusReuniao | null;
-  reuniaoData: string | null;
   regimeAtual: RegimeSimulado | null;
   // Melhor opção da simulação, se diferente do regime atual — pré-seleciona a mudança.
   sugestao: RegimeSimulado | null;
@@ -46,20 +45,17 @@ export function StatusAnaliseSelect({
   const [valor, setValor] = useState(status);
   const [mudanca, setMudanca] = useState<RegimeSimulado | null>(mudancaPara);
   const [reuniaoAtual, setReuniaoAtual] = useState<StatusReuniao | null>(reuniao);
-  const [dataReuniao, setDataReuniao] = useState<string | null>(reuniaoData);
   const [pendente, iniciar] = useTransition();
   const [erro, setErro] = useState<string | null>(null);
 
-  function gravarReuniao(nova: StatusReuniao, data: string | null) {
-    const anterior = { reuniaoAtual, dataReuniao };
+  function gravarReuniao(nova: StatusReuniao) {
+    const anterior = reuniaoAtual;
     setReuniaoAtual(nova);
-    setDataReuniao(data);
     setErro(null);
     iniciar(async () => {
-      const r = await marcarReuniaoReforma(companyId, nova, data);
+      const r = await marcarReuniaoReforma(companyId, nova, null);
       if (r?.error) {
-        setReuniaoAtual(anterior.reuniaoAtual);
-        setDataReuniao(anterior.dataReuniao);
+        setReuniaoAtual(anterior);
         setErro(r.error);
       } else router.refresh();
     });
@@ -131,11 +127,7 @@ export function StatusAnaliseSelect({
             aria-label="Reunião com o cliente"
             value={reuniaoAtual ?? "A_MARCAR"}
             disabled={pendente}
-            onChange={(ev) => {
-              const nova = ev.target.value as StatusReuniao;
-              // "Agendada" sem data ainda: grava o status e espera a data no campo abaixo.
-              gravarReuniao(nova, nova === "A_MARCAR" ? null : dataReuniao);
-            }}
+            onChange={(ev) => gravarReuniao(ev.target.value as StatusReuniao)}
             className={cn(
               "h-9 w-full rounded-lg border bg-surface px-2 text-xs font-semibold outline-none focus:ring-2",
               COR_REUNIAO[reuniaoAtual ?? "A_MARCAR"],
@@ -147,16 +139,6 @@ export function StatusAnaliseSelect({
               </option>
             ))}
           </select>
-          {(reuniaoAtual === "AGENDADA" || reuniaoAtual === "INFORMADO") && (
-            <input
-              type="date"
-              aria-label="Data da reunião"
-              value={dataReuniao ?? ""}
-              disabled={pendente}
-              onChange={(ev) => gravarReuniao(reuniaoAtual, ev.target.value || null)}
-              className="h-9 w-full rounded-lg border border-border bg-surface px-2 text-xs text-foreground outline-none focus:ring-2 focus:ring-brand/20"
-            />
-          )}
         </>
       )}
       {erro && <div className="max-w-[220px] text-xs text-danger">{erro}</div>}

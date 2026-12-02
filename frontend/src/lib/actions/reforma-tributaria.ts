@@ -239,3 +239,45 @@ export async function marcarReuniaoReforma(
   revalidatePath(`${CAMINHO}/${p.data.companyId}`);
   return { ok: "Reunião atualizada." };
 }
+
+/**
+ * Marca (ou desmarca) que a análise — imagem + texto — já foi enviada ao
+ * cliente. Só para análise já salva (com ou sem mudança).
+ */
+export async function marcarComunicadoEnviado(companyId: string, enviado: boolean): Promise<ReformaAcaoState> {
+  await requireSomaStaff();
+  const user = await requireUser();
+  const p = uuidLike.safeParse(companyId);
+  if (!p.success) return { error: "Empresa inválida." };
+
+  const supabase = await createClient();
+  const { data: linhas, error } = await supabase
+    .from("reforma_analises")
+    .update(
+      enviado
+        ? { comunicado_enviado_em: new Date().toISOString(), comunicado_enviado_por: user.id }
+        : { comunicado_enviado_em: null, comunicado_enviado_por: null },
+    )
+    .eq("company_id", p.data)
+    .neq("status", "PENDENTE")
+    .select("company_id");
+  if (error) {
+    return {
+      error:
+        error.code === "42703" || /comunicado_enviado/.test(error.message ?? "")
+          ? "A coluna de envio ainda não existe no banco — aplique a migration fase_ct_reforma_comunicado_enviado."
+          : `Não foi possível salvar: ${error.message}`,
+    };
+  }
+  if (!linhas?.length) return { error: "Salve a análise antes de marcar como enviada." };
+
+  await logAudit({
+    companyId: p.data,
+    action: enviado ? "reforma.comunicado_enviado" : "reforma.comunicado_desmarcado",
+    entity: "reforma_analises",
+    entityId: p.data,
+  });
+  revalidatePath(CAMINHO);
+  revalidatePath(`${CAMINHO}/${p.data}`);
+  return { ok: enviado ? "Marcado como enviado ao cliente." : "Envio desmarcado." };
+}

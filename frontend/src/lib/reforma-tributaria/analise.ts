@@ -44,7 +44,9 @@ export type AnaliseReforma = {
   analisadoEm: string | null;
   // Conversa com o cliente (só com COM_MUDANCA): decidido ≠ comunicado ≠ feito.
   reuniao: StatusReuniao | null;
-  reuniaoData: string | null; // "YYYY-MM-DD"
+  reuniaoData: string | null; // não usado na tela (coluna mantida no banco)
+  // Quando a análise (imagem + texto) foi enviada ao cliente. Null = falta enviar.
+  comunicadoEnviadoEm: string | null;
 };
 
 export type StatusReuniao = "A_MARCAR" | "AGENDADA" | "INFORMADO" | "RESOLVIDO";
@@ -52,22 +54,27 @@ export type StatusReuniao = "A_MARCAR" | "AGENDADA" | "INFORMADO" | "RESOLVIDO";
 export const ROTULO_REUNIAO: Record<StatusReuniao, string> = {
   A_MARCAR: "Reunião a marcar",
   AGENDADA: "Reunião agendada",
-  INFORMADO: "Cliente informado",
+  INFORMADO: "Cliente informado — fazer a mudança",
   RESOLVIDO: "Resolvido (mudança feita)",
 };
 
 export const STATUS_REUNIAO: StatusReuniao[] = ["A_MARCAR", "AGENDADA", "INFORMADO", "RESOLVIDO"];
 
+// Precisa de ação do escritório: análise com mudança e reunião a marcar ou
+// cliente já informado (falta fazer a troca). "Agendada" só espera a data.
+export function precisaAcao(status: StatusAnalise, reuniao: StatusReuniao | null): boolean {
+  return status === "COM_MUDANCA" && (reuniao == null || reuniao === "A_MARCAR" || reuniao === "INFORMADO");
+}
+
+// Prazo interno da SOMA para concluir as trocas de regime que valem em 2027
+// (definido pelo escritório: 31/12/2026, com folga antes do prazo legal de
+// opção/saída do Simples no último dia útil de janeiro).
+export const PRAZO_TROCA_REGIME = "2026-12-31";
+
 export function ehStatusReuniao(v: unknown): v is StatusReuniao {
   return typeof v === "string" && (STATUS_REUNIAO as string[]).includes(v);
 }
 
-// "2026-12-10" → "10/12/2026"
-export function formatarDataReuniao(d: string | null): string | null {
-  if (!d) return null;
-  const [a, m, dia] = d.split("-");
-  return `${dia}/${m}/${a}`;
-}
 
 export const LIVRO_CAIXA_VAZIO: LivroCaixa = { tem: false, mediaMensal: null, meses: {} };
 

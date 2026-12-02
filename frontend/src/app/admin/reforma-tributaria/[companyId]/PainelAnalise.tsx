@@ -13,7 +13,6 @@ import {
   type SalvarAnaliseInput,
 } from "@/lib/actions/reforma-tributaria";
 import { NOME_REGIME, type RegimeSimulado } from "@/lib/reforma-tributaria/motor";
-import { Input } from "@/components/ui/Input";
 import { ComunicarCliente } from "./ComunicarCliente";
 import {
   ROTULO_REUNIAO,
@@ -70,7 +69,6 @@ export function PainelAnalise({
   );
   const opcoes = opcoesMudanca(regimeAtual);
   const [reuniao, setReuniao] = useState<StatusReuniao>(analise?.reuniao ?? "A_MARCAR");
-  const [reuniaoData, setReuniaoData] = useState(analise?.reuniaoData ?? "");
 
   function salvar() {
     setMsg(null);
@@ -83,7 +81,7 @@ export function PainelAnalise({
         mudancaPara: status === "COM_MUDANCA" ? mudancaPara : null,
         anoReferencia: ano,
         reuniao: status === "COM_MUDANCA" ? reuniao : null,
-        reuniaoData: status === "COM_MUDANCA" && reuniao !== "A_MARCAR" ? reuniaoData || null : null,
+        reuniaoData: null,
       });
       setMsg(r ?? null);
       if (r?.ok) router.refresh();
@@ -159,11 +157,7 @@ export function PainelAnalise({
               <Select
                 id="reuniao"
                 value={reuniao}
-                onChange={(ev) => {
-                  const novo = ev.target.value as StatusReuniao;
-                  setReuniao(novo);
-                  if (novo === "A_MARCAR") setReuniaoData("");
-                }}
+                onChange={(ev) => setReuniao(ev.target.value as StatusReuniao)}
               >
                 {STATUS_REUNIAO.map((r) => (
                   <option key={r} value={r}>
@@ -171,19 +165,6 @@ export function PainelAnalise({
                   </option>
                 ))}
               </Select>
-            </Field>
-          )}
-          {status === "COM_MUDANCA" && reuniao !== "A_MARCAR" && (
-            <Field
-              label={reuniao === "AGENDADA" ? "Data marcada" : "Data da reunião"}
-              htmlFor="reuniao-data"
-            >
-              <Input
-                id="reuniao-data"
-                type="date"
-                value={reuniaoData}
-                onChange={(ev) => setReuniaoData(ev.target.value)}
-              />
             </Field>
           )}
         </div>
@@ -224,7 +205,14 @@ export function PainelAnalise({
         {msg?.ok && <span className="text-sm font-medium text-success">{msg.ok}</span>}
         {msg?.error && <span className="text-sm font-medium text-danger">{msg.error}</span>}
       </div>
-      {textoCliente && <ComunicarCliente key={textoCliente} companyId={companyId} texto={textoCliente} />}
+      {textoCliente && (
+        <ComunicarCliente
+          key={textoCliente}
+          companyId={companyId}
+          texto={textoCliente}
+          enviadoEm={analise?.comunicadoEnviadoEm ?? null}
+        />
+      )}
     </Card>
   );
 }

@@ -2,10 +2,19 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
+import { EnviadoClienteBotao } from "../EnviadoClienteBotao";
 
 // Imagem + texto para o contador mandar ao cliente pelo WhatsApp (manual,
 // sem integração). Ambos vêm da análise SALVA — mudou algo, salve antes.
-export function ComunicarCliente({ companyId, texto }: { companyId: string; texto: string }) {
+export function ComunicarCliente({
+  companyId,
+  texto,
+  enviadoEm,
+}: {
+  companyId: string;
+  texto: string;
+  enviadoEm: string | null;
+}) {
   const [aberto, setAberto] = useState(false);
   const [textoEditado, setTextoEditado] = useState(texto);
   const [copiado, setCopiado] = useState<"texto" | "imagem" | null>(null);
@@ -31,7 +40,8 @@ export function ComunicarCliente({ companyId, texto }: { companyId: string; text
 
   if (!aberto) {
     return (
-      <div className="mt-5 border-t border-border/70 pt-4">
+      <div className="mt-5 flex flex-wrap items-start gap-3 border-t border-border/70 pt-4">
+        <div>
         <Button
           type="button"
           onClick={() => {
@@ -46,6 +56,8 @@ export function ComunicarCliente({ companyId, texto }: { companyId: string; text
         <p className="mt-1.5 text-xs text-foreground/55">
           Usa a análise salva. Se você mudou algo acima, salve antes de gerar.
         </p>
+        </div>
+        <EnviadoClienteBotao companyId={companyId} enviadoEm={enviadoEm} grande />
       </div>
     );
   }
@@ -109,6 +121,10 @@ export function ComunicarCliente({ companyId, texto }: { companyId: string; text
             >
               {copiado === "texto" ? "Texto copiado ✓" : "Copiar texto"}
             </button>
+          </div>
+          <div className="mt-3 border-t border-border/70 pt-3">
+            <div className="mb-1.5 text-xs text-foreground/55">Mandou a imagem e o texto no WhatsApp? Marque aqui:</div>
+            <EnviadoClienteBotao companyId={companyId} enviadoEm={enviadoEm} grande />
           </div>
         </div>
       </div>
