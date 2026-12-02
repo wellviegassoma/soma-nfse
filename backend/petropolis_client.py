@@ -235,6 +235,18 @@ class ClientePetropolis:
         m = re.search(r"CMC\s*([\d]+)\s*-\s*([\d./-]+)", resp.text)
         cnpj_devolvido = _somente_digitos(m.group(2)) if m else None
         if cnpj_devolvido != _somente_digitos(cnpj_esperado):
+            # Causa mais comum (achado real, Imperial Radiologia 414 em
+            # 02/12/2026): o CMC está certo, mas a empresa não está
+            # vinculada ao login do escritório no site — o site ignora a
+            # troca e continua noutra empresa. Confere numa sessão nova
+            # (esta pode já estar travada) se o CMC está na carteira.
+            if not self._login_proprio and not _cmc_na_carteira_do_escritorio(cmc):
+                raise ErroPetropolis(
+                    f"A empresa (CMC {cmc}) não está vinculada ao login da SOMA no ISS de "
+                    "Petrópolis — ela não aparece na lista de clientes do escritório no site. "
+                    "Vincule a SOMA como contador da empresa na Prefeitura, ou cadastre o login "
+                    "próprio da empresa no SOMA."
+                )
             raise ErroPetropolis(
                 f"CMC {cmc} não corresponde ao CNPJ esperado {cnpj_esperado} "
                 f"(o site devolveu CNPJ {cnpj_devolvido or 'nenhum'} — confira se o CMC "
@@ -797,3 +809,16 @@ class ClientePetropolis:
                 self._selecionar_empresa_por_cnpj(cnpj)
         self._consolidar_periodo(ano, mes)
         return self.buscar_guia_iss(cnpj, competencia, cmc)
+
+
+def _cmc_na_carteira_do_escritorio(cmc: str) -> bool:
+    """SÓ LEITURA: abre uma sessão nova com o login do escritório e diz se o
+    CMC aparece na lista de clientes. Na dúvida (falha de rede, site fora)
+    devolve True, pra cair na mensagem genérica de CMC divergente."""
+    try:
+        with ClientePetropolis() as cliente:
+            clientes = cliente.listar_clientes_contador()
+    except Exception:
+        return True
+    alvo = _somente_digitos(cmc).lstrip("0")
+    return any(_somente_digitos(c.get("cmc", "")).lstrip("0") == alvo for c in clientes)
