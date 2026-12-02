@@ -24,13 +24,14 @@
 // calculadora oficial tem efeito vinculante). Simplificações assumidas e
 // mostradas na tela: receita constante no ano; créditos de CBS/IBS sobre
 // compras à alíquota cheia (fornecedor no regime regular); Lucro Real e
-// Anexos I, II e IV não simulados.
+// Anexos I e II não simulados (Anexo IV: CPP fora do DAS, em GPS).
 
 import { calcularSimplesNacional } from "@/lib/calculo-impostos";
 import {
   ALIQUOTAS_REFERENCIA,
   ENCARGO_PATRONAL_PRO_LABORE,
   ENCARGO_PATRONAL_SALARIOS,
+  ENCARGO_PATRONAL_SALARIOS_ANEXO_IV,
   FATOR_ISS_ICMS,
   LIMITE_LUCRO_PRESUMIDO,
   LIMITE_SIMPLES,
@@ -56,7 +57,7 @@ export type EntradaSimulacao = {
   fgtsAnual: number;
   // Anexo III × V pelo Fator R (folha ÷ receita ≥ 28% → III).
   sujeitoFatorR: boolean;
-  // Atividade do Anexo IV (CPP fora do DAS) — Simples não simulado.
+  // Atividade sempre no Anexo IV (ex.: advocacia): tabela própria, CPP fora do DAS.
   anexoIV?: boolean;
   // ISS fora do Simples: percentual sobre a receita OU fixo anual (uniprofissional).
   aliquotaIss: number; // fração
@@ -160,11 +161,22 @@ function dasBase(e: EntradaSimulacao) {
     rbt12Estimado: false,
     sujeitoFatorR: e.sujeitoFatorR,
     fatorRPercentual: fr,
+    receitaAnexoIV: e.anexoIV ? e.receitaAnual : 0,
   });
 }
 
+// Anexo IV: o DAS não tem CPP — o INSS patronal vai em GPS sobre a folha.
+function cppForaDoDasAnexoIV(e: EntradaSimulacao): Componente[] {
+  if (!e.anexoIV) return [];
+  return [
+    {
+      rotulo: "CPP — INSS patronal (fora do DAS, Anexo IV)",
+      valor: e.salariosAnual * ENCARGO_PATRONAL_SALARIOS_ANEXO_IV + e.proLaboreAnual * ENCARGO_PATRONAL_PRO_LABORE,
+    },
+  ];
+}
+
 function elegibilidadeSimples(e: EntradaSimulacao) {
-  if (e.anexoIV) return { elegivel: false, motivo: "Atividade do Anexo IV (CPP fora do DAS) — não simulado" };
   return e.receitaAnual > LIMITE_SIMPLES
     ? { elegivel: false, motivo: "Receita acima de R$ 4,8 milhões/ano" }
     : { elegivel: true };
@@ -180,7 +192,7 @@ export function simularSimples(e: EntradaSimulacao, ano: AnoSimulacao): Cenario 
   const componentes: Componente[] = [
     { rotulo: "IRPJ (no DAS)", valor: p.irpj },
     { rotulo: "CSLL (no DAS)", valor: p.csll },
-    { rotulo: "CPP — INSS patronal (no DAS)", valor: p.cpp },
+    ...(e.anexoIV ? cppForaDoDasAnexoIV(e) : [{ rotulo: "CPP — INSS patronal (no DAS)", valor: p.cpp }]),
     reforma
       ? { rotulo: "CBS (no DAS, no lugar de PIS/COFINS)", valor: pisCofins, destaque: "novo" }
       : { rotulo: "PIS/COFINS (no DAS)", valor: pisCofins },
@@ -193,7 +205,7 @@ export function simularSimples(e: EntradaSimulacao, ano: AnoSimulacao): Cenario 
   }
   // Planejamento clássico: no Anexo V por pouco, aumentar pró-labore leva ao III.
   const fr = fatorR(e);
-  if (e.sujeitoFatorR && fr != null && fr < 0.28) {
+  if (!e.anexoIV && e.sujeitoFatorR && fr != null && fr < 0.28) {
     const falta = 0.28 * e.receitaAnual - folhaComEncargos(e);
     avisos.push(
       `Fator R ${(fr * 100).toFixed(1)}%: faltam ${falta.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 })}/ano de folha para o Anexo III`,
@@ -218,7 +230,7 @@ export function simularSimplesHibrido(e: EntradaSimulacao, ano: AnoSimulacao): C
   const componentes: Componente[] = [
     { rotulo: "IRPJ (no DAS)", valor: p.irpj },
     { rotulo: "CSLL (no DAS)", valor: p.csll },
-    { rotulo: "CPP — INSS patronal (no DAS)", valor: p.cpp },
+    ...(e.anexoIV ? cppForaDoDasAnexoIV(e) : [{ rotulo: "CPP — INSS patronal (no DAS)", valor: p.cpp }]),
     { rotulo: "ISS (no DAS)", valor: p.iss * fator, destaque: fator < 1 ? "saindo" : undefined },
     { rotulo: "CBS regular (débito − crédito)", valor: reg.cbs, destaque: "novo" },
     { rotulo: "IBS regular (débito − crédito)", valor: reg.ibs, destaque: "novo" },

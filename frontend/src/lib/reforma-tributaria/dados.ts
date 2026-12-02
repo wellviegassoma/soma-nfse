@@ -249,7 +249,10 @@ export async function carregarBasesReforma(
     const trat = tratamentos.get(c.id);
     let origemAnexo: BaseEmpresaReforma["origemAnexo"];
     let sujeitoFatorR: boolean;
-    if (c.tax_regime === "SIMPLES_NACIONAL") {
+    if (trat?.has("ANEXO_IV_FIXO")) {
+      origemAnexo = "servicos";
+      sujeitoFatorR = false;
+    } else if (c.tax_regime === "SIMPLES_NACIONAL") {
       origemAnexo = "cadastro";
       sujeitoFatorR = Boolean(c.sujeito_fator_r);
     } else if (trat && trat.size > 0) {
@@ -259,7 +262,10 @@ export async function carregarBasesReforma(
       origemAnexo = "presumido";
       sujeitoFatorR = true;
     }
-    const anexoIV = c.tax_regime !== "SIMPLES_NACIONAL" && Boolean(trat?.has("ANEXO_IV_FIXO"));
+    // Atividade sempre no Anexo IV (ex.: advocacia, LC 123 §5º-C) pelos
+    // serviços cadastrados — vale também para cliente do Simples (o cadastro
+    // da empresa só guarda o Fator R; o Anexo IV vem da atividade do serviço).
+    const anexoIV = Boolean(trat?.has("ANEXO_IV_FIXO"));
 
     const issTipo = c.iss_tipo as IssTipo;
     const issFixoAnual =

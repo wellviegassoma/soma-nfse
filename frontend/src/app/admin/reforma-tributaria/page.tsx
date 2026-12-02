@@ -658,7 +658,7 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
           <strong className="text-foreground/80">Simulação para planejamento, não é apuração.</strong> A Portaria Cotec nº
           342/2026 diz que nem o código oficial tem efeito vinculante — confirme cada troca de regime com o contador
           responsável. Simplificações: receita dos últimos 12 meses repetida no ano simulado; créditos de CBS/IBS sobre
-          compras à alíquota cheia; Lucro Real e Anexos I, II e IV do Simples não simulados; INSS patronal fora do
+          compras à alíquota cheia; Lucro Real e Anexos I e II do Simples não simulados; INSS patronal fora do
           Simples com RAT 2% + Terceiros 5,8%.
         </p>
         <p className="mt-2">

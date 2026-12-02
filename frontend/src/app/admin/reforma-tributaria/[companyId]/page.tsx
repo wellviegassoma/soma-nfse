@@ -54,7 +54,9 @@ export default async function SimuladorEmpresaPage(props: PageProps<"/admin/refo
         {!base.pessoaFisica && (
           <p className="text-xs text-foreground/50">
             Anexo do Simples:{" "}
-            {base.origemAnexo === "cadastro"
+            {base.entradaSistema.anexoIV
+              ? "Anexo IV pela atividade dos serviços cadastrados (INSS patronal fora do DAS)"
+              : base.origemAnexo === "cadastro"
               ? "Fator R conforme o cadastro da empresa"
               : base.origemAnexo === "servicos"
                 ? "pela atividade dos serviços cadastrados"

@@ -27,6 +27,7 @@ const entradaSchema = z
     proLaboreAnual: dinheiro,
     fgtsAnual: dinheiro,
     sujeitoFatorR: z.boolean(),
+    anexoIV: z.boolean(),
     aliquotaIss: fracao,
     reducaoCbsIbs: fracao,
     custosCreditaveisPct: fracao,

@@ -110,6 +110,7 @@ export const CAMPOS_ENTRADA_SALVOS = [
   "proLaboreAnual",
   "fgtsAnual",
   "sujeitoFatorR",
+  "anexoIV",
   "aliquotaIss",
   "reducaoCbsIbs",
   "custosCreditaveisPct",

@@ -111,6 +111,10 @@ export const OPCOES_REDUCAO = [
 // + Terceiros 5,8% sobre salários; 20% sobre pró-labore.
 export const ENCARGO_PATRONAL_SALARIOS = 0.278;
 export const ENCARGO_PATRONAL_PRO_LABORE = 0.2;
+// Simples no Anexo IV (advocacia, construção, limpeza/vigilância): a CPP sai
+// do DAS e é paga em GPS — INSS 20% + RAT 2% (média) sobre salários, sem
+// Terceiros (LC 123 art. 13 §3º); 20% sobre pró-labore.
+export const ENCARGO_PATRONAL_SALARIOS_ANEXO_IV = 0.22;
 
 export const LIMITE_SIMPLES = 4_800_000;
 export const SUBLIMITE_ISS_ICMS = 3_600_000;

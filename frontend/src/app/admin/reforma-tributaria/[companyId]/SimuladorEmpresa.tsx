@@ -138,17 +138,26 @@ export function SimuladorEmpresa({
             <Input id="b2b" type="number" step="5" {...pct("percentualB2b")} />
           </Field>
           <Field
-            label="Fator R"
+            label="Anexo do Simples"
             htmlFor="fr"
-            hint={fr != null ? `Folha ÷ receita = ${formatarPercentual(fr)} → Anexo ${!e.sujeitoFatorR || fr >= 0.28 ? "III" : "V"}` : undefined}
+            hint={
+              e.anexoIV
+                ? "Anexo IV: INSS patronal fora do DAS (GPS sobre a folha)"
+                : fr != null
+                  ? `Folha ÷ receita = ${formatarPercentual(fr)} → Anexo ${!e.sujeitoFatorR || fr >= 0.28 ? "III" : "V"}`
+                  : undefined
+            }
           >
             <Select
               id="fr"
-              value={e.sujeitoFatorR ? "1" : "0"}
-              onChange={(ev) => setE((s) => ({ ...s, sujeitoFatorR: ev.target.value === "1" }))}
+              value={e.anexoIV ? "4" : e.sujeitoFatorR ? "1" : "0"}
+              onChange={(ev) =>
+                setE((s) => ({ ...s, anexoIV: ev.target.value === "4", sujeitoFatorR: ev.target.value === "1" }))
+              }
             >
-              <option value="0">Não sujeito (Anexo III)</option>
-              <option value="1">Sujeito ao Fator R (III ou V)</option>
+              <option value="0">Anexo III (não sujeito ao Fator R)</option>
+              <option value="1">Fator R (Anexo III ou V)</option>
+              <option value="4">Anexo IV (ex.: advocacia)</option>
             </Select>
           </Field>
         </div>
@@ -263,6 +272,7 @@ export function SimuladorEmpresa({
             proLaboreAnual: base.proLaboreAnual,
             fgtsAnual: base.fgtsAnual,
             sujeitoFatorR: base.sujeitoFatorR,
+            anexoIV: Boolean(base.anexoIV),
             aliquotaIss: base.aliquotaIss,
             reducaoCbsIbs: base.reducaoCbsIbs,
             custosCreditaveisPct: base.custosCreditaveisPct,
