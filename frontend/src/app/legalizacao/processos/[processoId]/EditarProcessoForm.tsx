@@ -43,7 +43,7 @@ export function EditarProcessoForm({
       </Field>
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Prazo final" htmlFor="prazoFinal" hint="Quem está com a próxima etapa agora">
+        <Field label="Prazo final" htmlFor="prazoFinal" hint="Opcional">
           <Input id="prazoFinal" name="prazoFinal" type="date" defaultValue={processo.prazo_final ?? ""} disabled={!podeEditar} />
         </Field>
         <Field label="Responsável" htmlFor="responsavelId" hint="Quem está com a próxima etapa agora">
@@ -79,18 +79,18 @@ export function EditarProcessoForm({
       )}
 
       <div className="grid gap-4 sm:grid-cols-3">
-        <Field label="Contato — nome" htmlFor="contatoNome" hint="Quem está com a próxima etapa agora">
+        <Field label="Contato — nome" htmlFor="contatoNome" hint="Opcional">
           <Input id="contatoNome" name="contatoNome" defaultValue={processo.contato_nome ?? ""} disabled={!podeEditar} />
         </Field>
-        <Field label="Contato — e-mail" htmlFor="contatoEmail" hint="Quem está com a próxima etapa agora">
+        <Field label="Contato — e-mail" htmlFor="contatoEmail" hint="Opcional">
           <Input id="contatoEmail" name="contatoEmail" type="email" defaultValue={processo.contato_email ?? ""} disabled={!podeEditar} />
         </Field>
-        <Field label="Contato — WhatsApp" htmlFor="contatoWhatsapp" hint="Quem está com a próxima etapa agora">
+        <Field label="Contato — WhatsApp" htmlFor="contatoWhatsapp" hint="Opcional">
           <Input id="contatoWhatsapp" name="contatoWhatsapp" defaultValue={processo.contato_whatsapp ?? ""} disabled={!podeEditar} />
         </Field>
       </div>
 
-      <Field label="Detalhes" htmlFor="detalhes" hint="Quem está com a próxima etapa agora">
+      <Field label="Detalhes" htmlFor="detalhes" hint="Opcional">
         <textarea
           id="detalhes"
           name="detalhes"
