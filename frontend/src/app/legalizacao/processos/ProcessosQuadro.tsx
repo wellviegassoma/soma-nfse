@@ -7,6 +7,7 @@ import { cn } from "@/lib/cn";
 import { concluirFase, definirResponsavelProcesso } from "@/lib/actions/legalizacao-processos";
 import { Select } from "@/components/ui/Select";
 import { StatusBadge } from "./ProcessosTable";
+import { ParecerBox } from "./ParecerBox";
 import { TIPO_PROCESSO_LABELS, hojeSaoPaulo, type StatusEfetivo } from "./status";
 
 // A partir de quantos dias sem concluir etapa o card ganha o alerta "parado".
@@ -24,6 +25,11 @@ export type CardProcesso = {
   etapaAtual: { id: string; nome: string; posicao: number } | null;
   totalEtapas: number;
   diasParado: number;
+  parecer: string | null;
+  parecer_em: string | null;
+  parecer_por: string | null;
+  // Parecer escrito antes da última etapa concluída.
+  parecerDesatualizado: boolean;
 };
 
 export type Coluna = { chave: string; titulo: string; destaque?: boolean; cards: CardProcesso[] };
@@ -68,7 +74,7 @@ export function ProcessosQuadro({
           ) : (
             coluna.cards.map((card) => (
               <ProcessoCard
-                key={`${card.id}:${card.responsavel_id ?? ""}:${card.etapaAtual?.id ?? ""}`}
+                key={`${card.id}:${card.responsavel_id ?? ""}:${card.etapaAtual?.id ?? ""}:${card.parecer_em ?? ""}`}
                 card={card}
                 mostrarTipo={mostrarTipo}
                 podeEditar={podeEditar}
@@ -163,7 +169,20 @@ function ProcessoCard({
             parado há {card.diasParado} dias
           </span>
         )}
+        {parado && !card.parecer && (
+          <span className="rounded-full bg-danger-soft px-2 py-0.5 font-medium text-danger">sem justificativa</span>
+        )}
       </div>
+
+      <ParecerBox
+        processoId={card.id}
+        parecer={card.parecer}
+        parecerEm={card.parecer_em}
+        autorNome={responsaveis.find((r) => r.id === card.parecer_por)?.full_name ?? null}
+        desatualizado={card.parecerDesatualizado}
+        podeEditar={podeEditar}
+        compacto
+      />
 
       {podeEditar ? (
         <Select

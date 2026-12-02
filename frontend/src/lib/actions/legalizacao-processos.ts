@@ -415,6 +415,35 @@ export async function definirResponsavelProcesso(processoId: string, responsavel
   revalidatePath("/legalizacao/renovacoes");
 }
 
+// Parecer atual do processo (por que está parado, o que falta). Fica no
+// processo pra aparecer no quadro; cada versão vai pra Atividade.
+export async function salvarParecerProcesso(processoId: string, texto: string) {
+  await requirePermissao("legalizacao.editar");
+  const user = await requireUser();
+  const supabase = await createClient();
+  const parecer = texto.trim().slice(0, 1000);
+
+  const { error } = await supabase
+    .from("legalizacao_processos")
+    .update({
+      parecer: parecer || null,
+      parecer_em: parecer ? new Date().toISOString() : null,
+      parecer_por: parecer ? user.id : null,
+    })
+    .eq("id", processoId);
+  if (error) throw new Error("Não foi possível salvar o parecer.");
+
+  await supabase.from("legalizacao_processo_atividade").insert({
+    processo_id: processoId,
+    tipo: "ALTERACAO_PROCESSO",
+    autor_id: user.id,
+    corpo: parecer ? `Parecer: ${parecer}` : "Apagou o parecer.",
+  });
+
+  revalidatePath(`/legalizacao/processos/${processoId}`);
+  revalidatePath("/legalizacao/processos");
+}
+
 export async function definirPrazoFase(faseId: string, processoId: string, prazo: string | null) {
   await requirePermissao("legalizacao.editar");
   const user = await requireUser();

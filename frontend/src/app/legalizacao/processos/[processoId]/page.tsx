@@ -1,3 +1,4 @@
+import { ParecerBox } from "@/app/legalizacao/processos/ParecerBox";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requirePermissao, temPermissao } from "@/lib/auth";
@@ -47,7 +48,7 @@ export default async function ProcessoDetailPage(
     supabase
       .from("legalizacao_processos")
       .select(
-        "id, tipo_processo, nome, fluxo_nome, company_id, cnpj, data_inicio, prazo_final, data_conclusao, responsavel_id, detalhes, contato_nome, contato_email, contato_whatsapp, alteracao_itens, arquivado_em, licenca_tipo_id, licenca_vencimento, protocolo_numero, protocolo_data, guia_valor, guia_vencimento, licenca_tipo:legalizacao_tipos_documento(nome), company:companies(id, legal_name, trade_name, codigo_cliente, ativa)",
+        "id, tipo_processo, nome, fluxo_nome, company_id, cnpj, data_inicio, prazo_final, data_conclusao, responsavel_id, detalhes, contato_nome, contato_email, contato_whatsapp, alteracao_itens, arquivado_em, parecer, parecer_em, parecer_por, licenca_tipo_id, licenca_vencimento, protocolo_numero, protocolo_data, guia_valor, guia_vencimento, licenca_tipo:legalizacao_tipos_documento(nome), company:companies(id, legal_name, trade_name, codigo_cliente, ativa)",
       )
       .eq("id", processoId)
       .maybeSingle(),
@@ -102,6 +103,14 @@ export default async function ProcessoDetailPage(
   const hoje = hojeSaoPaulo();
   const status = statusEfetivoProcesso(processo, fasesTipadas as FaseParaStatus[], hoje);
   const progresso = andamento(fasesTipadas);
+  const ultimoMovimento = fasesTipadas.reduce(
+    (max, f) => (f.data_conclusao && f.data_conclusao > max ? f.data_conclusao : max),
+    processo.data_inicio as string,
+  );
+  const parecerDesatualizado = Boolean(
+    processo.parecer_em &&
+      new Date(processo.parecer_em).toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }) < ultimoMovimento,
+  );
 
   // Renovação: checklist e licença vigente (pra saber se já foi renovada).
   const ehRenovacao = processo.tipo_processo === "RENOVACAO" && processo.company_id && processo.licenca_tipo_id;
@@ -156,11 +165,22 @@ export default async function ProcessoDetailPage(
         </Link>
       </div>
 
+      {(processo.parecer || podeEditar) && (
+        <ParecerBox
+          processoId={processo.id}
+          parecer={processo.parecer}
+          parecerEm={processo.parecer_em}
+          autorNome={responsaveis.find((r) => r.id === processo.parecer_por)?.full_name ?? null}
+          desatualizado={parecerDesatualizado}
+          podeEditar={podeEditar}
+        />
+      )}
+
       {mostrarCadastrarEmpresa && podeEditar && (
         <Alert tone="warning">
           A última fase deste processo cria a empresa de verdade —{" "}
           <Link href={`/legalizacao/processos/${processo.id}/cadastrar-empresa`} className="underline">
-            cadastre a empresa
+            cadastre ou vincule a empresa
           </Link>{" "}
           pra poder concluir.
         </Alert>

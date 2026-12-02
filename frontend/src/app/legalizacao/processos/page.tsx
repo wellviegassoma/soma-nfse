@@ -57,7 +57,7 @@ export default async function ProcessosPage(
   let query = supabase
     .from("legalizacao_processos")
     .select(
-      "id, tipo_processo, nome, data_inicio, prazo_final, data_conclusao, responsavel_id",
+      "id, tipo_processo, nome, data_inicio, prazo_final, data_conclusao, responsavel_id, parecer, parecer_em, parecer_por",
     )
     .in("tipo_processo", [...TIPOS_SOCIETARIOS])
     .is("arquivado_em", null)
@@ -141,6 +141,13 @@ export default async function ProcessosPage(
         posicaoAtual >= 0 ? { id: fases[posicaoAtual].id, nome: fases[posicaoAtual].nome, posicao: posicaoAtual + 1 } : null,
       totalEtapas: fases.length,
       diasParado: Math.max(0, diasEntre(ultimoMovimento, hoje)),
+      parecer: p.parecer,
+      parecer_em: p.parecer_em,
+      parecer_por: p.parecer_por,
+      parecerDesatualizado: Boolean(
+        p.parecer_em &&
+          new Date(p.parecer_em).toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }) < ultimoMovimento,
+      ),
     };
   });
 
