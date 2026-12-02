@@ -30,7 +30,8 @@ export type BaseEmpresaReforma = {
   // "CNPJ: 00.000.000/0001-00" ou "CPF: …" (null sem documento).
   documento: string | null;
   // Últimos 12 meses fechados, mais antigo primeiro (notas + receita manual). Para a imagem ao cliente.
-  receitaMensal: { competencia: string; valor: number }[];
+  // manual = valor lançado à mão (receita manual), sobrepondo as notas.
+  receitaMensal: { competencia: string; valor: number; manual: boolean }[];
   // CPF (livro caixa / carnê-leão) — sem regime de PJ atual.
   pessoaFisica: boolean;
   taxRegime: TaxRegime | null;
@@ -297,7 +298,9 @@ export async function carregarBasesReforma(
         const d = formatarDocumentoEmpresa({ cnpj: c.cnpj, cpf: c.cpf });
         return d ? `${d.label}: ${d.valor}` : null;
       })(),
-      receitaMensal: [...meses12].reverse().map((m) => ({ competencia: m, valor: receitaMes(m) })),
+      receitaMensal: [...meses12]
+        .reverse()
+        .map((m) => ({ competencia: m, valor: receitaMes(m), manual: Boolean(porMesManual?.has(m)) })),
       pessoaFisica: c.person_type === "PF",
       // PF não tem regime de PJ, mesmo que algum campo antigo esteja preenchido.
       taxRegime: c.person_type === "PF" ? null : (c.tax_regime as TaxRegime | null),

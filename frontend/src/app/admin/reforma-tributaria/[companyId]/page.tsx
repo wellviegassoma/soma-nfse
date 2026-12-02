@@ -10,6 +10,7 @@ import { entradaPessoaFisica } from "@/lib/reforma-tributaria/analise";
 import { montarComunicado, textoComunicado } from "@/lib/reforma-tributaria/comunicado";
 import { SimuladorEmpresa } from "./SimuladorEmpresa";
 import { SimuladorPessoaFisica } from "./SimuladorPessoaFisica";
+import { FaturamentoMensal } from "./FaturamentoMensal";
 
 export const metadata = { title: "Simulador da Reforma — Painel SOMA" };
 
@@ -64,6 +65,12 @@ export default async function SimuladorEmpresaPage(props: PageProps<"/admin/refo
           </p>
         )}
       </div>
+      <FaturamentoMensal
+        companyId={base.id}
+        meses={base.receitaMensal}
+        receitaSimulada={base.pessoaFisica ? entradaPessoaFisica(base.entradaSistema, base.analise).receitaAnual : base.entrada.receitaAnual}
+        estimada={base.receitaEstimada}
+      />
       {base.pessoaFisica ? (
         <SimuladorPessoaFisica
           companyId={base.id}
