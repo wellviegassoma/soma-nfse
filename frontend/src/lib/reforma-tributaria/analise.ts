@@ -60,10 +60,11 @@ export const ROTULO_REUNIAO: Record<StatusReuniao, string> = {
 
 export const STATUS_REUNIAO: StatusReuniao[] = ["A_MARCAR", "AGENDADA", "INFORMADO", "RESOLVIDO"];
 
-// Precisa de ação do escritório: análise com mudança e reunião a marcar ou
-// cliente já informado (falta fazer a troca). "Agendada" só espera a data.
+// Precisa de ação do escritório: a mudança já foi decidida e ainda não foi
+// feita — reunião a marcar, reunião agendada (tem que acontecer) ou cliente
+// informado (falta fazer a troca). Só sai daqui quando vira "Resolvido".
 export function precisaAcao(status: StatusAnalise, reuniao: StatusReuniao | null): boolean {
-  return status === "COM_MUDANCA" && (reuniao == null || reuniao === "A_MARCAR" || reuniao === "INFORMADO");
+  return status === "COM_MUDANCA" && reuniao !== "RESOLVIDO";
 }
 
 // Prazo interno da SOMA para concluir as trocas de regime que valem em 2027

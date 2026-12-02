@@ -14,10 +14,10 @@ import {
   type StatusReuniao,
 } from "@/lib/reforma-tributaria/analise";
 
-// A_MARCAR e INFORMADO dependem de ação do escritório: laranja forte.
+// Tudo antes de "Resolvido" depende de ação do escritório: laranja.
 export const COR_REUNIAO: Record<StatusReuniao, string> = {
   A_MARCAR: "border-orange-600 bg-orange-600 text-white focus:ring-orange-400/40",
-  AGENDADA: "border-brand/50 text-brand focus:ring-brand/20",
+  AGENDADA: "border-orange-600 bg-orange-50 text-orange-800 focus:ring-orange-400/40",
   INFORMADO: "border-orange-600 bg-orange-600 text-white focus:ring-orange-400/40",
   RESOLVIDO: "border-success/50 text-success focus:ring-success/20",
 };

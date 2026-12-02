@@ -90,18 +90,16 @@ function linhaPessoaFisica(b: BaseEmpresaReforma, ano: AnoSimulacao) {
 }
 
 // Grupos da carteira, nesta ordem:
-//   acao      — com mudança e reunião a marcar / cliente informado (laranja, prazo)
+//   acao      — mudança decidida e ainda não feita: a marcar, agendada ou informado (laranja, prazo)
 //   enviar    — análise salva, mas a imagem + texto ainda não foi enviada ao cliente
-//   agendada  — reunião agendada (já enviado), só esperando
 //   analisar  — ainda não analisado
 //   concluido — enviado ao cliente e sem mudança / mudança feita
-type Grupo = "acao" | "enviar" | "agendada" | "analisar" | "concluido";
-const ORDEM_GRUPO: Grupo[] = ["acao", "enviar", "agendada", "analisar", "concluido"];
+type Grupo = "acao" | "enviar" | "analisar" | "concluido";
+const ORDEM_GRUPO: Grupo[] = ["acao", "enviar", "analisar", "concluido"];
 
 const TITULO_GRUPO: Record<Grupo, { titulo: string; cor: string }> = {
   acao: { titulo: "Precisam de ação — prazo 31/12/2026", cor: "bg-orange-600 text-white" },
   enviar: { titulo: "Analisados — falta enviar a análise ao cliente", cor: "bg-sky-600 text-white" },
-  agendada: { titulo: "Reunião agendada", cor: "bg-yellow-300 text-yellow-950" },
   analisar: { titulo: "Ainda não analisados", cor: "bg-surface-muted text-foreground/70" },
   concluido: { titulo: "Concluídos — análise enviada ao cliente", cor: "bg-success text-white" },
 };
@@ -110,7 +108,6 @@ function grupoDaLinha(l: { status: StatusAnalise; reuniao: StatusReuniao | null;
   if (precisaAcao(l.status, l.reuniao)) return "acao";
   if (l.status === "PENDENTE") return "analisar";
   if (!l.enviadoEm) return "enviar";
-  if (l.status === "COM_MUDANCA" && l.reuniao === "AGENDADA") return "agendada";
   return "concluido";
 }
 
@@ -120,6 +117,13 @@ function diasAte(data: string): number {
   const [a2, m2, d2] = data.split("-").map(Number);
   return Math.round((Date.UTC(a2, m2 - 1, d2) - Date.UTC(a, m - 1, d)) / 86_400_000);
 }
+
+// Dentro de "precisam de ação": fazer a troca, depois marcar reunião, depois agendada.
+function ordemAcao(r: StatusReuniao | null): number {
+  return r === "INFORMADO" ? 0 : r === "AGENDADA" ? 2 : 1;
+}
+
+const FILTROS_ACAO: string[] = ["acao-troca", "acao-marcar", "acao-agendada"];
 
 function reuniaoDaLinha(b: BaseEmpresaReforma, status: StatusAnalise) {
   return {
@@ -151,7 +155,7 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
   const custos = lerPercentual(sp.custos, CUSTOS_CREDITAVEIS_PADRAO);
   const b2b = lerPercentual(sp.b2b, B2B_PADRAO);
   const filtro =
-    sp.filtro === "troca" || sp.filtro === "sem-receita" || sp.filtro === "reunioes" || sp.filtro === "acoes" || sp.filtro === "enviar"
+    sp.filtro === "troca" || sp.filtro === "sem-receita" || sp.filtro === "reunioes" || sp.filtro === "acoes" || sp.filtro === "enviar" || FILTROS_ACAO.includes(String(sp.filtro))
       ? sp.filtro
       : "todas";
 
@@ -206,7 +210,7 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
       (x, y) =>
         ORDEM_GRUPO.indexOf(grupoDaLinha(x)) - ORDEM_GRUPO.indexOf(grupoDaLinha(y)) ||
         // Dentro de "precisam de ação": fazer a troca antes de marcar reunião.
-        Number(x.reuniao !== "INFORMADO") - Number(y.reuniao !== "INFORMADO") ||
+        ordemAcao(x.reuniao) - ordemAcao(y.reuniao) ||
         compararCodigo(x.b.codigoCliente, y.b.codigoCliente) ||
         x.b.nome.localeCompare(y.b.nome, "pt-BR"),
     );
@@ -229,6 +233,12 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
           ? reunioesEmAberto
           : filtro === "acoes"
             ? comAcao
+            : filtro === "acao-troca"
+              ? comAcao.filter((l) => l.reuniao === "INFORMADO")
+              : filtro === "acao-marcar"
+                ? comAcao.filter((l) => (l.reuniao ?? "A_MARCAR") === "A_MARCAR")
+                : filtro === "acao-agendada"
+                  ? comAcao.filter((l) => l.reuniao === "AGENDADA")
             : filtro === "enviar"
               ? faltaEnviar
               : linhas;
@@ -258,10 +268,7 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
               <div className="text-base font-bold text-orange-900">
                 {comAcao.length === 1 ? "cliente precisa de ação sua" : "clientes precisam de ação sua"}
               </div>
-              <div className="text-sm text-orange-900/80">
-                {contaReuniao("INFORMADO")} já informado(s) — fazer a troca · {contaReuniao("A_MARCAR")} reunião(ões) a
-                marcar
-              </div>
+              <div className="text-sm text-orange-900/80">mudança decidida, ainda não feita</div>
             </div>
           </div>
           <div className="rounded-lg bg-orange-600 px-4 py-2 text-white">
@@ -270,6 +277,28 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
               31/12/2026 ·{" "}
               {diasPrazo > 0 ? `faltam ${diasPrazo} dias` : diasPrazo === 0 ? "é hoje" : `venceu há ${-diasPrazo} dias`}
             </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                ["acao-troca", "Fazer a troca", contaReuniao("INFORMADO")],
+                ["acao-marcar", "Marcar reunião", contaReuniao("A_MARCAR")],
+                ["acao-agendada", "Reunião agendada", contaReuniao("AGENDADA")],
+              ] as const
+            ).map(([f, rotulo, n]) => (
+              <Link
+                key={f}
+                href={`/admin/reforma-tributaria?ano=${ano}&custos=${custos * 100}&b2b=${b2b * 100}&filtro=${f}`}
+                className={cn(
+                  "inline-flex items-center gap-2 rounded-full border-2 px-3 py-1.5 text-sm font-semibold",
+                  filtro === f
+                    ? "border-orange-700 bg-orange-700 text-white"
+                    : "border-orange-600 bg-white text-orange-800 hover:bg-orange-50",
+                )}
+              >
+                <span className="text-lg leading-none">{n}</span> {rotulo}
+              </Link>
+            ))}
           </div>
           {filtro !== "acoes" && (
             <Link
@@ -316,6 +345,9 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                 <option value="troca">Só com troca recomendada</option>
                 <option value="sem-receita">Só sem receita no sistema</option>
                 <option value="acoes">Só com ação pendente (laranja)</option>
+                <option value="acao-troca">↳ Cliente informado — fazer a troca</option>
+                <option value="acao-marcar">↳ Reunião a marcar</option>
+                <option value="acao-agendada">↳ Reunião agendada</option>
                 <option value="enviar">Só falta enviar a análise ao cliente</option>
                 <option value="reunioes">Só reuniões em aberto</option>
               </Select>
@@ -435,10 +467,6 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                   // falta fazer a troca): laranja forte, barra grossa — tem prazo.
                   precisaAcao(l.status, l.reuniao) &&
                     "bg-orange-100 shadow-[inset_8px_0_0_var(--color-orange-600)]",
-                  // Reunião agendada: só esperando — amarelo.
-                  l.status === "COM_MUDANCA" &&
-                    l.reuniao === "AGENDADA" &&
-                    "bg-yellow-100 shadow-[inset_4px_0_0_var(--color-yellow-400)]",
                   // Mudança já feita com o cliente: sai do amarelo (nada pendente).
                   l.status === "COM_MUDANCA" &&
                     l.reuniao === "RESOLVIDO" &&
@@ -454,7 +482,7 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                   <div className="font-medium text-foreground">
                     {precisaAcao(l.status, l.reuniao) && (
                       <span className="mr-2 inline-flex rounded bg-orange-600 px-1.5 py-0.5 align-middle text-[11px] font-bold tracking-wide text-white">
-                        {l.reuniao === "INFORMADO" ? "FAZER A TROCA" : "MARCAR REUNIÃO"}
+                        {l.reuniao === "INFORMADO" ? "FAZER A TROCA" : l.reuniao === "AGENDADA" ? "REUNIÃO AGENDADA" : "MARCAR REUNIÃO"}
                       </span>
                     )}
                     {l.status !== "PENDENTE" && !l.enviadoEm && (
@@ -509,7 +537,7 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                         className={cn(
                           "mt-1 text-xs font-medium",
                           (l.reuniao ?? "A_MARCAR") === "A_MARCAR" && "font-bold text-orange-700",
-                          l.reuniao === "AGENDADA" && "text-brand",
+                          l.reuniao === "AGENDADA" && "font-bold text-orange-700",
                           l.reuniao === "INFORMADO" && "font-bold text-orange-700",
                           l.reuniao === "RESOLVIDO" && "text-success",
                         )}
