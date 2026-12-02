@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requirePermissao, temPermissao } from "@/lib/auth";
+import { requirePermissao, requireUser, temPermissao } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { listarResponsaveisLegalizacao } from "@/lib/actions/legalizacao-processos";
 import { Card } from "@/components/ui/Card";
@@ -16,7 +16,9 @@ import {
   type FaseParaStatus,
   type StatusEfetivo,
 } from "@/app/legalizacao/processos/status";
-import { ProcessosTable, type ProcessoLinha } from "./ProcessosTable";
+import { ProcessosQuadro, type CardProcesso, type Coluna } from "./ProcessosQuadro";
+import { diasEntre } from "@/lib/legalizacao-licencas";
+import { cn } from "@/lib/cn";
 import { buscarTudoPaginado } from "@/lib/supabase/paginacao";
 
 export const metadata = { title: "Processos — Legalização" };
@@ -35,6 +37,7 @@ export default async function ProcessosPage(
 ) {
   await requirePermissao("legalizacao.ver");
   const podeEditar = await temPermissao("legalizacao.editar");
+  const user = await requireUser();
   const searchParams = await props.searchParams;
 
   const q = typeof searchParams.q === "string" ? searchParams.q.trim() : "";
@@ -44,13 +47,15 @@ export default async function ProcessosPage(
   const statusFiltro = typeof searchParams.status === "string" ? searchParams.status : "";
   const dataInicioDe = typeof searchParams.dataInicioDe === "string" ? searchParams.dataInicioDe : "";
   const dataInicioAte = typeof searchParams.dataInicioAte === "string" ? searchParams.dataInicioAte : "";
+  const ver = searchParams.ver === "responsavel" ? "responsavel" : "tipo";
+  const meus = searchParams.meus === "1";
 
   const supabase = await createClient();
 
   let query = supabase
     .from("legalizacao_processos")
     .select(
-      "id, tipo_processo, nome, fluxo_nome, company_id, data_inicio, prazo_final, data_conclusao, responsavel:profiles!legalizacao_processos_responsavel_id_fkey(id, full_name)",
+      "id, tipo_processo, nome, data_inicio, prazo_final, data_conclusao, responsavel_id",
     )
     .in("tipo_processo", [...TIPOS_SOCIETARIOS])
     .is("arquivado_em", null)
@@ -58,7 +63,9 @@ export default async function ProcessosPage(
 
   if (q) query = query.ilike("nome", `%${q.replace(/[,()]/g, " ").trim()}%`);
   if (tipo) query = query.eq("tipo_processo", tipo);
-  if (responsavelId) query = query.eq("responsavel_id", responsavelId);
+  if (meus) query = query.eq("responsavel_id", user.id);
+  else if (responsavelId === "sem") query = query.is("responsavel_id", null);
+  else if (responsavelId) query = query.eq("responsavel_id", responsavelId);
   if (dataInicioDe) query = query.gte("data_inicio", dataInicioDe);
   if (dataInicioAte) query = query.lte("data_inicio", dataInicioAte);
 
@@ -86,7 +93,7 @@ export default async function ProcessosPage(
           supabase
             .from("legalizacao_processo_fases")
             .select(
-              "id, processo_id, nome, ordem, acao, responsavel_id, prazo, status_manual, data_conclusao, responsavel:profiles!legalizacao_processo_fases_responsavel_id_fkey(full_name)",
+              "id, processo_id, nome, ordem, prazo, status_manual, data_conclusao",
             )
             .in("processo_id", bloco)
             .order("ordem", { ascending: true })
@@ -107,32 +114,31 @@ export default async function ProcessosPage(
   }
 
   const hoje = hojeSaoPaulo();
-  const linhas: ProcessoLinha[] = (processos ?? []).map((p) => {
-    const fases = (fasesPorProcesso.get(p.id) ?? []) as unknown as FaseParaStatus[];
+  const linhas: CardProcesso[] = (processos ?? []).map((p) => {
+    const fases = (fasesPorProcesso.get(p.id) ?? []) as unknown as (FaseParaStatus & {
+      id: string;
+      nome: string;
+    })[];
     const status = statusEfetivoProcesso(p, fases, hoje);
+    const posicaoAtual = fases.findIndex((f) => !f.data_conclusao);
+    // "Parado há X dias": desde a última etapa concluída; sem nenhuma, desde o início.
+    const ultimoMovimento = fases.reduce(
+      (max, f) => (f.data_conclusao && f.data_conclusao > max ? f.data_conclusao : max),
+      p.data_inicio,
+    );
     return {
       id: p.id,
       tipo_processo: p.tipo_processo,
       nome: p.nome,
-      fluxo_nome: p.fluxo_nome,
-      company_id: p.company_id,
-      data_inicio: p.data_inicio,
+      responsavel_id: p.responsavel_id,
       prazo_final: p.prazo_final,
       data_conclusao: p.data_conclusao,
-      responsavel_nome: (p.responsavel as unknown as { full_name: string } | null)?.full_name ?? null,
       status,
       andamento: andamento(fases),
-      fases: (fasesPorProcesso.get(p.id) ?? []).map((f) => ({
-        id: f.id,
-        nome: f.nome,
-        ordem: f.ordem,
-        acao: f.acao,
-        prazo: f.prazo,
-        status_manual: f.status_manual,
-        data_conclusao: f.data_conclusao,
-        responsavel_id: f.responsavel_id,
-        responsavel_nome: (f.responsavel as unknown as { full_name: string } | null)?.full_name ?? null,
-      })) as ProcessoLinha["fases"],
+      etapaAtual:
+        posicaoAtual >= 0 ? { id: fases[posicaoAtual].id, nome: fases[posicaoAtual].nome, posicao: posicaoAtual + 1 } : null,
+      totalEtapas: fases.length,
+      diasParado: Math.max(0, diasEntre(ultimoMovimento, hoje)),
     };
   });
 
@@ -141,22 +147,50 @@ export default async function ProcessosPage(
     contagemPorStatus.set(linha.status, (contagemPorStatus.get(linha.status) ?? 0) + 1);
   }
 
-  const linhasDoStatus = statusFiltro ? linhas.filter((l) => l.status === statusFiltro) : linhas;
-  // Concluídos sempre no fim da lista (não ficam misturados com os em andamento);
-  // os em andamento mantêm a ordem de criação (mais novo primeiro) e os
-  // concluídos vêm do concluído mais recentemente pro mais antigo.
-  const linhasFiltradas = [
-    ...linhasDoStatus.filter((l) => l.status !== "CONCLUIDO"),
-    ...linhasDoStatus
-      .filter((l) => l.status === "CONCLUIDO")
-      .sort((a, b) => (b.data_conclusao ?? "").localeCompare(a.data_conclusao ?? "")),
-  ];
+  // Quadros mostram o que está em andamento; concluídos só pelo card "Concluído".
+  const linhasFiltradas = (
+    statusFiltro ? linhas.filter((l) => l.status === statusFiltro) : linhas.filter((l) => l.status !== "CONCLUIDO")
+  ).sort((a, b) =>
+    statusFiltro === "CONCLUIDO"
+      ? (b.data_conclusao ?? "").localeCompare(a.data_conclusao ?? "")
+      : // Atrasados primeiro, depois os mais parados.
+        Number(b.status === "ATRASADA") - Number(a.status === "ATRASADA") || b.diasParado - a.diasParado,
+  );
+
+  const nomeResp = new Map(responsaveis.map((r) => [r.id, r.full_name]));
+  let colunas: Coluna[];
+  if (ver === "tipo") {
+    colunas = TIPOS_SOCIETARIOS.filter((t) => !tipo || t === tipo).map((t) => ({
+      chave: t,
+      titulo: t === "ENCERRAMENTO" ? "Distrato / encerramento" : TIPO_PROCESSO_LABELS[t],
+      cards: linhasFiltradas.filter((l) => l.tipo_processo === t),
+    }));
+  } else {
+    const porPessoa = new Map<string, CardProcesso[]>();
+    for (const l of linhasFiltradas) {
+      const k = l.responsavel_id ?? "";
+      porPessoa.set(k, [...(porPessoa.get(k) ?? []), l]);
+    }
+    // Você primeiro, "Sem responsável" sempre (é a fila de distribuição), depois quem tem processo.
+    const ids = [...porPessoa.keys()].filter((k) => k && k !== user.id);
+    ids.sort((a, b) => (nomeResp.get(a) ?? "").localeCompare(nomeResp.get(b) ?? ""));
+    colunas = [
+      ...(nomeResp.has(user.id) || porPessoa.has(user.id)
+        ? [{ chave: user.id, titulo: `Você — ${nomeResp.get(user.id) ?? ""}`, destaque: true, cards: porPessoa.get(user.id) ?? [] }]
+        : []),
+      ...(meus ? [] : [{ chave: "sem", titulo: "Sem responsável", cards: porPessoa.get("") ?? [] }]),
+      ...ids.map((id) => ({ chave: id, titulo: nomeResp.get(id) ?? "Outra pessoa", cards: porPessoa.get(id) ?? [] })),
+    ];
+  }
 
   const query2 = (extra: Record<string, string>) => {
     const params = new URLSearchParams();
     if (q) params.set("q", q);
     if (tipo) params.set("tipo", tipo);
     if (responsavelId) params.set("responsavelId", responsavelId);
+    if (ver !== "tipo") params.set("ver", ver);
+    if (meus) params.set("meus", "1");
+    if (statusFiltro) params.set("status", statusFiltro);
     if (dataInicioDe) params.set("dataInicioDe", dataInicioDe);
     if (dataInicioAte) params.set("dataInicioAte", dataInicioAte);
     for (const [k, v] of Object.entries(extra)) {
@@ -173,7 +207,7 @@ export default async function ProcessosPage(
         <div>
           <h1 className="text-xl font-semibold text-foreground">Processos</h1>
           <p className="text-sm text-foreground/60">
-            Abertura, alteração contratual e encerramento de empresas — {linhas.length} processo(s) ativo(s).
+            Abertura, alteração contratual e encerramento de empresas — {linhas.filter((l) => l.status !== "CONCLUIDO").length} em andamento.
           </p>
           <Link href="/legalizacao/renovacoes" className="text-sm font-medium text-brand hover:underline">
             Renovações de alvará e licenças ({renovacoesEmAndamento ?? 0} em andamento) →
@@ -188,7 +222,7 @@ export default async function ProcessosPage(
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         {STATUS_ORDEM.map((status) => (
-          <Link key={status} href={query2({ status: status === statusFiltro ? "" : status })}>
+          <Link key={status} href={query2({ status: status === statusFiltro ? "" : status })} scroll={false}>
             <Card
               className={`p-4 transition-colors ${statusFiltro === status ? "border-brand ring-2 ring-brand/20" : "hover:bg-surface-muted"}`}
             >
@@ -224,6 +258,7 @@ export default async function ProcessosPage(
                 {r.full_name}
               </option>
             ))}
+            <option value="sem">Sem responsável</option>
           </Select>
         </div>
         <div className="flex flex-col gap-1.5">
@@ -235,11 +270,13 @@ export default async function ProcessosPage(
           <Input name="dataInicioAte" type="date" defaultValue={dataInicioAte} className="w-40" />
         </div>
         {statusFiltro && <input type="hidden" name="status" value={statusFiltro} />}
+        {ver !== "tipo" && <input type="hidden" name="ver" value={ver} />}
+        {meus && <input type="hidden" name="meus" value="1" />}
         <Button type="submit" variant="secondary">
           Filtrar
         </Button>
-        {(q || tipo || responsavelId || dataInicioDe || dataInicioAte || statusFiltro) && (
-          <Link href="/legalizacao/processos">
+        {(q || tipo || responsavelId || dataInicioDe || dataInicioAte || statusFiltro || meus) && (
+          <Link href={ver === "tipo" ? "/legalizacao/processos" : "/legalizacao/processos?ver=responsavel"}>
             <Button type="button" variant="ghost">
               Limpar
             </Button>
@@ -250,7 +287,48 @@ export default async function ProcessosPage(
         </Link>
       </form>
 
-      <ProcessosTable linhas={linhasFiltradas} podeEditar={podeEditar} responsaveis={responsaveis} />
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="inline-flex rounded-lg border border-border bg-surface p-0.5 text-sm">
+          {(
+            [
+              ["tipo", "Por tipo"],
+              ["responsavel", "Por responsável"],
+            ] as const
+          ).map(([valor, rotulo]) => (
+            <Link
+              key={valor}
+              href={query2({ ver: valor === "tipo" ? "" : valor })}
+              scroll={false}
+              className={cn(
+                "rounded-md px-3 py-1.5 font-medium",
+                ver === valor ? "bg-brand text-brand-foreground" : "text-foreground/60 hover:bg-surface-muted",
+              )}
+            >
+              {rotulo}
+            </Link>
+          ))}
+        </div>
+        <Link
+          href={query2({ meus: meus ? "" : "1", responsavelId: "" })}
+          scroll={false}
+          className={cn(
+            "rounded-lg border px-3 py-1.5 text-sm font-medium",
+            meus ? "border-brand bg-brand/10 text-brand" : "border-border text-foreground/60 hover:bg-surface-muted",
+          )}
+        >
+          {meus ? "✓ " : ""}Só os meus
+        </Link>
+        <span className="text-xs text-foreground/50">
+          {statusFiltro ? `Mostrando: ${STATUS_LABELS[statusFiltro as StatusEfetivo] ?? statusFiltro}` : "Em andamento (concluídos pelo card “Concluído”)"}
+        </span>
+      </div>
+
+      <ProcessosQuadro
+        colunas={colunas}
+        mostrarTipo={ver === "responsavel"}
+        podeEditar={podeEditar}
+        responsaveis={responsaveis}
+      />
     </div>
   );
 }

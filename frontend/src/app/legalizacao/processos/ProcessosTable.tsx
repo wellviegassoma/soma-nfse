@@ -1,14 +1,12 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/cn";
 import { STATUS_PILL_CLASSES } from "@/lib/formatters";
 import {
   STATUS_LABELS,
   STATUS_TONES,
-  TIPO_PROCESSO_LABELS,
   hojeSaoPaulo,
   statusEfetivoFase,
   type StatusEfetivo,
@@ -17,7 +15,6 @@ import {
   concluirFase,
   reabrirFase,
   definirStatusFase,
-  definirResponsavelFase,
   definirPrazoFase,
 } from "@/lib/actions/legalizacao-processos";
 import { Select } from "@/components/ui/Select";
@@ -50,90 +47,11 @@ export type ProcessoLinha = {
   fases: Fase[];
 };
 
-function StatusBadge({ status }: { status: StatusEfetivo }) {
+export function StatusBadge({ status }: { status: StatusEfetivo }) {
   return (
-    <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", STATUS_PILL_CLASSES[STATUS_TONES[status]])}>
+    <span className={cn("shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium", STATUS_PILL_CLASSES[STATUS_TONES[status]])}>
       {STATUS_LABELS[status]}
     </span>
-  );
-}
-
-export function ProcessosTable({
-  linhas,
-  podeEditar,
-  responsaveis,
-}: {
-  linhas: ProcessoLinha[];
-  podeEditar: boolean;
-  responsaveis: { id: string; full_name: string }[];
-}) {
-  const [expandido, setExpandido] = useState<string | null>(null);
-
-  if (linhas.length === 0) {
-    return (
-      <div className="rounded-xl border border-border bg-surface p-10 text-center text-sm text-foreground/50">
-        Nenhum processo encontrado.
-      </div>
-    );
-  }
-
-  return (
-    <div className="overflow-hidden rounded-xl border border-border bg-surface">
-      <div className="divide-y divide-border">
-        {linhas.map((linha) => (
-          <div key={linha.id}>
-            <button
-              type="button"
-              onClick={() => setExpandido(expandido === linha.id ? null : linha.id)}
-              className="flex w-full flex-wrap items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-surface-muted"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Link
-                    href={`/legalizacao/processos/${linha.id}`}
-                    onClick={(e) => e.stopPropagation()}
-                    className="truncate text-sm font-semibold text-foreground hover:underline"
-                  >
-                    {linha.nome}
-                  </Link>
-                  <span className="text-xs text-foreground/40">{TIPO_PROCESSO_LABELS[linha.tipo_processo]}</span>
-                </div>
-                <div className="text-xs text-foreground/50">
-                  {linha.fluxo_nome} · {linha.andamento}% concluído
-                  {linha.responsavel_nome ? ` · ${linha.responsavel_nome}` : ""}
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-3">
-                {linha.prazo_final && (
-                  <span className="text-xs text-foreground/50">
-                    prazo {new Date(linha.prazo_final + "T00:00:00").toLocaleDateString("pt-BR")}
-                  </span>
-                )}
-                <StatusBadge status={linha.status} />
-                <span className="text-foreground/40">{expandido === linha.id ? "▲" : "▼"}</span>
-              </div>
-            </button>
-
-            {expandido === linha.id && (
-              <div className="border-t border-border bg-surface-muted/40 px-5 py-4">
-                <div className="flex flex-col gap-2">
-                  {linha.fases.map((fase) => (
-                    <FaseRow
-                      key={fase.id}
-                      fase={fase}
-                      processoId={linha.id}
-                      prazoFinalProcesso={linha.prazo_final}
-                      podeEditar={podeEditar}
-                      responsaveis={responsaveis}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-    </div>
   );
 }
 
@@ -144,6 +62,8 @@ export function FaseRow({
   podeEditar,
   responsaveis,
   onRemover,
+  ehAtual = false,
+  responsavelProcessoId = null,
 }: {
   fase: Fase;
   processoId: string;
@@ -151,11 +71,16 @@ export function FaseRow({
   podeEditar: boolean;
   responsaveis: { id: string; full_name: string }[];
   onRemover?: () => void;
+  // Etapa atual (primeira não concluída): ao concluir, escolhe pra quem o
+  // processo passa — o responsável é do processo, não da etapa.
+  ehAtual?: boolean;
+  responsavelProcessoId?: string | null;
 }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [dataConclusao, setDataConclusao] = useState(hojeSaoPaulo());
   const [aberto, setAberto] = useState(false);
+  const [passarPara, setPassarPara] = useState(responsavelProcessoId ?? "");
   const router = useRouter();
   const status = statusEfetivoFase(fase, prazoFinalProcesso);
 
@@ -163,7 +88,12 @@ export function FaseRow({
     setError(null);
     startTransition(async () => {
       try {
-        const resultado = await concluirFase(fase.id, processoId, dataConclusao);
+        const resultado = await concluirFase(
+          fase.id,
+          processoId,
+          dataConclusao,
+          ehAtual ? passarPara || null : undefined,
+        );
         if (resultado && "redirectTo" in resultado && resultado.redirectTo) {
           router.push(resultado.redirectTo);
         } else if (resultado && "error" in resultado) {
@@ -194,7 +124,6 @@ export function FaseRow({
 
   const metaPartes = [
     fase.data_conclusao && `concluída em ${new Date(fase.data_conclusao + "T00:00:00").toLocaleDateString("pt-BR")}`,
-    !podeEditar && fase.responsavel_nome,
     fase.prazo && `prazo ${new Date(fase.prazo + "T00:00:00").toLocaleDateString("pt-BR")}`,
   ].filter(Boolean);
 
@@ -213,23 +142,23 @@ export function FaseRow({
         </button>
 
         <div className="flex shrink-0 items-center gap-2">
-          {podeEditar && (
-            <Select
-              className="h-8 w-36 text-xs"
-              value={fase.responsavel_id ?? ""}
-              disabled={pending}
-              onChange={(e) => {
-                setError(null);
-                startTransition(() => definirResponsavelFase(fase.id, processoId, e.target.value || null));
-              }}
-            >
-              <option value="">Sem responsável</option>
-              {responsaveis.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.full_name}
-                </option>
-              ))}
-            </Select>
+          {podeEditar && ehAtual && !fase.data_conclusao && (
+            <label className="flex items-center gap-1.5 whitespace-nowrap text-xs text-foreground/50">
+              Passar para
+              <Select
+                className="h-8 w-36 text-xs"
+                value={passarPara}
+                disabled={pending}
+                onChange={(e) => setPassarPara(e.target.value)}
+              >
+                <option value="">Sem responsável</option>
+                {responsaveis.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.full_name}
+                  </option>
+                ))}
+              </Select>
+            </label>
           )}
 
           {podeEditar &&

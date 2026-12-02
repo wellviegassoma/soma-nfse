@@ -240,6 +240,7 @@ export default async function ProcessoDetailPage(
           fases={fasesTipadas}
           podeEditar={podeEditar}
           responsaveis={responsaveis}
+          responsavelProcessoId={processo.responsavel_id}
         />
       </Card>
 
@@ -272,7 +273,14 @@ export default async function ProcessoDetailPage(
                 <span>{new Date(h.created_at).toLocaleString("pt-BR")}</span>
                 <span>·</span>
                 <span>{h.fase_nome ? `${h.fase_nome} — ` : ""}{h.campo}</span>
-                {h.para_valor && <span>→ {h.para_valor}</span>}
+                {h.para_valor && (
+                  <span>
+                    →{" "}
+                    {h.campo.startsWith("RESPONSAVEL")
+                      ? responsaveis.find((r) => r.id === h.para_valor)?.full_name ?? h.para_valor
+                      : h.para_valor}
+                  </span>
+                )}
               </div>
             ))}
           </div>

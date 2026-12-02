@@ -12,13 +12,16 @@ export function FasesSection({
   fases,
   podeEditar,
   responsaveis,
+  responsavelProcessoId,
 }: {
   processoId: string;
   prazoFinalProcesso: string | null;
   fases: Fase[];
   podeEditar: boolean;
   responsaveis: { id: string; full_name: string }[];
+  responsavelProcessoId: string | null;
 }) {
+  const faseAtualId = fases.find((f) => !f.data_conclusao)?.id ?? null;
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -30,7 +33,9 @@ export function FasesSection({
       ) : (
         fases.map((fase) => (
           <FaseRow
-            key={fase.id}
+            key={`${fase.id}:${responsavelProcessoId ?? ""}`}
+            ehAtual={fase.id === faseAtualId}
+            responsavelProcessoId={responsavelProcessoId}
             fase={fase}
             processoId={processoId}
             prazoFinalProcesso={prazoFinalProcesso}

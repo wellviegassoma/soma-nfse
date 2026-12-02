@@ -262,7 +262,6 @@ export async function editarProcesso(
     .update({
       nome: rest.nome,
       prazo_final: rest.prazoFinal || null,
-      responsavel_id: rest.responsavelId || null,
       detalhes: rest.detalhes || null,
       contato_nome: rest.contatoNome || null,
       contato_email: rest.contatoEmail || null,
@@ -273,13 +272,7 @@ export async function editarProcesso(
   if (error) return { error: "Não foi possível salvar." };
 
   if (processoAtual.responsavel_id !== (rest.responsavelId || null)) {
-    await supabase.from("legalizacao_processo_historico").insert({
-      processo_id: processoId,
-      campo: "RESPONSAVEL_PROCESSO",
-      de_valor: processoAtual.responsavel_id,
-      para_valor: rest.responsavelId || null,
-      user_id: user.id,
-    });
+    await trocarResponsavelProcessoCore(supabase, processoId, rest.responsavelId || null, user.id);
   }
   if (processoAtual.prazo_final !== (rest.prazoFinal || null)) {
     await supabase.from("legalizacao_processo_historico").insert({
@@ -367,6 +360,61 @@ export async function definirResponsavelFase(faseId: string, processoId: string,
   revalidatePath(`/legalizacao/processos/${processoId}`);
 }
 
+// Responsável do processo = quem está com a próxima etapa agora. Troca
+// grava no histórico e deixa uma linha na Atividade ("passou para Fulano").
+async function trocarResponsavelProcessoCore(
+  supabase: SupabaseClient,
+  processoId: string,
+  responsavelId: string | null,
+  userId: string,
+): Promise<{ error?: string }> {
+  const { data: processo } = await supabase
+    .from("legalizacao_processos")
+    .select("responsavel_id")
+    .eq("id", processoId)
+    .single();
+  if (!processo) return { error: "Processo não encontrado." };
+  if (processo.responsavel_id === responsavelId) return {};
+
+  const { error } = await supabase
+    .from("legalizacao_processos")
+    .update({ responsavel_id: responsavelId })
+    .eq("id", processoId);
+  if (error) return { error: "Não foi possível trocar o responsável." };
+
+  const { data: pessoas } = await supabase.rpc("legalizacao_responsaveis");
+  const nome = (id: string | null) =>
+    id ? ((pessoas ?? []) as { id: string; full_name: string }[]).find((p) => p.id === id)?.full_name ?? "outra pessoa" : null;
+
+  await supabase.from("legalizacao_processo_historico").insert({
+    processo_id: processoId,
+    campo: "RESPONSAVEL_PROCESSO",
+    de_valor: processo.responsavel_id,
+    para_valor: responsavelId,
+    user_id: userId,
+  });
+  await supabase.from("legalizacao_processo_atividade").insert({
+    processo_id: processoId,
+    tipo: "ALTERACAO_PROCESSO",
+    autor_id: userId,
+    corpo: responsavelId
+      ? `Passou o processo para ${nome(responsavelId)}${processo.responsavel_id ? ` (antes: ${nome(processo.responsavel_id)})` : ""}.`
+      : `Tirou o responsável do processo (antes: ${nome(processo.responsavel_id)}).`,
+  });
+  return {};
+}
+
+export async function definirResponsavelProcesso(processoId: string, responsavelId: string | null) {
+  await requirePermissao("legalizacao.editar");
+  const user = await requireUser();
+  const supabase = await createClient();
+  const r = await trocarResponsavelProcessoCore(supabase, processoId, responsavelId, user.id);
+  if (r.error) throw new Error(r.error);
+  revalidatePath(`/legalizacao/processos/${processoId}`);
+  revalidatePath("/legalizacao/processos");
+  revalidatePath("/legalizacao/renovacoes");
+}
+
 export async function definirPrazoFase(faseId: string, processoId: string, prazo: string | null) {
   await requirePermissao("legalizacao.editar");
   const user = await requireUser();
@@ -403,6 +451,8 @@ export async function concluirFase(
   faseId: string,
   processoId: string,
   dataConclusao: string,
+  // undefined = mantém o responsável; string/null = passa o processo adiante.
+  proximoResponsavelId?: string | null,
 ): Promise<ConcluirFaseResult> {
   await requirePermissao("legalizacao.editar");
   const user = await requireUser();
@@ -478,6 +528,10 @@ export async function concluirFase(
     autor_id: user.id,
     corpo: `Concluiu "${fase.nome}".`,
   });
+
+  if (proximoResponsavelId !== undefined) {
+    await trocarResponsavelProcessoCore(supabase, processoId, proximoResponsavelId, user.id);
+  }
 
   revalidatePath(`/legalizacao/processos/${processoId}`);
   revalidatePath("/legalizacao/processos");
