@@ -42,7 +42,32 @@ export type AnaliseReforma = {
   mudancaPara: RegimeSimulado | null;
   analisadoPor: string | null;
   analisadoEm: string | null;
+  // Conversa com o cliente (só com COM_MUDANCA): decidido ≠ comunicado ≠ feito.
+  reuniao: StatusReuniao | null;
+  reuniaoData: string | null; // "YYYY-MM-DD"
 };
+
+export type StatusReuniao = "A_MARCAR" | "AGENDADA" | "INFORMADO" | "RESOLVIDO";
+
+export const ROTULO_REUNIAO: Record<StatusReuniao, string> = {
+  A_MARCAR: "Reunião a marcar",
+  AGENDADA: "Reunião agendada",
+  INFORMADO: "Cliente informado",
+  RESOLVIDO: "Resolvido (mudança feita)",
+};
+
+export const STATUS_REUNIAO: StatusReuniao[] = ["A_MARCAR", "AGENDADA", "INFORMADO", "RESOLVIDO"];
+
+export function ehStatusReuniao(v: unknown): v is StatusReuniao {
+  return typeof v === "string" && (STATUS_REUNIAO as string[]).includes(v);
+}
+
+// "2026-12-10" → "10/12/2026"
+export function formatarDataReuniao(d: string | null): string | null {
+  if (!d) return null;
+  const [a, m, dia] = d.split("-");
+  return `${dia}/${m}/${a}`;
+}
 
 export const LIVRO_CAIXA_VAZIO: LivroCaixa = { tem: false, mediaMensal: null, meses: {} };
 

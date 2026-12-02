@@ -11,6 +11,7 @@ import type { EntradaSimulacao } from "@/lib/reforma-tributaria/motor";
 import {
   aplicarAnalise,
   ehRegimeSimulado,
+  ehStatusReuniao,
   type AnaliseReforma,
   type StatusAnalise,
 } from "@/lib/reforma-tributaria/analise";
@@ -117,7 +118,7 @@ export async function carregarBasesReforma(
       let q = supabase
         .from("reforma_analises")
         .select(
-          "company_id, status, observacao, tem_livro_caixa, livro_caixa_media_mensal, livro_caixa_meses, entrada, regime_recomendado, analisado_em, perfil:profiles!reforma_analises_analisado_por_fkey(full_name)",
+          "company_id, status, observacao, tem_livro_caixa, livro_caixa_media_mensal, livro_caixa_meses, entrada, regime_recomendado, analisado_em, reuniao_status, reuniao_data, perfil:profiles!reforma_analises_analisado_por_fkey(full_name)",
         );
       if (opcoes.companyId) q = q.eq("company_id", opcoes.companyId);
       return q;
@@ -143,6 +144,8 @@ export async function carregarBasesReforma(
       mudancaPara: a.status === "COM_MUDANCA" && ehRegimeSimulado(a.regime_recomendado) ? a.regime_recomendado : null,
       analisadoPor: (perfil as { full_name?: string | null } | null)?.full_name ?? null,
       analisadoEm: a.analisado_em,
+      reuniao: a.status === "COM_MUDANCA" && ehStatusReuniao(a.reuniao_status) ? a.reuniao_status : null,
+      reuniaoData: a.status === "COM_MUDANCA" ? (a.reuniao_data ?? null) : null,
     });
   }
 

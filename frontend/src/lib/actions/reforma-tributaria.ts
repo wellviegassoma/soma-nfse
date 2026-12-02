@@ -16,6 +16,8 @@ const status = z.enum(["PENDENTE", "SEM_MUDANCA", "COM_MUDANCA"]);
 const regime = z.enum(["SIMPLES", "SIMPLES_HIBRIDO", "LUCRO_PRESUMIDO"]);
 const dinheiro = z.number().finite().min(0).max(1e10);
 const fracao = z.number().finite().min(0).max(1);
+const reuniao = z.enum(["A_MARCAR", "AGENDADA", "INFORMADO", "RESOLVIDO"]);
+const dataIso = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 const entradaSchema = z
   .object({
@@ -58,14 +60,42 @@ const analiseSchema = z.object({
   // Mudança decidida (só vale com status COM_MUDANCA) — gravada em regime_recomendado.
   mudancaPara: regime.nullable(),
   anoReferencia: z.number().int().min(2026).max(2033).nullable(),
+  // Conversa com o cliente (só com COM_MUDANCA). Ausente = não mexe no que está gravado.
+  reuniao: reuniao.nullable().optional(),
+  reuniaoData: dataIso.nullable().optional(),
 });
 
 export type SalvarAnaliseInput = z.infer<typeof analiseSchema>;
 
 const msgErroTabela = (e: { message?: string; code?: string }) =>
-  e.code === "42P01" || /reforma_analises/.test(e.message ?? "")
-    ? "A tabela de análises ainda não existe no banco — aplique a migration fase_bt_reforma_analises."
-    : `Não foi possível salvar: ${e.message ?? "erro desconhecido"}`;
+  e.code === "42703" || /reuniao_/.test(e.message ?? "")
+    ? "As colunas da reunião ainda não existem no banco — aplique a migration fase_cs_reforma_reuniao."
+    : e.code === "42P01" || /reforma_analises/.test(e.message ?? "")
+      ? "A tabela de análises ainda não existe no banco — aplique a migration fase_bt_reforma_analises."
+      : `Não foi possível salvar: ${e.message ?? "erro desconhecido"}`;
+
+/**
+ * Colunas da reunião a gravar junto com o status. Fora de COM_MUDANCA a
+ * reunião é apagada (não há o que comunicar). Com COM_MUDANCA: `reuniao`
+ * undefined = não mexe; null = volta a "a marcar" (gravado como null).
+ */
+function camposReuniao(
+  status: string,
+  novo: string | null | undefined,
+  data: string | null | undefined,
+  userId: string,
+): Record<string, unknown> {
+  if (status !== "COM_MUDANCA") {
+    return { reuniao_status: null, reuniao_data: null };
+  }
+  if (novo === undefined) return {};
+  return {
+    reuniao_status: novo,
+    reuniao_data: data ?? null,
+    reuniao_atualizado_por: userId,
+    reuniao_atualizado_em: new Date().toISOString(),
+  };
+}
 
 /** Salva a análise completa do simulador individual (dados editados + livro caixa + status). */
 export async function salvarAnaliseReforma(input: SalvarAnaliseInput): Promise<ReformaAcaoState> {
@@ -84,7 +114,7 @@ export async function salvarAnaliseReforma(input: SalvarAnaliseInput): Promise<R
   const meses = Object.fromEntries(Object.entries(d.livroCaixaMeses).filter(([, v]) => v > 0));
 
   const supabase = await createClient();
-  const linha = {
+  const linha: Record<string, unknown> = {
     company_id: d.companyId,
     status: d.status,
     observacao: d.observacao || null,
@@ -98,6 +128,7 @@ export async function salvarAnaliseReforma(input: SalvarAnaliseInput): Promise<R
     analisado_em: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   };
+  Object.assign(linha, camposReuniao(d.status, d.reuniao, d.reuniaoData, user.id));
   const { error } = await supabase.from("reforma_analises").upsert(linha, { onConflict: "company_id" });
   if (error) return { error: msgErroTabela(error) };
 
@@ -153,6 +184,7 @@ export async function marcarStatusReforma(
   };
   if (p.data.status !== "COM_MUDANCA") linha.regime_recomendado = null;
   else if (p.data.mudancaPara !== undefined) linha.regime_recomendado = p.data.mudancaPara;
+  Object.assign(linha, camposReuniao(p.data.status, undefined, undefined, user.id));
 
   const supabase = await createClient();
   const { error } = await supabase.from("reforma_analises").upsert(linha, { onConflict: "company_id" });
@@ -167,4 +199,43 @@ export async function marcarStatusReforma(
   });
   revalidatePath(CAMINHO);
   return { ok: "Status salvo." };
+}
+
+/**
+ * Andamento da conversa com o cliente (seletor da carteira e do simulador):
+ * a marcar → agendada (com data) → cliente informado → resolvido.
+ * Só existe para análise COM_MUDANCA já gravada.
+ */
+export async function marcarReuniaoReforma(
+  companyId: string,
+  novo: string | null,
+  data: string | null,
+): Promise<ReformaAcaoState> {
+  await requireSomaStaff();
+  const user = await requireUser();
+  const p = z
+    .object({ companyId: uuidLike, reuniao: reuniao.nullable(), data: dataIso.nullable() })
+    .safeParse({ companyId, reuniao: novo, data: data || null });
+  if (!p.success) return { error: "Status da reunião inválido." };
+
+  const supabase = await createClient();
+  const { data: linhas, error } = await supabase
+    .from("reforma_analises")
+    .update(camposReuniao("COM_MUDANCA", p.data.reuniao, p.data.data, user.id))
+    .eq("company_id", p.data.companyId)
+    .eq("status", "COM_MUDANCA")
+    .select("company_id");
+  if (error) return { error: msgErroTabela(error) };
+  if (!linhas?.length) return { error: "Marque a análise como 'com mudança' antes de registrar a reunião." };
+
+  await logAudit({
+    companyId: p.data.companyId,
+    action: "reforma.reuniao",
+    entity: "reforma_analises",
+    entityId: p.data.companyId,
+    newValue: { reuniao: p.data.reuniao, data: p.data.data },
+  });
+  revalidatePath(CAMINHO);
+  revalidatePath(`${CAMINHO}/${p.data.companyId}`);
+  return { ok: "Reunião atualizada." };
 }

@@ -13,9 +13,13 @@ import {
   type SalvarAnaliseInput,
 } from "@/lib/actions/reforma-tributaria";
 import { NOME_REGIME, type RegimeSimulado } from "@/lib/reforma-tributaria/motor";
+import { Input } from "@/components/ui/Input";
 import {
+  ROTULO_REUNIAO,
   ROTULO_STATUS,
+  STATUS_REUNIAO,
   opcoesMudanca,
+  type StatusReuniao,
   type AnaliseReforma,
   type StatusAnalise,
 } from "@/lib/reforma-tributaria/analise";
@@ -61,6 +65,8 @@ export function PainelAnalise({
     () => analise?.mudancaPara ?? mudancaSugerida,
   );
   const opcoes = opcoesMudanca(regimeAtual);
+  const [reuniao, setReuniao] = useState<StatusReuniao>(analise?.reuniao ?? "A_MARCAR");
+  const [reuniaoData, setReuniaoData] = useState(analise?.reuniaoData ?? "");
 
   function salvar() {
     setMsg(null);
@@ -72,6 +78,8 @@ export function PainelAnalise({
         ...montarDados(),
         mudancaPara: status === "COM_MUDANCA" ? mudancaPara : null,
         anoReferencia: ano,
+        reuniao: status === "COM_MUDANCA" ? reuniao : null,
+        reuniaoData: status === "COM_MUDANCA" && reuniao !== "A_MARCAR" ? reuniaoData || null : null,
       });
       setMsg(r ?? null);
       if (r?.ok) router.refresh();
@@ -136,6 +144,42 @@ export function PainelAnalise({
                   </option>
                 ))}
               </Select>
+            </Field>
+          )}
+          {status === "COM_MUDANCA" && (
+            <Field
+              label="Reunião com o cliente"
+              htmlFor="reuniao"
+              hint="Decidido aqui ≠ comunicado ao cliente ≠ mudança feita"
+            >
+              <Select
+                id="reuniao"
+                value={reuniao}
+                onChange={(ev) => {
+                  const novo = ev.target.value as StatusReuniao;
+                  setReuniao(novo);
+                  if (novo === "A_MARCAR") setReuniaoData("");
+                }}
+              >
+                {STATUS_REUNIAO.map((r) => (
+                  <option key={r} value={r}>
+                    {ROTULO_REUNIAO[r]}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
+          {status === "COM_MUDANCA" && reuniao !== "A_MARCAR" && (
+            <Field
+              label={reuniao === "AGENDADA" ? "Data marcada" : "Data da reunião"}
+              htmlFor="reuniao-data"
+            >
+              <Input
+                id="reuniao-data"
+                type="date"
+                value={reuniaoData}
+                onChange={(ev) => setReuniaoData(ev.target.value)}
+              />
             </Field>
           )}
         </div>

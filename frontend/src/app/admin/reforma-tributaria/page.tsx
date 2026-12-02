@@ -26,7 +26,13 @@ import {
   simularTodos,
 } from "@/lib/reforma-tributaria/motor";
 import { ALIQUOTAS_REFERENCIA, ANOS_SIMULACAO, FONTES_OFICIAIS, type AnoSimulacao } from "@/lib/reforma-tributaria/parametros";
-import { entradaPessoaFisica, type StatusAnalise } from "@/lib/reforma-tributaria/analise";
+import {
+  ROTULO_REUNIAO,
+  entradaPessoaFisica,
+  formatarDataReuniao,
+  type StatusAnalise,
+  type StatusReuniao,
+} from "@/lib/reforma-tributaria/analise";
 import { StatusAnaliseSelect } from "./StatusAnaliseSelect";
 
 export const metadata = { title: "Reforma Tributária — Painel SOMA" };
@@ -74,7 +80,15 @@ function linhaPessoaFisica(b: BaseEmpresaReforma, ano: AnoSimulacao) {
     recomendarTroca: melhor != null && melhor.id !== "PF" && trocaCompensa(economia, entrada.receitaAnual),
     status,
     mudancaPara,
+    ...reuniaoDaLinha(b, status),
     economiaMudanca: !semReceita && destino && destino.elegivel ? destino.liquidoEfetivo - pf.liquidoEfetivo : null,
+  };
+}
+
+function reuniaoDaLinha(b: BaseEmpresaReforma, status: StatusAnalise) {
+  return {
+    reuniao: status === "COM_MUDANCA" ? (b.analise?.reuniao ?? null) : null,
+    reuniaoData: status === "COM_MUDANCA" ? (b.analise?.reuniaoData ?? null) : null,
   };
 }
 
@@ -99,7 +113,8 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
     : 2027;
   const custos = lerPercentual(sp.custos, CUSTOS_CREDITAVEIS_PADRAO);
   const b2b = lerPercentual(sp.b2b, B2B_PADRAO);
-  const filtro = sp.filtro === "troca" || sp.filtro === "sem-receita" ? sp.filtro : "todas";
+  const filtro =
+    sp.filtro === "troca" || sp.filtro === "sem-receita" || sp.filtro === "reunioes" ? sp.filtro : "todas";
 
   const supabase = await createClient();
   const bases = await carregarBasesReforma(supabase, { custosCreditaveisPct: custos, percentualB2b: b2b });
@@ -140,6 +155,7 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
         recomendarTroca,
         status,
         mudancaPara,
+        ...reuniaoDaLinha(b, status),
         economiaMudanca,
       };
     })
@@ -152,12 +168,19 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
         x.b.nome.localeCompare(y.b.nome, "pt-BR"),
     );
 
+  // Conversa com o cliente: só para quem tem mudança decidida (null = a marcar).
+  const comMudanca = linhas.filter((l) => l.status === "COM_MUDANCA");
+  const contaReuniao = (r: StatusReuniao) => comMudanca.filter((l) => (l.reuniao ?? "A_MARCAR") === r).length;
+  const reunioesEmAberto = comMudanca.filter((l) => l.reuniao !== "RESOLVIDO");
+
   const visiveis =
     filtro === "troca"
       ? linhas.filter((l) => l.recomendarTroca)
       : filtro === "sem-receita"
         ? linhas.filter((l) => l.semReceita)
-        : linhas;
+        : filtro === "reunioes"
+          ? reunioesEmAberto
+          : linhas;
   const comparaveis = linhas.filter((l) => l.atualHoje && l.atualNoAno);
   const totalHoje = comparaveis.reduce((a, l) => a + l.atualHoje!.total, 0);
   const totalAno = comparaveis.reduce((a, l) => a + l.atualNoAno!.total, 0);
@@ -205,6 +228,7 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                 <option value="todas">Todos os clientes</option>
                 <option value="troca">Só com troca recomendada</option>
                 <option value="sem-receita">Só sem receita no sistema</option>
+                <option value="reunioes">Só reuniões em aberto</option>
               </Select>
             </Field>
           </div>
@@ -224,7 +248,28 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
         </p>
       </Card>
 
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-5">
+        <Card className="p-4">
+          <div className="text-xs text-foreground/50">Reuniões com cliente (com mudança)</div>
+          <div className="mt-1 text-2xl font-semibold text-foreground">
+            {reunioesEmAberto.length}
+            <span className="ml-1 text-sm font-normal text-foreground/50">em aberto</span>
+          </div>
+          <div className="mt-1 flex flex-col text-xs">
+            <span className="text-danger">{contaReuniao("A_MARCAR")} a marcar</span>
+            <span className="text-brand">{contaReuniao("AGENDADA")} agendada(s)</span>
+            <span className="text-yellow-800">{contaReuniao("INFORMADO")} cliente informado, falta fazer</span>
+            <span className="text-success">{contaReuniao("RESOLVIDO")} resolvido(s)</span>
+          </div>
+          {reunioesEmAberto.length > 0 && filtro !== "reunioes" && (
+            <Link
+              href={`/admin/reforma-tributaria?ano=${ano}&custos=${custos * 100}&b2b=${b2b * 100}&filtro=reunioes`}
+              className="mt-2 inline-block text-xs font-medium text-brand hover:underline"
+            >
+              Ver só as em aberto
+            </Link>
+          )}
+        </Card>
         <Card className="p-4">
           <div className="text-xs text-foreground/50">Clientes na carteira</div>
           <div className="mt-1 text-2xl font-semibold text-foreground">{linhas.length}</div>
@@ -279,7 +324,13 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                 className={cn(
                   "border-b border-border/60 last:border-0",
                   l.status === "SEM_MUDANCA" && "bg-success/15 shadow-[inset_4px_0_0_var(--success)]",
-                  l.status === "COM_MUDANCA" && "bg-yellow-100 shadow-[inset_4px_0_0_var(--color-yellow-400)]",
+                  l.status === "COM_MUDANCA" &&
+                    l.reuniao !== "RESOLVIDO" &&
+                    "bg-yellow-100 shadow-[inset_4px_0_0_var(--color-yellow-400)]",
+                  // Mudança já feita com o cliente: sai do amarelo (nada pendente).
+                  l.status === "COM_MUDANCA" &&
+                    l.reuniao === "RESOLVIDO" &&
+                    "bg-success/15 shadow-[inset_4px_0_0_var(--color-yellow-400)]",
                   l.status === "PENDENTE" && "hover:bg-surface-muted/50",
                 )}
               >
@@ -328,6 +379,18 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                           ? `${l.b.pessoaFisica ? "Abrir PJ → " : "Mudar → "}${NOME_REGIME[l.mudancaPara]}`
                           : "Mudança a definir"}
                       </span>
+                      <div
+                        className={cn(
+                          "mt-1 text-xs font-medium",
+                          (l.reuniao ?? "A_MARCAR") === "A_MARCAR" && "text-danger",
+                          l.reuniao === "AGENDADA" && "text-brand",
+                          l.reuniao === "INFORMADO" && "text-yellow-800",
+                          l.reuniao === "RESOLVIDO" && "text-success",
+                        )}
+                      >
+                        {ROTULO_REUNIAO[l.reuniao ?? "A_MARCAR"]}
+                        {l.reuniaoData ? ` · ${formatarDataReuniao(l.reuniaoData)}` : ""}
+                      </div>
                       {(l.melhor || l.melhorPf) && (
                         <div className="mt-1 text-xs text-foreground/50">
                           simulação:{" "}
@@ -392,10 +455,12 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                 <td className="px-4 py-3">
                   {/* key: remonta com o que está salvo quando a lista recarrega */}
                   <StatusAnaliseSelect
-                    key={`${l.status}-${l.mudancaPara ?? ""}`}
+                    key={`${l.status}-${l.mudancaPara ?? ""}-${l.reuniao ?? ""}-${l.reuniaoData ?? ""}`}
                     companyId={l.b.id}
                     status={l.status}
                     mudancaPara={l.mudancaPara}
+                    reuniao={l.reuniao}
+                    reuniaoData={l.reuniaoData}
                     regimeAtual={l.regimeAtual}
                     sugestao={
                       l.melhorPf
