@@ -93,6 +93,12 @@ export default async function AuditoriaPage({ searchParams }: { searchParams: Pr
         ))}
       </div>
 
+      {painel.pendencias.length < painel.contagem[status] ? (
+        <Alert tone="warning">
+          Mostrando {painel.pendencias.length} de {painel.contagem[status]}. Decida estas para ver as próximas.
+        </Alert>
+      ) : null}
+
       {painel.pendencias.length === 0 ? (
         <Card className="p-6 text-sm text-foreground/60">
           {status === "pendente" ? "Nenhuma nota esperando aprovação." : "Nada por aqui ainda."}

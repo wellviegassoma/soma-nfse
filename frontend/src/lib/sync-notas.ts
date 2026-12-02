@@ -157,6 +157,49 @@ async function buscarPorChaves<T>(
   return resultado;
 }
 
+// Notas retidas na Auditoria (tipo nota, ainda fora do faturamento) entre
+// as chaves informadas.
+async function buscarPendenciasPorChaves(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: SupabaseClient<any, any, any>,
+  companyId: string,
+  chaves: string[],
+): Promise<{ chave_acesso: string; dados: Record<string, unknown> | null }[]> {
+  const resultado: { chave_acesso: string; dados: Record<string, unknown> | null }[] = [];
+  for (let i = 0; i < chaves.length; i += CHAVES_POR_CONSULTA) {
+    const { data, error } = await admin
+      .from("auditoria_notas_pendentes")
+      .select("chave_acesso, dados")
+      .eq("company_id", companyId)
+      .eq("tipo", "nota")
+      .in("status", ["pendente", "recusada"])
+      .in("chave_acesso", chaves.slice(i, i + CHAVES_POR_CONSULTA));
+    if (error) throw new Error(`Falha ao conferir notas retidas: ${error.message}`);
+    resultado.push(...((data ?? []) as { chave_acesso: string; dados: Record<string, unknown> | null }[]));
+  }
+  return resultado;
+}
+
+// O registro da Auditoria de uma nota retida passa a mostrar que ela foi
+// cancelada (e o XML/dados cancelados, que é o que está no faturamento).
+async function marcarPendenciaCancelada(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: SupabaseClient<any, any, any>,
+  companyId: string,
+  chave: string,
+  motivo: string | null,
+  dados: Record<string, unknown>,
+): Promise<void> {
+  const { error } = await admin
+    .from("auditoria_notas_pendentes")
+    .update({ motivo_cancelamento: motivo, dados: { ...dados, cancelada: true, motivo_cancelamento: motivo } })
+    .eq("company_id", companyId)
+    .eq("chave_acesso", chave)
+    .eq("tipo", "nota")
+    .in("status", ["pendente", "recusada"]);
+  if (error) throw new Error(`Falha ao atualizar nota retida cancelada: ${error.message}`);
+}
+
 export async function syncOneCompany(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   admin: SupabaseClient<any, any, any>,
@@ -292,10 +335,12 @@ export async function syncOneCompany(
         xml: n.xml,
       }));
 
-      // Competência fechada: nota que ainda não está no banco vai para a
-      // Auditoria (as que já estão continuam como estão — o upsert abaixo
-      // também as ignoraria).
-      const fechadas = todasLinhas.filter((l) => l.chave_acesso && estaFechada(l.competencia, l.data_emissao));
+      // Competência fechada (Auditoria): nota que ainda não está no banco
+      // fica retida para aprovação — as que já estão continuam como estão
+      // (o upsert abaixo também as ignoraria). Nota que JÁ CHEGA cancelada
+      // não muda número nenhum: entra direto (cancelada) e também fica
+      // registrada na Auditoria, porque precisa ser escriturada.
+      const fechadas = todasLinhas.filter((l) => estaFechada(l.competencia, l.data_emissao));
       const conjuntoFechadas = new Set(fechadas);
       const linhas = todasLinhas.filter((l) => !conjuntoFechadas.has(l));
       if (fechadas.length > 0) {
@@ -304,28 +349,40 @@ export async function syncOneCompany(
             await buscarPorChaves<{ chave_acesso: string }>(
               admin,
               company.id,
-              fechadas.map((l) => l.chave_acesso as string),
+              fechadas.map((l) => l.chave_acesso).filter((c): c is string => !!c),
               "chave_acesso",
             )
           ).map((r) => r.chave_acesso),
         );
-        const retidas: NotaRetida[] = fechadas
-          .filter((l) => !jaGravadas.has(l.chave_acesso as string))
-          .map((l) => ({
-            company_id: company.id,
-            tipo: "nota",
-            chave_acesso: l.chave_acesso as string,
-            competencia: competenciaDaNota(l.competencia, l.data_emissao) as string,
-            origem: "sincronizacao",
-            direcao: l.direcao,
-            numero: l.numero,
-            data_emissao: l.data_emissao,
-            valor_servico: l.valor_servico,
-            tomador_nome: l.tomador_nome,
-            prestador_nome: l.prestador_nome,
-            dados: { ...l, origem: "distribuicao" },
-          }));
+        const novas = fechadas.filter((l) => !l.chave_acesso || !jaGravadas.has(l.chave_acesso));
+        const canceladas = novas.filter((l) => l.cancelada && l.chave_acesso);
+        linhas.push(...canceladas);
+        const retidas: NotaRetida[] = novas.map((l) => ({
+          company_id: company.id,
+          tipo: "nota",
+          // Sem chave (raro) não dá para deduplicar no faturamento: fica só
+          // retida, identificada pelo NSU, e não entra sem aprovação.
+          chave_acesso: l.chave_acesso ?? `NSU-${l.nsu}`,
+          competencia: competenciaDaNota(l.competencia, l.data_emissao) as string,
+          origem: "sincronizacao",
+          direcao: l.direcao,
+          numero: l.numero,
+          data_emissao: l.data_emissao,
+          valor_servico: l.valor_servico,
+          tomador_nome: l.tomador_nome,
+          prestador_nome: l.prestador_nome,
+          motivo_cancelamento: l.cancelada ? l.motivo_cancelamento : null,
+          dados: { ...l, origem: "distribuicao" },
+        }));
         notasRetidas += await reterNotas(admin, retidas);
+        // Nota retida antes (ainda ativa) que agora chegou cancelada: o
+        // registro da Auditoria passa a mostrar o cancelamento.
+        for (const l of canceladas) {
+          await marcarPendenciaCancelada(admin, company.id, l.chave_acesso as string, l.motivo_cancelamento, {
+            ...l,
+            origem: "distribuicao",
+          });
+        }
       }
 
       // ignoreDuplicates: uma nota já sincronizada num dia anterior não é
@@ -388,6 +445,35 @@ export async function syncOneCompany(
       );
       for (const n of ativas) {
         if (estaFechada(n.competencia, n.data_emissao)) ativasFechadas.set(n.chave_acesso, n);
+      }
+    }
+    // Nota retida na Auditoria (pendente ou recusada, fora do faturamento)
+    // que foi cancelada: sem isso o cancelamento procurava a nota no
+    // faturamento, não achava e se perdia — e uma aprovação depois faria
+    // a nota entrar ATIVA. Cancelada não muda número nenhum: entra já
+    // cancelada e o registro da Auditoria mostra o cancelamento. Roda com
+    // a trava ligada ou não (o mês pode ter sido reaberto).
+    if (cancelamentos.length > 0) {
+      const motivoPorChave = new Map(cancelamentos.map((c) => [c.chave_acesso, c.motivo]));
+      const retidasCanceladas = await buscarPendenciasPorChaves(admin, company.id, [...motivoPorChave.keys()]);
+      for (const p of retidasCanceladas) {
+        // A varredura traz todos os eventos de novo todo dia: o upsert abaixo
+        // é idempotente; só o registro da Auditoria não precisa ser regravado.
+        const jaMarcada = p.dados?.cancelada === true;
+        const motivo = motivoPorChave.get(p.chave_acesso) ?? null;
+        const linha: Record<string, unknown> = {
+          ...(p.dados ?? {}),
+          company_id: company.id,
+          cancelada: true,
+          motivo_cancelamento: motivo,
+        };
+        if (linha.chave_acesso) {
+          const { error } = await admin
+            .from("notas_distribuidas")
+            .upsert(linha, { onConflict: "company_id,chave_acesso", ignoreDuplicates: true });
+          if (error) throw new Error(`Falha ao gravar nota retida cancelada: ${error.message}`);
+        }
+        if (!jaMarcada) await marcarPendenciaCancelada(admin, company.id, p.chave_acesso, motivo, linha);
       }
     }
     const cancelamentosRetidos: NotaRetida[] = [];

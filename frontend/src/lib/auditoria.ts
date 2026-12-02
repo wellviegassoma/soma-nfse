@@ -46,6 +46,14 @@ export type PendenciaAuditoria = {
   decididoPorNome: string | null;
   observacao: string | null;
   dados: Record<string, unknown>;
+  /** A nota chegou (ou ficou) cancelada — impacto zero. */
+  cancelada: boolean;
+  /**
+   * Já está no faturamento: nota cancelada (entra direto, só para registro)
+   * ou competência reaberta depois de retida. Não dá mais para recusar;
+   * a equipe só confirma a ciência.
+   */
+  jaNoSistema: boolean;
 };
 
 export type EmpresaAuditoria = {
@@ -138,7 +146,10 @@ function distribuidasDepois(
   if (p.tipo === "cancelamento") {
     return distribuidas.map((d) => (d.chave_acesso === p.chaveAcesso ? { ...d, cancelada: true } : d));
   }
-  return [...distribuidas, { ...p.dados, company_id: p.companyId, cancelada: false } as BrutosSimplesEmpresa["distribuidas"][number]];
+  return [
+    ...distribuidas,
+    { ...p.dados, company_id: p.companyId, cancelada: p.cancelada } as BrutosSimplesEmpresa["distribuidas"][number],
+  ];
 }
 
 async function calcularImpacto(
@@ -149,6 +160,25 @@ async function calcularImpacto(
   brutos: BrutosSimplesEmpresa,
   dasTransmitido: Map<string, number | null>,
 ): Promise<ImpactoPendencia> {
+  if (p.jaNoSistema) {
+    return {
+      aviso:
+        p.tipo === "cancelamento"
+          ? "O cancelamento já está aplicado no sistema (a competência foi reaberta depois). Confirme a ciência."
+          : p.cancelada
+            ? "Nota cancelada: já entrou no sistema como cancelada e não altera faturamento, RBT12, Fator R nem DAS. Confirme a ciência para escriturar."
+            : "Esta nota já está no sistema (a competência foi reaberta depois) e o efeito já está nos números. Confirme a ciência.",
+      meses: [],
+      trimestre: null,
+    };
+  }
+  if (p.tipo === "nota" && p.cancelada) {
+    return {
+      aviso: "Nota cancelada sem chave de acesso: não altera faturamento, RBT12, Fator R nem DAS.",
+      meses: [],
+      trimestre: null,
+    };
+  }
   if ((p.direcao ?? "saida") !== "saida") {
     return {
       aviso:
@@ -230,6 +260,33 @@ async function calcularImpacto(
   };
 }
 
+/**
+ * Para cada (empresa, chave): undefined = não está em notas_distribuidas;
+ * true/false = está, cancelada ou não.
+ */
+export async function situacaoNoSistema(
+  supabase: Supa,
+  itens: { companyId: string; chave: string }[],
+): Promise<Map<string, boolean>> {
+  const resultado = new Map<string, boolean>();
+  const porEmpresa = new Map<string, string[]>();
+  for (const i of itens) porEmpresa.set(i.companyId, [...(porEmpresa.get(i.companyId) ?? []), i.chave]);
+  for (const [companyId, chaves] of porEmpresa) {
+    for (let k = 0; k < chaves.length; k += 150) {
+      const { data, error } = await supabase
+        .from("notas_distribuidas")
+        .select("chave_acesso, cancelada")
+        .eq("company_id", companyId)
+        .in("chave_acesso", chaves.slice(k, k + 150));
+      if (error) throw new Error(`Falha ao conferir notas no sistema: ${error.message}`);
+      for (const n of (data ?? []) as { chave_acesso: string; cancelada: boolean }[]) {
+        resultado.set(`${companyId}|${n.chave_acesso}`, n.cancelada);
+      }
+    }
+  }
+  return resultado;
+}
+
 function paraPendencia(l: LinhaPendencia, nomes: Map<string, string>): PendenciaAuditoria {
   return {
     id: l.id,
@@ -251,6 +308,8 @@ function paraPendencia(l: LinhaPendencia, nomes: Map<string, string>): Pendencia
     decididoPorNome: l.decidido_por ? (nomes.get(l.decidido_por) ?? null) : null,
     observacao: l.observacao,
     dados: l.dados ?? {},
+    cancelada: l.tipo === "nota" && l.dados?.cancelada === true,
+    jaNoSistema: false,
   };
 }
 
@@ -307,6 +366,19 @@ export async function carregarPainelAuditoria(supabase: Supa, status: StatusPend
   };
 
   const pendencias = pendLinhas.map((l) => paraPendencia(l, nomes));
+
+  // O que já está no faturamento (nota cancelada que entrou direto, ou mês
+  // reaberto depois da retenção).
+  if (status === "pendente" && pendencias.length > 0) {
+    const noSistema = await situacaoNoSistema(
+      supabase,
+      pendencias.map((p) => ({ companyId: p.companyId, chave: p.chaveAcesso })),
+    );
+    for (const p of pendencias) {
+      const cancelada = noSistema.get(`${p.companyId}|${p.chaveAcesso}`);
+      p.jaNoSistema = p.tipo === "nota" ? cancelada !== undefined : cancelada === true;
+    }
+  }
 
   // Impacto só para as pendentes (as decididas já mudaram — ou não — o banco).
   const impactos = new Map<string, ImpactoPendencia>();

@@ -25,7 +25,12 @@ export type SalvarReceitaManualState = { error?: string; success?: boolean } | u
 // pelo Super Admin (que é quem pode reabrir a competência) — fica no log.
 // Devolve a mensagem de erro, ou null se pode seguir.
 async function conferirTravaReceitaManual(companyId: string, competencias: string[]): Promise<string | null> {
-  const trava = await carregarTrava(createAdminClient());
+  let trava: Awaited<ReturnType<typeof carregarTrava>>;
+  try {
+    trava = await carregarTrava(createAdminClient());
+  } catch {
+    return "Não foi possível conferir as competências fechadas. Tente de novo em instantes.";
+  }
   const fechadas = competencias.filter((c) => competenciaFechada(trava, companyId, c)).sort();
   if (fechadas.length === 0) return null;
   if (!(await isSuperAdmin())) return mensagemCompetenciaFechada(fechadas[0]);

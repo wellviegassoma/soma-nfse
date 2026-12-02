@@ -217,7 +217,13 @@ export async function issueNfse(_prevState: IssueNfseState, formData: FormData):
   }
   // Trava de competências (Auditoria): vale mesmo com emissão retroativa
   // liberada. Lido com o admin client — cliente não enxerga a tabela (RLS).
-  if (await competenciaEstaFechada(createAdminClient(), companyId, competenceDate.slice(0, 7))) {
+  let competenciaFechadaEmissao: boolean;
+  try {
+    competenciaFechadaEmissao = await competenciaEstaFechada(createAdminClient(), companyId, competenceDate.slice(0, 7));
+  } catch {
+    return { error: "Não foi possível conferir se a competência está fechada. Tente de novo em instantes." };
+  }
+  if (competenciaFechadaEmissao) {
     return { error: mensagemCompetenciaFechada(competenceDate.slice(0, 7)) };
   }
   if (
@@ -656,7 +662,14 @@ export async function cancelarNfse(
     .eq("company_id", companyId)
     .maybeSingle();
   const competenciaNota = (dpsCompetencia?.data_competencia as string | null)?.slice(0, 7);
-  if (competenciaNota && (await competenciaEstaFechada(admin, companyId, competenciaNota))) {
+  if (!dpsCompetencia) return { error: "Nota não encontrada." };
+  let competenciaFechadaCancelamento: boolean;
+  try {
+    competenciaFechadaCancelamento = !!competenciaNota && (await competenciaEstaFechada(admin, companyId, competenciaNota));
+  } catch {
+    return { error: "Não foi possível conferir se a competência está fechada. Tente de novo em instantes." };
+  }
+  if (competenciaFechadaCancelamento && competenciaNota) {
     return { error: mensagemCompetenciaFechada(competenciaNota) };
   }
   const cert = await carregarCertificadoEmissao(admin, companyId, company.tax_regime);

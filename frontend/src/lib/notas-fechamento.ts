@@ -55,7 +55,16 @@ export async function salvarNotaNoFechamento(
   // Trava de competências (Auditoria): nota de competência fechada que
   // ainda não está no banco vai para aprovação em vez de entrar direto.
   const competencia = competenciaDaNota(nota.competencia, nota.dataEmissao);
-  if (competencia && competenciaFechada(await carregarTrava(admin), companyId, competencia)) {
+  let fechada = false;
+  if (competencia) {
+    try {
+      fechada = competenciaFechada(await carregarTrava(admin), companyId, competencia);
+    } catch (e) {
+      // Falha fechada: sem conferir a trava, não grava.
+      return { ok: false, duplicada: false, mensagem: e instanceof Error ? e.message : String(e) };
+    }
+  }
+  if (competencia && fechada) {
     const { data: existente } = await admin
       .from("notas_distribuidas")
       .select("id")

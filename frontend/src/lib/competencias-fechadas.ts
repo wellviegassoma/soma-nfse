@@ -17,16 +17,17 @@ export type TravaCompetencias = {
   porEmpresa: Map<string, string>;
 };
 
-const TRAVA_DESLIGADA: TravaCompetencias = { global: null, porEmpresa: new Map() };
-
 /**
- * Lê a trava inteira (é uma tabela minúscula). Se a tabela ainda não existe
- * (migration não aplicada) ou a leitura falha, devolve a trava desligada —
- * a sincronização nunca pode quebrar por causa disso.
+ * Lê a trava inteira (é uma tabela minúscula). Falha FECHADA: se a leitura
+ * der erro, lança — quem chama não grava nada (a busca daquela empresa fica
+ * com erro e é refeita na próxima rodada; emissão/importação mostram o erro).
+ * Tratar erro como "trava desligada" deixaria nota de mês fechado entrar.
  */
 export async function carregarTrava(supabase: Supa): Promise<TravaCompetencias> {
   const { data, error } = await supabase.from("competencias_fechadas").select("company_id, fechado_ate");
-  if (error || !data) return TRAVA_DESLIGADA;
+  if (error || !data) {
+    throw new Error(`Não foi possível conferir as competências fechadas (Auditoria): ${error?.message ?? "sem resposta"}`);
+  }
   const trava: TravaCompetencias = { global: null, porEmpresa: new Map() };
   for (const linha of data as { company_id: string | null; fechado_ate: string }[]) {
     if (linha.company_id) trava.porEmpresa.set(linha.company_id, linha.fechado_ate);

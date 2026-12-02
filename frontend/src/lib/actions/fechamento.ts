@@ -497,8 +497,13 @@ export async function marcarEquiparacaoHospitalar(
     .eq("company_id", companyId)
     .maybeSingle();
   const competenciaNota = competenciaDaNota(atual?.competencia, atual?.data_emissao);
-  if (competenciaNota && (await competenciaEstaFechada(admin, companyId, competenciaNota))) {
-    return { error: mensagemCompetenciaFechada(competenciaNota) };
+  if (!atual) return { error: "Nota não encontrada." };
+  try {
+    if (competenciaNota && (await competenciaEstaFechada(admin, companyId, competenciaNota))) {
+      return { error: mensagemCompetenciaFechada(competenciaNota) };
+    }
+  } catch {
+    return { error: "Não foi possível conferir as competências fechadas. Tente de novo em instantes." };
   }
 
   const { error } = await admin

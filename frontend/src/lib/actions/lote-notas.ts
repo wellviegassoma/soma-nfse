@@ -146,7 +146,12 @@ export async function conferirLote(formData: FormData): Promise<ConferenciaLote>
   const simples = company.tax_regime === "SIMPLES_NACIONAL";
   const mesCorrente = mesCorrenteBrasilia();
   // Trava de competências (Auditoria) — admin client: cliente não lê a tabela (RLS).
-  const trava = await carregarTrava(createAdminClient());
+  let trava: Awaited<ReturnType<typeof carregarTrava>>;
+  try {
+    trava = await carregarTrava(createAdminClient());
+  } catch {
+    return { error: "Não foi possível conferir as competências fechadas. Tente de novo em instantes." };
+  }
   const vistasNaPlanilha = new Map<string, number>();
 
   const linhas: LinhaLote[] = lida.linhas.map((b) => {

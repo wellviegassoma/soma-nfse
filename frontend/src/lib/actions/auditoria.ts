@@ -6,6 +6,7 @@ import { requireSomaStaff, requireSuperAdmin, requireUser } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { uuidLike } from "@/lib/zod-helpers";
+import { situacaoNoSistema } from "@/lib/auditoria";
 
 // Auditoria — trava de competências e aprovação das notas retidas
 // (ver lib/competencias-fechadas.ts e a migration fase_cu).
@@ -119,7 +120,9 @@ export async function aprovarPendenciasAction(input: { ids: string[]; observacao
   const falhas: string[] = [];
   for (const p of pendentes) {
     if (p.tipo === "nota") {
-      const linha = { ...(p.dados ?? {}), company_id: p.company_id, chave_acesso: p.chave_acesso };
+      // A chave vem dos dados (nota sem chave fica retida como "NSU-…", que
+      // não é chave de verdade e não vai para o faturamento).
+      const linha = { ...(p.dados ?? {}), company_id: p.company_id };
       const { error } = await admin
         .from("notas_distribuidas")
         .upsert(linha, { onConflict: "company_id,chave_acesso", ignoreDuplicates: true });
@@ -167,7 +170,7 @@ export async function aprovarPendenciasAction(input: { ids: string[]; observacao
   if (falhas.length) {
     return { error: `${aprovadas} aprovada(s); falharam ${falhas.length}: ${falhas.slice(0, 3).join(" | ")}` };
   }
-  return { ok: true, mensagem: `${aprovadas} aprovada(s) e importada(s).` };
+  return { ok: true, mensagem: `${aprovadas} aprovada(s)/ciente(s) — as que ainda não estavam no sistema foram importadas.` };
 }
 
 /** Recusa: fica registrada com o motivo e a nota não entra. */
@@ -187,6 +190,22 @@ export async function recusarPendenciasAction(input: { ids: string[]; observacao
     return { error: `Não foi possível ler as pendências: ${e instanceof Error ? e.message : String(e)}` };
   }
   if (pendentes.length === 0) return { error: "Nenhuma pendência em aberto entre as selecionadas." };
+
+  // O que já está no faturamento (nota cancelada que entrou direto, ou mês
+  // reaberto) não pode ser "recusado" — a recusa diria que não entrou.
+  const noSistema = await situacaoNoSistema(
+    createAdminClient(),
+    pendentes.map((p) => ({ companyId: p.company_id, chave: p.chave_acesso })),
+  );
+  const jaNoSistema = pendentes.filter((p) => {
+    const cancelada = noSistema.get(`${p.company_id}|${p.chave_acesso}`);
+    return p.tipo === "nota" ? cancelada !== undefined : cancelada === true;
+  });
+  if (jaNoSistema.length > 0) {
+    return {
+      error: `${jaNoSistema.length} das selecionadas já estão no sistema (nota cancelada ou competência reaberta) e não podem ser recusadas — use "Ciente".`,
+    };
+  }
 
   const { error } = await createAdminClient()
     .from("auditoria_notas_pendentes")

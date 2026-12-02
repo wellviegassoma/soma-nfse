@@ -284,7 +284,12 @@ export async function aplicarEquiparacaoAction(input: {
   // Só notas da empresa (ou das filiais dela) — confere no banco.
   const { data: notas } = await admin.from("notas_distribuidas").select("id, company_id, descricao_servico, competencia, data_emissao").in("id", input.itens.map((i) => i.notaId));
   // Trava de competências (Auditoria): equiparação muda o IRPJ/CSLL do mês.
-  const trava = await carregarTrava(admin);
+  let trava: Awaited<ReturnType<typeof carregarTrava>>;
+  try {
+    trava = await carregarTrava(admin);
+  } catch {
+    return { error: "Não foi possível conferir as competências fechadas. Tente de novo em instantes." };
+  }
   const fechada = (notas ?? []).find((n) =>
     competenciaFechada(trava, n.company_id as string, competenciaDaNota(n.competencia as string | null, n.data_emissao as string | null)),
   );

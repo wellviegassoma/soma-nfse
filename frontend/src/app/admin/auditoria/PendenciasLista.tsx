@@ -132,7 +132,7 @@ export function PendenciasLista({ pendencias, status }: { pendencias: Pendencia[
     if (ids.length === 0) return;
     const texto =
       acao === "aprovar"
-        ? `Aprovar ${ids.length} nota(s)? Elas entram no faturamento e mudam os números dos meses fechados mostrados.`
+        ? `Aprovar ${ids.length} nota(s)? As que ainda não estão no sistema entram no faturamento e mudam os números dos meses fechados mostrados; as que já estão (canceladas) ficam só registradas como cientes.`
         : `Recusar ${ids.length} nota(s)? Elas não entram no sistema.`;
     if (!window.confirm(texto)) return;
     setMensagem(null);
@@ -221,6 +221,16 @@ export function PendenciasLista({ pendencias, status }: { pendencias: Pendencia[
                           ? "Nota emitida"
                           : "Nota (direção indefinida)"}
                   </span>
+                  {p.cancelada || p.motivoCancelamento ? (
+                    <span className="rounded-full bg-danger-soft px-2 py-0.5 text-xs font-medium text-danger">
+                      Nota cancelada
+                    </span>
+                  ) : null}
+                  {aberta && p.jaNoSistema ? (
+                    <span className="rounded-full bg-success-soft px-2 py-0.5 text-xs font-medium text-success">
+                      Já no sistema — sem impacto
+                    </span>
+                  ) : null}
                   <span className="text-xs text-foreground/50">
                     {p.empresa.regime?.replaceAll("_", " ").toLowerCase() ?? "regime não informado"}
                   </span>
@@ -246,8 +256,9 @@ export function PendenciasLista({ pendencias, status }: { pendencias: Pendencia[
               {aberta ? (
                 <div className="flex gap-2">
                   <Button variant="secondary" loading={pendente} onClick={() => decidir("aprovar", [p.id])}>
-                    Aprovar
+                    {p.jaNoSistema ? "Ciente" : "Aprovar"}
                   </Button>
+                  {p.jaNoSistema ? null : (
                   <Button
                     variant="ghost"
                     loading={pendente}
@@ -257,6 +268,7 @@ export function PendenciasLista({ pendencias, status }: { pendencias: Pendencia[
                   >
                     Recusar
                   </Button>
+                  )}
                 </div>
               ) : null}
             </div>
