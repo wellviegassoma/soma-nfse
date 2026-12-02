@@ -20,13 +20,17 @@ export function CadastrarEmpresaForm({
   processo,
   empresaExistente,
   empresas,
+  podeCriar,
 }: {
   processo: Processo;
   empresaExistente: EmpresaResumo | null;
   empresas: Empresa[];
+  podeCriar: boolean;
 }) {
   const [state, formAction, pending] = useActionState(cadastrarEmpresaDoProcesso, undefined);
-  const [modo, setModo] = useState<"CRIAR" | "VINCULAR">(empresaExistente ? "VINCULAR" : "CRIAR");
+  const [modo, setModo] = useState<"CRIAR" | "VINCULAR">(
+    empresaExistente || !podeCriar ? "VINCULAR" : "CRIAR",
+  );
 
   const [cnpj, setCnpj] = useState(processo.cnpj ?? "");
   const [organizationName, setOrganizationName] = useState(processo.nome);
@@ -93,12 +97,30 @@ export function CadastrarEmpresaForm({
       <input type="hidden" name="processoId" value={processo.id} />
       {state?.error && <Alert tone="danger">{state.error}</Alert>}
 
-      <Field label="O que fazer" htmlFor="modo">
-        <Select id="modo" value={modo} onChange={(e) => setModo(e.target.value as "CRIAR" | "VINCULAR")}>
-          <option value="CRIAR">Criar empresa nova</option>
-          <option value="VINCULAR">Vincular uma empresa já cadastrada</option>
-        </Select>
-      </Field>
+      <div className="flex flex-col gap-2">
+        <span className="text-sm font-medium text-foreground">O que fazer</span>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {(
+            [
+              ["VINCULAR", "Vincular empresa já cadastrada", "Conclui a etapa sem criar nada"],
+              ["CRIAR", "Criar empresa nova", podeCriar ? "Cadastra a empresa no sistema" : "Sem permissão"],
+            ] as const
+          ).map(([valor, titulo, sub]) => (
+            <button
+              key={valor}
+              type="button"
+              disabled={valor === "CRIAR" && !podeCriar}
+              onClick={() => setModo(valor)}
+              className={`rounded-lg border p-3 text-left text-sm disabled:opacity-50 ${
+                modo === valor ? "border-brand bg-brand/5 ring-2 ring-brand/20" : "border-border hover:bg-surface-muted"
+              }`}
+            >
+              <div className="font-medium text-foreground">{titulo}</div>
+              <div className="text-xs text-foreground/50">{sub}</div>
+            </button>
+          ))}
+        </div>
+      </div>
 
       {modo === "VINCULAR" ? (
         <Field label="Empresa" htmlFor="vincularExistenteId">

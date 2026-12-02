@@ -813,8 +813,10 @@ export async function excluirProcessoPermanente(processoId: string) {
 // ---------------------------------------------------------------------------
 const cadastrarEmpresaSchema = z.object({
   processoId: uuidLike,
-  organizationName: z.string().trim().min(2, "Informe o nome da empresa/organização."),
-  legalName: z.string().trim().min(2, "Informe a razão social."),
+  // Obrigatórios só pra criar empresa nova (checado na action); ao vincular
+  // uma existente o formulário nem manda esses campos.
+  organizationName: z.string().trim().optional(),
+  legalName: z.string().trim().optional(),
   tradeName: z.string().trim().optional(),
   cnpj: z
     .string()
@@ -848,14 +850,11 @@ export async function cadastrarEmpresaDoProcesso(
   formData: FormData,
 ): Promise<ActionState> {
   await requirePermissao("legalizacao.editar");
-  if (!(await isSomaStaff())) {
-    return { error: "Você não tem permissão para cadastrar empresas — peça a um administrador." };
-  }
 
   const parsed = cadastrarEmpresaSchema.safeParse({
     processoId: formData.get("processoId"),
-    organizationName: formData.get("organizationName"),
-    legalName: formData.get("legalName"),
+    organizationName: formData.get("organizationName") ?? undefined,
+    legalName: formData.get("legalName") ?? undefined,
     tradeName: formData.get("tradeName") || undefined,
     cnpj: formData.get("cnpj") || undefined,
     cnae: formData.get("cnae") || undefined,
@@ -891,7 +890,15 @@ export async function cadastrarEmpresaDoProcesso(
     if (vincularExistenteId) {
       companyId = vincularExistenteId;
     } else {
-      const resultado = await criarEmpresaComOrganizacao({ ...dadosEmpresa, personType: "PJ" });
+      // Vincular uma empresa que já existe só exige legalizacao.editar;
+      // criar empresa nova exige acesso a Empresas.
+      if (!(await isSomaStaff())) {
+        return { error: "Você não tem permissão para cadastrar empresas — peça a um administrador." };
+      }
+      const { organizationName, legalName } = dadosEmpresa;
+      if (!organizationName || organizationName.length < 2) return { error: "Informe o nome da empresa/organização." };
+      if (!legalName || legalName.length < 2) return { error: "Informe a razão social." };
+      const resultado = await criarEmpresaComOrganizacao({ ...dadosEmpresa, organizationName, legalName, personType: "PJ" });
       if ("error" in resultado) return { error: resultado.error };
       companyId = resultado.companyId;
     }

@@ -22,55 +22,63 @@ export default async function CadastrarEmpresaPage(
     .maybeSingle();
   if (!processo) notFound();
 
-  let empresaExistente = null;
-  if (processo.cnpj) {
-    const { data } = await supabase
-      .from("companies")
-      .select("id, legal_name, trade_name, codigo_cliente")
-      .eq("cnpj", processo.cnpj)
-      .maybeSingle();
-    empresaExistente = data;
-  }
-
   const { data: empresas } = await supabase
     .from("companies")
     .select("id, legal_name, trade_name, cnpj, codigo_cliente")
     .eq("ativa", true)
     .order("legal_name", { ascending: true });
 
+  // Empresa que já foi cadastrada por outro caminho (Comercial, cadastro
+  // manual): procura pelo CNPJ do processo, pelo código do cliente no início
+  // do nome ("413 - Fulano") ou pelo nome igual à razão social.
+  const normalizar = (t: string) =>
+    t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+  const cnpjProcesso = processo.cnpj?.replace(/\D/g, "") ?? "";
+  const codigoNoNome = processo.nome.match(/^#?\s*(\d{1,5})\s*[-–—]/)?.[1] ?? null;
+  const nomeSemCodigo = normalizar(processo.nome.replace(/^#?\s*\d{1,5}\s*[-–—]\s*/, ""));
+  const lista = empresas ?? [];
+  const empresaExistente =
+    (cnpjProcesso && lista.find((e) => e.cnpj?.replace(/\D/g, "") === cnpjProcesso)) ||
+    (codigoNoNome &&
+      lista.find(
+        (e) =>
+          e.codigo_cliente &&
+          Number(e.codigo_cliente) === Number(codigoNoNome) &&
+          (normalizar(e.legal_name) === nomeSemCodigo || normalizar(e.trade_name ?? "") === nomeSemCodigo),
+      )) ||
+    lista.find((e) => normalizar(e.legal_name) === nomeSemCodigo || normalizar(e.trade_name ?? "") === nomeSemCodigo) ||
+    null;
+
   return (
     <div className="flex flex-col gap-6">
       <h1 className="text-xl font-semibold text-foreground">Cadastrar empresa — {processo.nome}</h1>
 
-      {!podeCadastrar ? (
-        <Alert tone="danger">
-          Você não tem permissão para cadastrar empresas — peça a um administrador (é preciso acesso a
-          Empresas).
-        </Alert>
-      ) : processo.company_id ? (
+      {processo.company_id ? (
         <Alert tone="warning">Esse processo já tem uma empresa vinculada.</Alert>
       ) : empresaExistente ? (
         <Alert tone="warning">
-          Já existe uma empresa cadastrada com o CNPJ desse processo:{" "}
+          Encontramos a empresa desse processo já cadastrada:{" "}
           <strong>
             {empresaExistente.codigo_cliente && `#${empresaExistente.codigo_cliente} `}
             {empresaExistente.trade_name || empresaExistente.legal_name}
           </strong>{" "}
-          — provavelmente já
-          virou cliente pelo módulo Comercial. Vincule-a abaixo em vez de criar outra.
+          ({empresaExistente.cnpj ?? "sem CNPJ"}) — ela já foi cadastrada por outro caminho. Confira e
+          vincule abaixo: a etapa é concluída sem criar outra empresa.
         </Alert>
       ) : (
         <p className="text-sm text-foreground/60">
-          Confira e complete os dados antes de confirmar — isso cria a empresa de verdade no sistema.
+          Se a empresa já está cadastrada, escolha “Vincular uma empresa já cadastrada”. Criar empresa nova cria
+          a empresa de verdade no sistema.
         </p>
       )}
 
-      {podeCadastrar && !processo.company_id && (
+      {!processo.company_id && (
         <Card className="max-w-lg p-6 sm:p-8">
           <CadastrarEmpresaForm
             processo={processo}
             empresaExistente={empresaExistente}
-            empresas={empresas ?? []}
+            empresas={lista}
+            podeCriar={podeCadastrar}
           />
         </Card>
       )}
