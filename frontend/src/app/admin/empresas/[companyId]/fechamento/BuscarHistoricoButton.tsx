@@ -25,7 +25,7 @@ export function BuscarHistoricoButton({ companyId }: { companyId: string }) {
       {state?.resultado && (
         <Alert tone={state.resultado.status === "sucesso" ? "success" : "danger"}>
           {state.resultado.status === "sucesso" &&
-            `Sincronizado — ${state.resultado.notas ?? 0} nota(s) processada(s) nos últimos 12 meses, ${state.resultado.notasNovas ?? 0} nova(s).`}
+            `Sincronizado — ${state.resultado.notas ?? 0} nota(s) processada(s) nos últimos 12 meses, ${state.resultado.notasNovas ?? 0} nova(s)${state.resultado.notasRetidas ? `, ${state.resultado.notasRetidas} de competência fechada retida(s) na Auditoria` : ""}.`}
           {state.resultado.status === "erro" && `Erro: ${state.resultado.erro}`}
           {state.resultado.status === "pulado" && `Não sincronizado: ${state.resultado.erro}`}
         </Alert>

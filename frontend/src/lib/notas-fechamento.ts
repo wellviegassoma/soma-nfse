@@ -2,6 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { classificarDirecao } from "@/lib/notas-distribuidas";
 import { extrairNotaDeXml, type NotaExtraidaXml } from "@/lib/xml-nota";
+import { carregarTrava, competenciaDaNota, competenciaFechada, reterNotas } from "@/lib/competencias-fechadas";
 
 export type OrigemNotaFechamento = "importado_manual" | "emitido_sistema";
 
@@ -19,8 +20,8 @@ export async function salvarNotaNoFechamento(
   documentoEmpresa: string,
   nota: NotaExtraidaXml & { chaveAcesso: string },
   origem: OrigemNotaFechamento,
-): Promise<{ ok: true } | { ok: false; duplicada: boolean; mensagem?: string }> {
-  const { error } = await admin.from("notas_distribuidas").insert({
+): Promise<{ ok: true; retida?: boolean } | { ok: false; duplicada: boolean; mensagem?: string }> {
+  const linha = {
     company_id: companyId,
     nsu: null,
     origem,
@@ -49,7 +50,39 @@ export async function salvarNotaNoFechamento(
     valor_ret_irrf: nota.valorRetIrrf,
     valor_ret_csll: nota.valorRetCsll,
     xml: nota.xml,
-  });
+  };
+
+  // Trava de competências (Auditoria): nota de competência fechada que
+  // ainda não está no banco vai para aprovação em vez de entrar direto.
+  const competencia = competenciaDaNota(nota.competencia, nota.dataEmissao);
+  if (competencia && competenciaFechada(await carregarTrava(admin), companyId, competencia)) {
+    const { data: existente } = await admin
+      .from("notas_distribuidas")
+      .select("id")
+      .eq("company_id", companyId)
+      .eq("chave_acesso", nota.chaveAcesso)
+      .maybeSingle();
+    if (existente) return { ok: false, duplicada: true };
+    await reterNotas(admin, [
+      {
+        company_id: companyId,
+        tipo: "nota",
+        chave_acesso: nota.chaveAcesso,
+        competencia,
+        origem,
+        direcao: linha.direcao,
+        numero: linha.numero,
+        data_emissao: linha.data_emissao,
+        valor_servico: linha.valor_servico,
+        tomador_nome: linha.tomador_nome,
+        prestador_nome: linha.prestador_nome,
+        dados: linha,
+      },
+    ]);
+    return { ok: true, retida: true };
+  }
+
+  const { error } = await admin.from("notas_distribuidas").insert(linha);
   if (error) return { ok: false, duplicada: error.code === "23505", mensagem: error.message };
   return { ok: true };
 }
@@ -62,7 +95,7 @@ export async function registrarNotaEmitidaNoFechamento(
   documentoEmpresa: string,
   xmlNfse: string,
   chaveAcesso: string,
-): Promise<{ ok: true } | { ok: false; duplicada: boolean; mensagem?: string }> {
+): Promise<{ ok: true; retida?: boolean } | { ok: false; duplicada: boolean; mensagem?: string }> {
   const nota = extrairNotaDeXml(xmlNfse);
   if (!nota) return { ok: false, duplicada: false, mensagem: "XML da NFS-e não reconhecido" };
   return salvarNotaNoFechamento(

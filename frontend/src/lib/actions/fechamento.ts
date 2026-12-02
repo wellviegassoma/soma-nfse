@@ -10,6 +10,7 @@ import {
   type ResultadoSincronizacao,
 } from "@/lib/sync-notas";
 import { salvarNotaNoFechamento } from "@/lib/notas-fechamento";
+import { competenciaDaNota, competenciaEstaFechada, mensagemCompetenciaFechada } from "@/lib/competencias-fechadas";
 import { extrairNotaDeXml, type NotaExtraidaXml } from "@/lib/xml-nota";
 import { gerarZipDaEmpresa } from "@/lib/fechamento-export";
 import { buscarTudoPaginado } from "@/lib/supabase/paginacao";
@@ -22,7 +23,7 @@ async function salvarNotaImportada(
   companyId: string,
   cnpjEmpresa: string,
   nota: NotaExtraidaXml & { chaveAcesso: string },
-): Promise<{ ok: true } | { ok: false; duplicada: boolean }> {
+): Promise<{ ok: true; retida?: boolean } | { ok: false; duplicada: boolean }> {
   return salvarNotaNoFechamento(admin, companyId, cnpjEmpresa, nota, "importado_manual");
 }
 
@@ -186,6 +187,10 @@ export async function importarFechamentoXml(
       }
       continue;
     }
+    if (resultado.retida) {
+      erros.push({ arquivo: arquivo.name, motivo: "Competência fechada — a nota foi para a Auditoria e só entra no faturamento se for aprovada." });
+      continue;
+    }
     importados += 1;
   }
 
@@ -285,6 +290,10 @@ export async function importarFechamentoXmlGlobal(
         } else {
           algumErro = true;
         }
+        continue;
+      }
+      if (resultado.retida) {
+        erros.push({ arquivo: arquivo.name, motivo: "Competência fechada — a nota foi para a Auditoria e só entra no faturamento se for aprovada." });
         continue;
       }
       importados += 1;
@@ -479,6 +488,18 @@ export async function marcarEquiparacaoHospitalar(
 ): Promise<{ error?: string }> {
   await requireSomaStaff();
   const admin = createAdminClient();
+
+  // Trava de competências (Auditoria): equiparação muda o IRPJ/CSLL do mês.
+  const { data: atual } = await admin
+    .from("notas_distribuidas")
+    .select("competencia, data_emissao")
+    .eq("id", notaId)
+    .eq("company_id", companyId)
+    .maybeSingle();
+  const competenciaNota = competenciaDaNota(atual?.competencia, atual?.data_emissao);
+  if (competenciaNota && (await competenciaEstaFechada(admin, companyId, competenciaNota))) {
+    return { error: mensagemCompetenciaFechada(competenciaNota) };
+  }
 
   const { error } = await admin
     .from("notas_distribuidas")

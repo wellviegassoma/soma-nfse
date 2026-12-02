@@ -5,6 +5,7 @@
 // chama, empresa a empresa, com confirmação); aqui ficam aprovação, DARF,
 // entrega, mensagens, pagamento e carteira.
 
+import { carregarTrava, competenciaDaNota, competenciaFechada, mensagemCompetenciaFechada } from "@/lib/competencias-fechadas";
 import { revalidatePath } from "next/cache";
 import { get, put } from "@vercel/blob";
 import { createClient } from "@/lib/supabase/server";
@@ -281,7 +282,15 @@ export async function aplicarEquiparacaoAction(input: {
   const admin = createAdminClient();
   const supabase = await createClient();
   // Só notas da empresa (ou das filiais dela) — confere no banco.
-  const { data: notas } = await admin.from("notas_distribuidas").select("id, company_id, descricao_servico").in("id", input.itens.map((i) => i.notaId));
+  const { data: notas } = await admin.from("notas_distribuidas").select("id, company_id, descricao_servico, competencia, data_emissao").in("id", input.itens.map((i) => i.notaId));
+  // Trava de competências (Auditoria): equiparação muda o IRPJ/CSLL do mês.
+  const trava = await carregarTrava(admin);
+  const fechada = (notas ?? []).find((n) =>
+    competenciaFechada(trava, n.company_id as string, competenciaDaNota(n.competencia as string | null, n.data_emissao as string | null)),
+  );
+  if (fechada) {
+    return { error: mensagemCompetenciaFechada(competenciaDaNota(fechada.competencia as string | null, fechada.data_emissao as string | null) as string) };
+  }
   const { data: empresa } = await supabase.from("companies").select("cnpj").eq("id", input.companyId).single();
   const raiz = (empresa?.cnpj ?? "").replace(/\D/g, "").slice(0, 8);
   const { data: daRaiz } = await supabase.from("companies").select("id, cnpj").like("cnpj", `${raiz}%`);

@@ -7,6 +7,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { temPermissao } from "@/lib/auth";
 import { carregarCertificadoEmissao, AVISO_PROCURACAO } from "@/lib/certificado-emissao";
 import { mesCorrenteBrasilia } from "@/lib/competencia";
+import { competenciaEstaFechada, mensagemCompetenciaFechada } from "@/lib/competencias-fechadas";
 import { logAudit } from "@/lib/audit";
 import { uuidLike } from "@/lib/zod-helpers";
 import { documentoEmpresa } from "@/lib/formatters";
@@ -213,6 +214,11 @@ export async function issueNfse(_prevState: IssueNfseState, formData: FormData):
       error:
         "Essa nota está com competência fora do mês corrente. Emissão retroativa está desabilitada para essa empresa — peça pra SOMA habilitar em Dados fiscais se for necessário.",
     };
+  }
+  // Trava de competências (Auditoria): vale mesmo com emissão retroativa
+  // liberada. Lido com o admin client — cliente não enxerga a tabela (RLS).
+  if (await competenciaEstaFechada(createAdminClient(), companyId, competenceDate.slice(0, 7))) {
+    return { error: mensagemCompetenciaFechada(competenceDate.slice(0, 7)) };
   }
   if (
     service.percentual_total_tributos_federal == null ||
@@ -642,6 +648,17 @@ export async function cancelarNfse(
   if (nfseRow.status === "CANCELADA") return { error: "Essa nota já está cancelada." };
 
   const admin = createAdminClient();
+  // Trava de competências (Auditoria): cancelar muda o faturamento do mês.
+  const { data: dpsCompetencia } = await admin
+    .from("dps")
+    .select("data_competencia")
+    .eq("id", dpsId)
+    .eq("company_id", companyId)
+    .maybeSingle();
+  const competenciaNota = (dpsCompetencia?.data_competencia as string | null)?.slice(0, 7);
+  if (competenciaNota && (await competenciaEstaFechada(admin, companyId, competenciaNota))) {
+    return { error: mensagemCompetenciaFechada(competenciaNota) };
+  }
   const cert = await carregarCertificadoEmissao(admin, companyId, company.tax_regime);
   if ("error" in cert) return { error: cert.error };
   const { pfxBase64, senha } = cert;

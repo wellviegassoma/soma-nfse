@@ -118,6 +118,37 @@ export async function carregarDadosSimplesLote(
   supabase: Supa,
   companyIds: string[],
 ): Promise<Map<string, DadosSimplesEmpresa>> {
+  const brutos = await carregarBrutosSimplesLote(supabase, companyIds);
+  const resultado = new Map<string, DadosSimplesEmpresa>();
+  for (const [id, b] of brutos) resultado.set(id, montarDadosSimplesEmpresa(b));
+  return resultado;
+}
+
+// Linhas cruas por empresa (antes de montar) — a Auditoria monta duas vezes
+// (antes × depois de uma nota retida) a partir da mesma leitura.
+export type BrutosSimplesEmpresa = {
+  dps: unknown[];
+  distribuidas: { company_id: string; cancelada: boolean; chave_acesso?: string | null }[];
+  servicos: unknown[];
+  manuais: { competencia: string; valor: unknown }[];
+  folhas: unknown[];
+};
+
+export function montarDadosSimplesEmpresa(b: BrutosSimplesEmpresa): DadosSimplesEmpresa {
+  return {
+    notasMensais: montarFaturamentoMensal(b.dps, b.distribuidas),
+    notasPorAtividade: montarFaturamentoPorAtividade(b.dps, b.distribuidas, b.servicos),
+    receitaManualPorMes: new Map(b.manuais.map((r) => [r.competencia, Number(r.valor)])),
+    folhaMensal: montarFolhaMensal(b.folhas as Parameters<typeof montarFolhaMensal>[0]),
+    // buscarRetencoesMensal filtra cancelada=false no banco.
+    retencoes: montarRetencoesMensal(b.distribuidas.filter((n) => n.cancelada === false)),
+  };
+}
+
+export async function carregarBrutosSimplesLote(
+  supabase: Supa,
+  companyIds: string[],
+): Promise<Map<string, BrutosSimplesEmpresa>> {
   type LinhaDps = { company_id: string };
   type LinhaDistribuida = { company_id: string; cancelada: boolean };
   type LinhaServico = { company_id: string };
@@ -190,17 +221,14 @@ export async function carregarDadosSimplesLote(
   const manuais = agruparPorEmpresa(porLote.flatMap((l) => l[3]));
   const folhas = agruparPorEmpresa(porLote.flatMap((l) => l[4]));
 
-  const resultado = new Map<string, DadosSimplesEmpresa>();
+  const resultado = new Map<string, BrutosSimplesEmpresa>();
   for (const id of companyIds) {
-    const notasDps = dps.get(id) ?? [];
-    const notasDist = distribuidas.get(id) ?? [];
     resultado.set(id, {
-      notasMensais: montarFaturamentoMensal(notasDps, notasDist),
-      notasPorAtividade: montarFaturamentoPorAtividade(notasDps, notasDist, servicos.get(id) ?? []),
-      receitaManualPorMes: new Map((manuais.get(id) ?? []).map((r) => [r.competencia, Number(r.valor)])),
-      folhaMensal: montarFolhaMensal(folhas.get(id) ?? []),
-      // buscarRetencoesMensal filtra cancelada=false no banco.
-      retencoes: montarRetencoesMensal(notasDist.filter((n) => n.cancelada === false)),
+      dps: dps.get(id) ?? [],
+      distribuidas: distribuidas.get(id) ?? [],
+      servicos: servicos.get(id) ?? [],
+      manuais: manuais.get(id) ?? [],
+      folhas: folhas.get(id) ?? [],
     });
   }
   return resultado;

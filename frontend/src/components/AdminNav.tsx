@@ -24,6 +24,8 @@ const TAB_FECHAMENTO: Tab = { href: "/admin/fechamento", label: "Fechamento" };
 // Caixa Postal do e-CAC de toda a carteira (docs: lib/caixa-postal-core.ts).
 const TAB_INTIMACOES: Tab = { href: "/admin/intimacoes", label: "Intimações" };
 // Simulador CBS/IBS da carteira (calculadoras RTC da Receita, Portaria Cotec 342/2026).
+// Notas de competência fechada retidas para aprovação (lib/competencias-fechadas.ts).
+const TAB_AUDITORIA: Tab = { href: "/admin/auditoria", label: "Auditoria" };
 const TAB_REFORMA: Tab = { href: "/admin/reforma-tributaria", label: "Reforma Tributária" };
 const TAB_CERTIFICADOS: Tab = { href: "/admin/certificados", label: "Certificados" };
 const TAB_AUTOMACAO: Tab = { href: "/admin/automacao", label: "Automação" };
@@ -83,6 +85,7 @@ export function AdminNav({
   pedidosPendentes = 0,
   intimacoesNovas = 0,
   tarefasUrgentes = 0,
+  auditoriaPendentes = 0,
   aviso,
 }: {
   isSuperAdmin: boolean;
@@ -92,6 +95,8 @@ export function AdminNav({
   intimacoesNovas?: number;
   /** Minhas tarefas atrasadas + risco de multa (selo da aba Tarefas). */
   tarefasUrgentes?: number;
+  /** Notas de competência fechada esperando aprovação (selo da aba Auditoria). */
+  auditoriaPendentes?: number;
   /** Faixa fixa acima das abas (ex.: alerta de CNPJ fora de ATIVA). */
   aviso?: ReactNode;
 }) {
@@ -106,6 +111,7 @@ export function AdminNav({
     ...(podeEmitirNotas ? [TAB_EMISSAO_NOTAS, TAB_PEDIDOS_NOTA] : []),
     TAB_FECHAMENTO,
     TAB_INTIMACOES,
+    TAB_AUDITORIA,
     TAB_REFORMA,
     TAB_CERTIFICADOS,
     TAB_AUTOMACAO,
@@ -162,6 +168,15 @@ export function AdminNav({
                 aria-label={`${intimacoesNovas} nova(s)`}
               >
                 {intimacoesNovas > 99 ? "99+" : intimacoesNovas}
+              </span>
+            ) : null}
+            {tab.href === TAB_AUDITORIA.href && auditoriaPendentes > 0 ? (
+              <span
+                className="ml-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-warning px-1.5 align-middle text-xs font-bold leading-none text-white"
+                title={`${auditoriaPendentes} nota(s) de competência fechada esperando aprovação`}
+                aria-label={`${auditoriaPendentes} pendente(s)`}
+              >
+                {auditoriaPendentes > 99 ? "99+" : auditoriaPendentes}
               </span>
             ) : null}
           </Link>

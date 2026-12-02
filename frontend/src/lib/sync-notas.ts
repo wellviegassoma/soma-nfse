@@ -5,6 +5,13 @@ import { classificarDirecao } from "@/lib/notas-distribuidas";
 import { mesCorrenteBrasilia } from "@/lib/competencia";
 import { documentoEmpresa } from "@/lib/formatters";
 import { certificadoProcurador } from "@/lib/certificado-procurador";
+import {
+  carregarTrava,
+  competenciaDaNota,
+  competenciaFechada,
+  reterNotas,
+  type NotaRetida,
+} from "@/lib/competencias-fechadas";
 
 const AMBIENTE_BUSCA = "producao";
 
@@ -118,8 +125,37 @@ export type ResultadoSincronizacao = {
   notas?: number;
   notasNovas?: number;
   notasDivergentes?: NotaDivergente[];
+  // Notas/cancelamentos de competência fechada que foram para a Auditoria
+  // em vez de entrar no faturamento.
+  notasRetidas?: number;
   erro?: string;
 };
+
+// Chaves por consulta "in" (vão na URL).
+const CHAVES_POR_CONSULTA = 150;
+
+async function buscarPorChaves<T>(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: SupabaseClient<any, any, any>,
+  companyId: string,
+  chaves: string[],
+  colunas: string,
+  somenteAtivas = false,
+): Promise<T[]> {
+  const resultado: T[] = [];
+  for (let i = 0; i < chaves.length; i += CHAVES_POR_CONSULTA) {
+    let query = admin
+      .from("notas_distribuidas")
+      .select(colunas)
+      .eq("company_id", companyId)
+      .in("chave_acesso", chaves.slice(i, i + CHAVES_POR_CONSULTA));
+    if (somenteAtivas) query = query.eq("cancelada", false);
+    const { data, error } = await query;
+    if (error) throw new Error(`Falha ao conferir notas já gravadas: ${error.message}`);
+    resultado.push(...((data ?? []) as T[]));
+  }
+  return resultado;
+}
 
 export async function syncOneCompany(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -217,9 +253,15 @@ export async function syncOneCompany(
     } = await resp.json();
     let notasNovas = 0;
     let notasDivergentes: NotaDivergente[] = [];
+    let notasRetidas = 0;
+    // Trava de competências (Auditoria): nada de competência fechada entra
+    // direto no faturamento — ver lib/competencias-fechadas.ts.
+    const trava = await carregarTrava(admin);
+    const estaFechada = (competencia: string | null, dataEmissao: string | null) =>
+      competenciaFechada(trava, company.id, competenciaDaNota(competencia, dataEmissao));
 
     if (body.notas.length > 0) {
-      const linhas = body.notas.map((n) => ({
+      const todasLinhas = body.notas.map((n) => ({
         company_id: company.id,
         nsu: Number(n.nsu),
         chave_acesso: n.chave_acesso,
@@ -250,16 +292,55 @@ export async function syncOneCompany(
         xml: n.xml,
       }));
 
+      // Competência fechada: nota que ainda não está no banco vai para a
+      // Auditoria (as que já estão continuam como estão — o upsert abaixo
+      // também as ignoraria).
+      const fechadas = todasLinhas.filter((l) => l.chave_acesso && estaFechada(l.competencia, l.data_emissao));
+      const conjuntoFechadas = new Set(fechadas);
+      const linhas = todasLinhas.filter((l) => !conjuntoFechadas.has(l));
+      if (fechadas.length > 0) {
+        const jaGravadas = new Set(
+          (
+            await buscarPorChaves<{ chave_acesso: string }>(
+              admin,
+              company.id,
+              fechadas.map((l) => l.chave_acesso as string),
+              "chave_acesso",
+            )
+          ).map((r) => r.chave_acesso),
+        );
+        const retidas: NotaRetida[] = fechadas
+          .filter((l) => !jaGravadas.has(l.chave_acesso as string))
+          .map((l) => ({
+            company_id: company.id,
+            tipo: "nota",
+            chave_acesso: l.chave_acesso as string,
+            competencia: competenciaDaNota(l.competencia, l.data_emissao) as string,
+            origem: "sincronizacao",
+            direcao: l.direcao,
+            numero: l.numero,
+            data_emissao: l.data_emissao,
+            valor_servico: l.valor_servico,
+            tomador_nome: l.tomador_nome,
+            prestador_nome: l.prestador_nome,
+            dados: { ...l, origem: "distribuicao" },
+          }));
+        notasRetidas += await reterNotas(admin, retidas);
+      }
+
       // ignoreDuplicates: uma nota já sincronizada num dia anterior não é
       // sobrescrita (chave_acesso é o identificador estável). Com
       // ON CONFLICT DO NOTHING, o RETURNING (via .select()) só traz de
       // volta as linhas realmente inseridas agora — as duplicadas
       // ignoradas não aparecem — então dá pra saber exatamente quais
       // notas são novas nesta sincronização, sem round-trip extra.
-      const { data: linhasInseridas, error: upsertError } = await admin
-        .from("notas_distribuidas")
-        .upsert(linhas, { onConflict: "company_id,chave_acesso", ignoreDuplicates: true })
-        .select("chave_acesso, numero, competencia, data_emissao, bate_competencia, valor_servico, tomador_nome, prestador_nome");
+      const { data: linhasInseridas, error: upsertError } =
+        linhas.length > 0
+          ? await admin
+              .from("notas_distribuidas")
+              .upsert(linhas, { onConflict: "company_id,chave_acesso", ignoreDuplicates: true })
+              .select("chave_acesso, numero, competencia, data_emissao, bate_competencia, valor_servico, tomador_nome, prestador_nome")
+          : { data: [], error: null };
       if (upsertError) throw new Error(`Falha ao salvar notas: ${upsertError.message}`);
 
       notasNovas = linhasInseridas?.length ?? 0;
@@ -282,8 +363,54 @@ export async function syncOneCompany(
     // ativa no faturamento e no imposto. Marca como cancelada toda nota já
     // guardada cuja chave aparece num evento de cancelamento (de qualquer
     // mês, não só da janela pesquisada).
-    for (const c of body.cancelamentos ?? []) {
-      if (!c.chave_acesso) continue;
+    //
+    // Nota de competência fechada: o cancelamento vai para a Auditoria e a
+    // nota continua ativa até alguém aprovar.
+    const cancelamentos = (body.cancelamentos ?? []).filter((c) => c.chave_acesso);
+    type NotaAtiva = {
+      chave_acesso: string;
+      competencia: string | null;
+      data_emissao: string | null;
+      direcao: string | null;
+      numero: string | null;
+      valor_servico: number | null;
+      tomador_nome: string | null;
+      prestador_nome: string | null;
+    };
+    const ativasFechadas = new Map<string, NotaAtiva>();
+    if (cancelamentos.length > 0 && (trava.global || trava.porEmpresa.has(company.id))) {
+      const ativas = await buscarPorChaves<NotaAtiva>(
+        admin,
+        company.id,
+        cancelamentos.map((c) => c.chave_acesso),
+        "chave_acesso, competencia, data_emissao, direcao, numero, valor_servico, tomador_nome, prestador_nome",
+        true,
+      );
+      for (const n of ativas) {
+        if (estaFechada(n.competencia, n.data_emissao)) ativasFechadas.set(n.chave_acesso, n);
+      }
+    }
+    const cancelamentosRetidos: NotaRetida[] = [];
+    for (const c of cancelamentos) {
+      const retida = ativasFechadas.get(c.chave_acesso);
+      if (retida) {
+        cancelamentosRetidos.push({
+          company_id: company.id,
+          tipo: "cancelamento",
+          chave_acesso: c.chave_acesso,
+          competencia: competenciaDaNota(retida.competencia, retida.data_emissao) as string,
+          origem: "sincronizacao",
+          direcao: retida.direcao,
+          numero: retida.numero,
+          data_emissao: retida.data_emissao,
+          valor_servico: retida.valor_servico,
+          tomador_nome: retida.tomador_nome,
+          prestador_nome: retida.prestador_nome,
+          motivo_cancelamento: c.motivo,
+          dados: { motivo: c.motivo },
+        });
+        continue;
+      }
       const { error: erroCancelamento } = await admin
         .from("notas_distribuidas")
         .update({ cancelada: true, motivo_cancelamento: c.motivo })
@@ -292,6 +419,7 @@ export async function syncOneCompany(
         .eq("cancelada", false);
       if (erroCancelamento) throw new Error(`Falha ao marcar nota cancelada: ${erroCancelamento.message}`);
     }
+    notasRetidas += await reterNotas(admin, cancelamentosRetidos);
 
     // ultimo_nsu_distribuicao não decide mais de onde a próxima busca
     // começa (toda busca escaneia do NSU 0 — ver comentário no topo do
@@ -312,6 +440,7 @@ export async function syncOneCompany(
       notas: body.notas.length,
       notasNovas,
       notasDivergentes,
+      notasRetidas,
     };
   };
 

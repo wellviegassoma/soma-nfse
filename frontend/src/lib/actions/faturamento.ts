@@ -3,7 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { requireSomaStaff } from "@/lib/auth";
+import { isSuperAdmin, requireSomaStaff } from "@/lib/auth";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { logAudit } from "@/lib/audit";
+import { carregarTrava, competenciaFechada, mensagemCompetenciaFechada } from "@/lib/competencias-fechadas";
 import { uuidLike } from "@/lib/zod-helpers";
 
 const salvarReceitaManualSchema = z.object({
@@ -17,6 +20,23 @@ const salvarReceitaManualSchema = z.object({
 });
 
 export type SalvarReceitaManualState = { error?: string; success?: boolean } | undefined;
+
+// Trava de competências (Auditoria): faturamento manual de mês fechado só
+// pelo Super Admin (que é quem pode reabrir a competência) — fica no log.
+// Devolve a mensagem de erro, ou null se pode seguir.
+async function conferirTravaReceitaManual(companyId: string, competencias: string[]): Promise<string | null> {
+  const trava = await carregarTrava(createAdminClient());
+  const fechadas = competencias.filter((c) => competenciaFechada(trava, companyId, c)).sort();
+  if (fechadas.length === 0) return null;
+  if (!(await isSuperAdmin())) return mensagemCompetenciaFechada(fechadas[0]);
+  await logAudit({
+    companyId,
+    action: "RECEITA_MANUAL_COMPETENCIA_FECHADA",
+    entity: "receita_mensal_manual",
+    newValue: { competencias: fechadas },
+  });
+  return null;
+}
 
 export async function salvarReceitaManual(
   _prevState: SalvarReceitaManualState,
@@ -33,6 +53,8 @@ export async function salvarReceitaManual(
     return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
   }
   const { companyId, competencia, valor } = parsed.data;
+  const travada = await conferirTravaReceitaManual(companyId, [competencia]);
+  if (travada) return { error: travada };
 
   const supabase = await createClient();
   const { error } = await supabase
@@ -66,6 +88,8 @@ export async function apagarReceitaManual(
     return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
   }
   const { companyId, competencia } = parsed.data;
+  const travada = await conferirTravaReceitaManual(companyId, [competencia]);
+  if (travada) return { error: travada };
 
   const supabase = await createClient();
   const { error } = await supabase
@@ -116,6 +140,8 @@ export async function salvarReceitaManualLote(
   }
   const { companyId, linhas } = parsed.data;
   if (linhas.length === 0) return { error: "Nenhum mês pra salvar." };
+  const travada = await conferirTravaReceitaManual(companyId, linhas.map((l) => l.competencia));
+  if (travada) return { error: travada };
 
   const supabase = await createClient();
   const { error } = await supabase

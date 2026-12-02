@@ -8,6 +8,7 @@ import { AdminNav } from "@/components/AdminNav";
 import { AlertaCnpjGlobal } from "@/components/AlertaCnpjGlobal";
 import { contarPedidosPendentes } from "@/lib/actions/pedidos-nota";
 import { contarIntimacoesNovas } from "@/lib/caixa-postal";
+import { contarPendenciasAuditoria } from "@/lib/competencias-fechadas";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function AdminLayout({
@@ -34,6 +35,8 @@ export default async function AdminLayout({
     intimacoesNovas,
     // Selo da aba Tarefas: minhas atrasadas + risco de multa.
     tarefasUrgentes,
+    // Selo da aba Auditoria: notas de competência fechada esperando aprovação.
+    auditoriaPendentes,
   ] = await Promise.all([
     getCurrentProfileName(),
     isSuperAdmin(),
@@ -45,6 +48,7 @@ export default async function AdminLayout({
     contarPedidosPendentes().catch(() => 0),
     contarIntimacoesNovas(supabase).catch(() => 0),
     contarTarefasUrgentes(supabase, user.id).catch(() => 0),
+    contarPendenciasAuditoria(supabase).catch(() => 0),
   ]);
   const podeGerenciarUsuarios = podeGerenciarEquipe || podeGerenciarClientes;
 
@@ -114,6 +118,7 @@ export default async function AdminLayout({
           pedidosPendentes={pedidosPendentes}
           intimacoesNovas={intimacoesNovas}
           tarefasUrgentes={tarefasUrgentes}
+          auditoriaPendentes={auditoriaPendentes}
           aviso={
             // Em Suspense pra não segurar o cabeçalho nem o loading.tsx
             // enquanto a consulta da faixa vermelha roda.

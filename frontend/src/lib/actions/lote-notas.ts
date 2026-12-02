@@ -3,6 +3,8 @@
 import { createClient } from "@/lib/supabase/server";
 import { temPermissao } from "@/lib/auth";
 import { mesCorrenteBrasilia, hojeBrasilia } from "@/lib/competencia";
+import { carregarTrava, competenciaFechada } from "@/lib/competencias-fechadas";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { buscarTudoPaginado } from "@/lib/supabase/paginacao";
 import { lerPlanilhaLote, type LinhaBruta } from "@/lib/lote-notas";
 import { calcularRetencoes, lerPercentual, tomadorRetem } from "@/lib/retencoes-nota";
@@ -143,6 +145,8 @@ export async function conferirLote(formData: FormData): Promise<ConferenciaLote>
   );
   const simples = company.tax_regime === "SIMPLES_NACIONAL";
   const mesCorrente = mesCorrenteBrasilia();
+  // Trava de competências (Auditoria) — admin client: cliente não lê a tabela (RLS).
+  const trava = await carregarTrava(createAdminClient());
   const vistasNaPlanilha = new Map<string, number>();
 
   const linhas: LinhaLote[] = lida.linhas.map((b) => {
@@ -182,6 +186,8 @@ export async function conferirLote(formData: FormData): Promise<ConferenciaLote>
     if (!competenceDate) erros.push("Data inválida (use dd/mm/aaaa).");
     else if (!company.allow_retroactive_emission && competenceDate.slice(0, 7) !== mesCorrente) {
       erros.push("Data fora do mês corrente (emissão retroativa desabilitada).");
+    } else if (competenciaFechada(trava, companyId, competenceDate.slice(0, 7))) {
+      erros.push("Competência fechada (Auditoria) — não dá para emitir nesse mês.");
     }
 
     const description = String(b.descricao ?? "").trim() || servico?.description || "";
