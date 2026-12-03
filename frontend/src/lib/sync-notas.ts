@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptSecret, fromBytea } from "@/lib/certificate";
-import { classificarDirecao, documentosDaNota } from "@/lib/notas-distribuidas";
+import { classificarDirecao, documentosDaNota, notaEhDaEmpresa } from "@/lib/notas-distribuidas";
 import { mesCorrenteBrasilia } from "@/lib/competencia";
 import { documentoEmpresa } from "@/lib/formatters";
 import { certificadoProcurador } from "@/lib/certificado-procurador";
@@ -302,6 +302,10 @@ export async function syncOneCompany(
     const trava = await carregarTrava(admin);
     const estaFechada = (competencia: string | null, dataEmissao: string | null) =>
       competenciaFechada(trava, company.id, competenciaDaNota(competencia, dataEmissao));
+
+    // Nota em que o documento da empresa não aparece no XML não é dela (ver
+    // notaEhDaEmpresa): não grava.
+    body.notas = body.notas.filter((n) => notaEhDaEmpresa(n.xml, documentoConsulta));
 
     if (body.notas.length > 0) {
       const todasLinhas = body.notas.map((n) => {

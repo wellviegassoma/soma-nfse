@@ -29,6 +29,23 @@ export function classificarDirecao(
 }
 
 /**
+ * A nota é desta empresa? O documento dela tem que aparecer no XML em algum
+ * papel (prestador, tomador, intermediário, destinatário). CNPJ vale pela
+ * raiz: matriz e filial recebem do ADN as notas uma da outra e o relatório
+ * do grupo usa isso. CPF vale inteiro. Sem XML não dá para conferir: aceita.
+ *
+ * Existe porque até 02/11/2026 o ADN ignorava o documento consultado e
+ * devolvia as notas do TITULAR DO CERTIFICADO: o 310 (Amilcar, CPF) usa o
+ * e-CNPJ da clínica 222 e recebeu 162 notas dela.
+ */
+export function notaEhDaEmpresa(xml: string | null | undefined, documentoEmpresa: string | null | undefined): boolean {
+  const doc = soDigitos(documentoEmpresa);
+  if (!xml || !doc) return true;
+  if (doc.length === 14) return new RegExp(`>${doc.slice(0, 8)}[0-9]{6}<`).test(xml);
+  return xml.includes(`>${doc}<`);
+}
+
+/**
  * Documentos de prestador/tomador de uma nota, completando pelo XML o que
  * o ADN deixou vazio (CPF — o motor só lê <CNPJ>).
  */

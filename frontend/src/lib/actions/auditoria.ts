@@ -8,7 +8,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { uuidLike } from "@/lib/zod-helpers";
 import { situacaoNoSistema } from "@/lib/auditoria";
 import { documentoEmpresa } from "@/lib/formatters";
-import { classificarDirecao, corrigirDirecaoRetida, documentosDaNota } from "@/lib/notas-distribuidas";
+import { classificarDirecao, corrigirDirecaoRetida, documentosDaNota, notaEhDaEmpresa } from "@/lib/notas-distribuidas";
 import { carregarTrava, competenciaDaNota, competenciaFechada } from "@/lib/competencias-fechadas";
 
 // Auditoria — trava de competências e aprovação das notas retidas
@@ -272,13 +272,28 @@ export type ResultadoCorrecaoCpf = {
     semXml: boolean;
     /** Onde o documento da pessoa aparece no XML (blocos em volta), se aparece. */
     ondeAparece: string | null;
+    origem: string | null;
+    nsu: number | null;
+    gravadaEm: string | null;
+    chave: string;
+    /** Outras empresas que têm a mesma nota (mesma chave), com a direção lá. */
+    tambemEm: string[];
   }[];
+  /** Por empresa com indefinidas: checkpoint da busca e de quem é o certificado (mesma impressão digital). */
+  empresasIndefinidas: { empresa: string; ultimoNsu: number | null; certificado: string }[];
+  /** Indefinidas que não são da empresa (documento fora do XML) e já estão na empresa certa. */
+  alheias: number;
+  alheiasRemovidas: boolean;
   aplicado: boolean;
   /** As emitidas de competência fechada também foram corrigidas (decisão explícita do Super Admin). */
   fechadasAplicadas: boolean;
 };
 
-const correcaoSchema = z.object({ aplicar: z.boolean(), incluirFechadas: z.boolean().optional() });
+const correcaoSchema = z.object({
+  aplicar: z.boolean(),
+  incluirFechadas: z.boolean().optional(),
+  removerAlheias: z.boolean().optional(),
+});
 
 /**
  * Notas de empresas com CPF (Livro Caixa/CEI) gravadas antes da leitura do
@@ -290,7 +305,12 @@ const correcaoSchema = z.object({ aplicar: z.boolean(), incluirFechadas: z.boole
  * Com incluirFechadas=true (decisão explícita) corrige também essas — a
  * lista vai para o log. Com aplicar=false só simula. Só Super Admin.
  */
-export async function corrigirDirecaoCpfAction(input: { aplicar: boolean; incluirFechadas?: boolean }): Promise<
+export async function corrigirDirecaoCpfAction(input: {
+  aplicar: boolean;
+  incluirFechadas?: boolean;
+  /** Apaga as notas de outra empresa gravadas aqui (ver notaEhDaEmpresa). Não aplica as correções. */
+  removerAlheias?: boolean;
+}): Promise<
   { ok: true; resultado: ResultadoCorrecaoCpf } | { error: string }
 > {
   await requireSuperAdmin();
@@ -298,6 +318,7 @@ export async function corrigirDirecaoCpfAction(input: { aplicar: boolean; inclui
   if (!parsed.success) return { error: "Dados inválidos." };
   const { aplicar } = parsed.data;
   const incluirFechadas = parsed.data.incluirFechadas === true;
+  const removerAlheias = parsed.data.removerAlheias === true;
   const admin = createAdminClient();
 
   let trava: Awaited<ReturnType<typeof carregarTrava>>;
@@ -335,6 +356,10 @@ export async function corrigirDirecaoCpfAction(input: { aplicar: boolean; inclui
     tomador_cnpj: string | null;
     tomador_nome: string | null;
     xml: string | null;
+    origem: string | null;
+    nsu: number | null;
+    created_at: string | null;
+    chave_acesso: string;
   };
   const notas: Nota[] = [];
   for (let i = 0; i < ids.length; i += 150) {
@@ -343,7 +368,7 @@ export async function corrigirDirecaoCpfAction(input: { aplicar: boolean; inclui
       const { data, error } = await admin
         .from("notas_distribuidas")
         .select(
-          "id, company_id, numero, competencia, data_emissao, valor_servico, prestador_cnpj, prestador_nome, tomador_cnpj, tomador_nome, xml",
+          "id, company_id, numero, competencia, data_emissao, valor_servico, prestador_cnpj, prestador_nome, tomador_cnpj, tomador_nome, xml, origem, nsu, created_at, chave_acesso",
         )
         .in("company_id", lote)
         .eq("direcao", "indefinida")
@@ -362,6 +387,9 @@ export async function corrigirDirecaoCpfAction(input: { aplicar: boolean; inclui
     saidasFechadas: [],
     continuamIndefinidas: 0,
     indefinidas: [],
+    empresasIndefinidas: [],
+    alheias: 0,
+    alheiasRemovidas: false,
     aplicado: aplicar,
     fechadasAplicadas: aplicar && incluirFechadas,
   };
@@ -384,6 +412,11 @@ export async function corrigirDirecaoCpfAction(input: { aplicar: boolean; inclui
         tomadorDoc: docs.tomador,
         semXml: !n.xml,
         ondeAparece: ondeApareceNoXml(n.xml, documentoEmpresa(empresa)),
+        origem: n.origem,
+        nsu: n.nsu,
+        gravadaEm: n.created_at,
+        chave: n.chave_acesso,
+        tambemEm: [],
       });
       continue;
     }
@@ -400,6 +433,91 @@ export async function corrigirDirecaoCpfAction(input: { aplicar: boolean; inclui
     if (direcao === "entrada") resultado.entradas += 1;
     else resultado.saidasAbertas += 1;
     correcoes.push({ id: n.id, direcao, prestador_cnpj: docs.prestador, tomador_cnpj: docs.tomador });
+  }
+
+  // Diagnóstico: a mesma nota (chave) existe em outra empresa?
+  const chaves = resultado.indefinidas.map((i) => i.chave);
+  const outras: { company_id: string; chave_acesso: string; direcao: string }[] = [];
+  for (let i = 0; i < chaves.length; i += 150) {
+    const { data } = await admin
+      .from("notas_distribuidas")
+      .select("company_id, chave_acesso, direcao")
+      .in("chave_acesso", chaves.slice(i, i + 150));
+    outras.push(...((data ?? []) as typeof outras));
+  }
+  const idsOutras = [...new Set(outras.map((o) => o.company_id))];
+  const nomesOutras = new Map<string, string>();
+  if (idsOutras.length > 0) {
+    const { data } = await admin.from("companies").select("id, codigo_cliente, legal_name, trade_name").in("id", idsOutras);
+    for (const c of (data ?? []) as { id: string; codigo_cliente: string | null; legal_name: string; trade_name: string | null }[]) {
+      nomesOutras.set(c.id, `${c.codigo_cliente ? `${c.codigo_cliente} — ` : ""}${c.trade_name || c.legal_name}`);
+    }
+  }
+  for (const ind of resultado.indefinidas) {
+    const dona = notas.find((n) => n.chave_acesso === ind.chave)?.company_id;
+    ind.tambemEm = outras
+      .filter((o) => o.chave_acesso === ind.chave && o.company_id !== dona)
+      .map((o) => `${nomesOutras.get(o.company_id) ?? o.company_id} (${o.direcao})`);
+  }
+
+  const idsComIndefinidas = [...new Set(notas.filter((n) => resultado.indefinidas.some((i) => i.chave === n.chave_acesso)).map((n) => n.company_id))];
+  if (idsComIndefinidas.length > 0) {
+    const [{ data: certs }, { data: checkpoints }] = await Promise.all([
+      admin.from("certificates").select("company_id, fingerprint, created_at, expires_at"),
+      admin.from("companies").select("id, ultimo_nsu_distribuicao").in("id", idsComIndefinidas),
+    ]);
+    const todosCerts = (certs ?? []) as { company_id: string; fingerprint: string; created_at: string; expires_at: string }[];
+    const idsCompartilhados = [...new Set(todosCerts.map((c) => c.company_id))];
+    const nomesCert = new Map<string, string>();
+    for (let i = 0; i < idsCompartilhados.length; i += 150) {
+      const { data } = await admin.from("companies").select("id, codigo_cliente, legal_name, trade_name").in("id", idsCompartilhados.slice(i, i + 150));
+      for (const c of (data ?? []) as { id: string; codigo_cliente: string | null; legal_name: string; trade_name: string | null }[]) {
+        nomesCert.set(c.id, `${c.codigo_cliente ?? ""} ${c.trade_name || c.legal_name}`.trim());
+      }
+    }
+    for (const id of idsComIndefinidas) {
+      const meu = todosCerts.find((c) => c.company_id === id);
+      const mesmos = meu ? todosCerts.filter((c) => c.fingerprint === meu.fingerprint && c.company_id !== id) : [];
+      const e = porId.get(id)!;
+      resultado.empresasIndefinidas.push({
+        empresa: `${e.codigo_cliente ? `${e.codigo_cliente} — ` : ""}${e.trade_name || e.legal_name}`,
+        ultimoNsu: ((checkpoints ?? []) as { id: string; ultimo_nsu_distribuicao: number | null }[]).find((c) => c.id === id)?.ultimo_nsu_distribuicao ?? null,
+        certificado: !meu
+          ? "sem certificado próprio"
+          : `enviado em ${meu.created_at.slice(0, 10)}, vence ${meu.expires_at.slice(0, 10)}; ${mesmos.length ? `mesmo certificado de: ${mesmos.map((m) => nomesCert.get(m.company_id) ?? m.company_id).join(", ")}` : "não é o de outra empresa"}`,
+      });
+    }
+  }
+
+  // Notas de outra empresa gravadas aqui (ADN devolvia as do titular do
+  // certificado até 02/11/2026): o documento da empresa não está no XML e a
+  // mesma chave já existe em outra empresa. Não contam em nada (indefinidas).
+  const alheias = notas.filter((n) => {
+    const ind = resultado.indefinidas.find((i) => i.chave === n.chave_acesso);
+    return !!ind && !!n.xml && ind.tambemEm.length > 0 && !notaEhDaEmpresa(n.xml, documentoEmpresa(porId.get(n.company_id)!));
+  });
+  resultado.alheias = alheias.length;
+  if (removerAlheias && alheias.length > 0) {
+    let removidas = 0;
+    for (let i = 0; i < alheias.length; i += 150) {
+      const lote = alheias.slice(i, i + 150).map((n) => n.id);
+      const { error } = await admin.from("notas_distribuidas").delete().in("id", lote).eq("direcao", "indefinida");
+      if (error) return { error: `Removidas ${removidas} de ${alheias.length}; falhou: ${error.message}` };
+      removidas += lote.length;
+    }
+    resultado.alheiasRemovidas = true;
+    await logAudit({
+      companyId: null,
+      action: "REMOVER_NOTAS_DE_OUTRA_EMPRESA",
+      entity: "notas_distribuidas",
+      entityId: null,
+      newValue: {
+        removidas,
+        notas: alheias.map((n) => ({ company_id: n.company_id, chave_acesso: n.chave_acesso, numero: n.numero, nsu: n.nsu })),
+      },
+    });
+    revalidatePath("/admin", "layout");
+    return { ok: true, resultado: { ...resultado, aplicado: false, fechadasAplicadas: false } };
   }
 
   if (aplicar && correcoes.length > 0) {
