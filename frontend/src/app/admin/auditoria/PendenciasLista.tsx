@@ -308,8 +308,18 @@ export function PendenciasLista({ pendencias, status }: { pendencias: Pendencia[
                   </div>
                 ) : null}
               </div>
+              <div className="flex gap-2">
+                <a
+                  href={`/admin/auditoria/${p.id}/pdf`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-10 items-center rounded-lg border border-border px-3 text-sm font-medium text-foreground hover:bg-surface-muted"
+                  title="Abre o PDF da nota (DANFSe) em outra aba"
+                >
+                  Ver PDF
+                </a>
               {aberta ? (
-                <div className="flex gap-2">
+                <>
                   <Button variant="secondary" loading={pendente} onClick={() => decidir("aprovar", [p.id])}>
                     {p.jaNoSistema ? "Ciente" : "Aprovar"}
                   </Button>
@@ -324,8 +334,9 @@ export function PendenciasLista({ pendencias, status }: { pendencias: Pendencia[
                     Recusar
                   </Button>
                   )}
-                </div>
+                </>
               ) : null}
+              </div>
             </div>
 
             {aberta && p.impacto ? (
