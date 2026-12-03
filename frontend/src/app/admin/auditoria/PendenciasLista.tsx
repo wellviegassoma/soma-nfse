@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -119,6 +119,33 @@ export function PendenciasLista({ pendencias, status }: { pendencias: Pendencia[
   const [mensagem, setMensagem] = useState<{ tom: "success" | "danger"; texto: string } | null>(null);
   const [pendente, iniciar] = useTransition();
   const aberta = status === "pendente";
+  const [empresaFiltro, setEmpresaFiltro] = useState("");
+
+  // Empresas que aparecem na lista, com quantas notas cada uma tem.
+  const empresas = useMemo(() => {
+    const mapa = new Map<string, { id: string; rotulo: string; qtd: number }>();
+    for (const p of pendencias) {
+      const atual = mapa.get(p.companyId);
+      if (atual) atual.qtd += 1;
+      else
+        mapa.set(p.companyId, {
+          id: p.companyId,
+          rotulo: `${p.empresa.codigoCliente ? `${p.empresa.codigoCliente} — ` : ""}${p.empresa.nome}`,
+          qtd: 1,
+        });
+    }
+    return [...mapa.values()].sort((a, b) => b.qtd - a.qtd || a.rotulo.localeCompare(b.rotulo, "pt-BR"));
+  }, [pendencias]);
+
+  // Depois de aprovar todas de uma empresa ela some da lista: volta a mostrar todas.
+  const filtroAtivo = empresas.some((e) => e.id === empresaFiltro) ? empresaFiltro : "";
+  const visiveis = filtroAtivo ? pendencias.filter((p) => p.companyId === filtroAtivo) : pendencias;
+
+  // Trocar o filtro limpa a seleção: nunca aprovar/recusar o que não está na tela.
+  const trocarFiltro = (id: string) => {
+    setEmpresaFiltro(id);
+    setSelecionadas(new Set());
+  };
 
   const alternar = (id: string) =>
     setSelecionadas((s) => {
@@ -153,15 +180,39 @@ export function PendenciasLista({ pendencias, status }: { pendencias: Pendencia[
 
   return (
     <div className="flex flex-col gap-4">
+      {empresas.length > 1 ? (
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="flex flex-col gap-1 text-xs text-foreground/60">
+            Filtrar por empresa
+            <select
+              className="h-10 min-w-72 rounded-lg border border-border bg-surface px-3 text-sm text-foreground"
+              value={filtroAtivo}
+              onChange={(e) => trocarFiltro(e.target.value)}
+            >
+              <option value="">Todas as empresas ({pendencias.length})</option>
+              {empresas.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.rotulo} ({e.qtd})
+                </option>
+              ))}
+            </select>
+          </label>
+          {filtroAtivo ? (
+            <Button variant="ghost" onClick={() => trocarFiltro("")}>
+              Limpar filtro
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {aberta ? (
         <Card className="sticky top-28 z-[5] flex flex-wrap items-end gap-3 p-3">
           <label className="flex items-center gap-2 text-sm">
             <input
               type="checkbox"
-              checked={selecionadas.size === pendencias.length}
-              onChange={(e) => setSelecionadas(e.target.checked ? new Set(pendencias.map((p) => p.id)) : new Set())}
+              checked={visiveis.length > 0 && selecionadas.size === visiveis.length}
+              onChange={(e) => setSelecionadas(e.target.checked ? new Set(visiveis.map((p) => p.id)) : new Set())}
             />
-            Selecionar todas ({selecionadas.size}/{pendencias.length})
+            {filtroAtivo ? "Selecionar todas desta empresa" : "Selecionar todas"} ({selecionadas.size}/{visiveis.length})
           </label>
           <label className="flex min-w-64 flex-1 flex-col gap-1 text-xs text-foreground/60">
             Observação (obrigatória para recusar)
@@ -172,14 +223,18 @@ export function PendenciasLista({ pendencias, status }: { pendencias: Pendencia[
               placeholder="Ex.: DAS de outubro retificado / nota emitida por engano, cliente vai cancelar"
             />
           </label>
-          <Button loading={pendente} disabled={selecionadas.size === 0} onClick={() => decidir("aprovar", [...selecionadas])}>
+          <Button
+            loading={pendente}
+            disabled={selecionadas.size === 0}
+            onClick={() => decidir("aprovar", visiveis.filter((p) => selecionadas.has(p.id)).map((p) => p.id))}
+          >
             Aprovar selecionadas
           </Button>
           <Button
             variant="danger"
             loading={pendente}
             disabled={selecionadas.size === 0 || observacao.trim().length < 5}
-            onClick={() => decidir("recusar", [...selecionadas])}
+            onClick={() => decidir("recusar", visiveis.filter((p) => selecionadas.has(p.id)).map((p) => p.id))}
           >
             Recusar selecionadas
           </Button>
@@ -187,7 +242,7 @@ export function PendenciasLista({ pendencias, status }: { pendencias: Pendencia[
       ) : null}
       {mensagem ? <Alert tone={mensagem.tom}>{mensagem.texto}</Alert> : null}
 
-      {pendencias.map((p) => {
+      {visiveis.map((p) => {
         const simples = p.empresa.regime === "SIMPLES_NACIONAL";
         return (
           <Card key={p.id} className="flex flex-col gap-3 p-4">
