@@ -7,6 +7,8 @@ import { logAudit } from "@/lib/audit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { uuidLike } from "@/lib/zod-helpers";
 import { situacaoNoSistema } from "@/lib/auditoria";
+import { documentoEmpresa } from "@/lib/formatters";
+import { corrigirDirecaoRetida } from "@/lib/notas-distribuidas";
 
 // Auditoria — trava de competências e aprovação das notas retidas
 // (ver lib/competencias-fechadas.ts e a migration fase_cu).
@@ -116,13 +118,25 @@ export async function aprovarPendenciasAction(input: { ids: string[]; observacao
   }
   if (pendentes.length === 0) return { error: "Nenhuma pendência em aberto entre as selecionadas." };
 
+  // Documento das empresas, para refazer pelo XML a direção de nota retida
+  // como "indefinida" antes da leitura do CPF (mesma correção do painel).
+  const idsEmpresa = [...new Set(pendentes.map((p) => p.company_id))];
+  const { data: empresas, error: erroEmpresas } = await admin.from("companies").select("id, cnpj, cpf").in("id", idsEmpresa);
+  if (erroEmpresas) return { error: `Não foi possível ler as empresas: ${erroEmpresas.message}` };
+  const documentoPorEmpresa = new Map(
+    ((empresas ?? []) as { id: string; cnpj: string | null; cpf: string | null }[]).map((e) => [e.id, documentoEmpresa(e)]),
+  );
+
   let aprovadas = 0;
   const falhas: string[] = [];
   for (const p of pendentes) {
     if (p.tipo === "nota") {
       // A chave vem dos dados (nota sem chave fica retida como "NSU-…", que
       // não é chave de verdade e não vai para o faturamento).
-      const linha = { ...(p.dados ?? {}), company_id: p.company_id };
+      const linha = {
+        ...corrigirDirecaoRetida(p.dados ?? {}, documentoPorEmpresa.get(p.company_id)),
+        company_id: p.company_id,
+      };
       const { error } = await admin
         .from("notas_distribuidas")
         .upsert(linha, { onConflict: "company_id,chave_acesso", ignoreDuplicates: true });

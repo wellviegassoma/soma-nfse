@@ -293,7 +293,11 @@ export function PendenciasLista({ pendencias, status }: { pendencias: Pendencia[
                 <div className="text-sm text-foreground/80">
                   Nº {p.numero ?? "—"} · competência <strong>{rotuloCompetencia(p.competencia)}</strong> (fechada até{" "}
                   {rotuloCompetencia(p.empresa.fechadoAte)}) · {formatarMoeda(p.valorServico ?? 0)} ·{" "}
-                  {p.direcao === "entrada" ? `prestador ${p.prestadorNome ?? "—"}` : `tomador ${p.tomadorNome ?? "—"}`}
+                  {p.direcao === "entrada"
+                    ? `prestador ${p.prestadorNome ?? "—"}`
+                    : p.direcao === "saida"
+                      ? `tomador ${p.tomadorNome ?? "—"}`
+                      : `prestador ${p.prestadorNome ?? "—"} → tomador ${p.tomadorNome ?? "—"}`}
                 </div>
                 <div className="text-xs text-foreground/50">
                   Emitida em {p.dataEmissao ? formatarDataHora(p.dataEmissao) : "—"} · {ORIGEM[p.origem] ?? p.origem} ·

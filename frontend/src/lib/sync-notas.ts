@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptSecret, fromBytea } from "@/lib/certificate";
-import { classificarDirecao } from "@/lib/notas-distribuidas";
+import { classificarDirecao, documentosDaNota } from "@/lib/notas-distribuidas";
 import { mesCorrenteBrasilia } from "@/lib/competencia";
 import { documentoEmpresa } from "@/lib/formatters";
 import { certificadoProcurador } from "@/lib/certificado-procurador";
@@ -304,36 +304,39 @@ export async function syncOneCompany(
       competenciaFechada(trava, company.id, competenciaDaNota(competencia, dataEmissao));
 
     if (body.notas.length > 0) {
-      const todasLinhas = body.notas.map((n) => ({
-        company_id: company.id,
-        nsu: Number(n.nsu),
-        chave_acesso: n.chave_acesso,
-        direcao: classificarDirecao(n.prestador_cnpj, n.tomador_cnpj, documentoConsulta),
-        cancelada: n.cancelada,
-        motivo_cancelamento: n.motivo_cancelamento,
-        numero: n.numero,
-        data_emissao: n.data_emissao,
-        competencia: n.competencia,
-        bate_competencia: n.bate_competencia,
-        prestador_cnpj: n.prestador_cnpj,
-        prestador_nome: n.prestador_nome,
-        tomador_cnpj: n.tomador_cnpj,
-        tomador_nome: n.tomador_nome,
-        descricao_servico: n.descricao_servico,
-        local_incidencia: n.local_incidencia,
-        codigo_trib_nacional: n.codigo_trib_nacional,
-        codigo_nbs: n.codigo_nbs,
-        aliquota_issqn: n.aliquota_issqn,
-        valor_servico: n.valor_servico,
-        valor_issqn: n.valor_issqn,
-        valor_pis: n.valor_pis,
-        valor_cofins: n.valor_cofins,
-        valor_ret_cp: n.valor_ret_cp,
-        valor_ret_irrf: n.valor_ret_irrf,
-        valor_ret_csll: n.valor_ret_csll,
-        tipo_retencao_issqn: n.tipo_retencao_issqn ?? null,
-        xml: n.xml,
-      }));
+      const todasLinhas = body.notas.map((n) => {
+        const docs = documentosDaNota(n.prestador_cnpj, n.tomador_cnpj, n.xml);
+        return {
+          company_id: company.id,
+          nsu: Number(n.nsu),
+          chave_acesso: n.chave_acesso,
+          direcao: classificarDirecao(docs.prestador, docs.tomador, documentoConsulta),
+          cancelada: n.cancelada,
+          motivo_cancelamento: n.motivo_cancelamento,
+          numero: n.numero,
+          data_emissao: n.data_emissao,
+          competencia: n.competencia,
+          bate_competencia: n.bate_competencia,
+          prestador_cnpj: docs.prestador,
+          prestador_nome: n.prestador_nome,
+          tomador_cnpj: docs.tomador,
+          tomador_nome: n.tomador_nome,
+          descricao_servico: n.descricao_servico,
+          local_incidencia: n.local_incidencia,
+          codigo_trib_nacional: n.codigo_trib_nacional,
+          codigo_nbs: n.codigo_nbs,
+          aliquota_issqn: n.aliquota_issqn,
+          valor_servico: n.valor_servico,
+          valor_issqn: n.valor_issqn,
+          valor_pis: n.valor_pis,
+          valor_cofins: n.valor_cofins,
+          valor_ret_cp: n.valor_ret_cp,
+          valor_ret_irrf: n.valor_ret_irrf,
+          valor_ret_csll: n.valor_ret_csll,
+          tipo_retencao_issqn: n.tipo_retencao_issqn ?? null,
+          xml: n.xml,
+        };
+      });
 
       // Competência fechada (Auditoria): nota que ainda não está no banco
       // fica retida para aprovação — as que já estão continuam como estão

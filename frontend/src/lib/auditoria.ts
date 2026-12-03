@@ -1,6 +1,8 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { proximaCompetencia } from "@/lib/competencia";
+import { documentoEmpresa } from "@/lib/formatters";
+import { corrigirDirecaoRetida } from "@/lib/notas-distribuidas";
 import { carregarTrava, fechadoAtePara, type TravaCompetencias } from "@/lib/competencias-fechadas";
 import { competenciasTrimestre, receitaComManual, somarFaturamento } from "@/lib/faturamento";
 import {
@@ -341,7 +343,7 @@ export async function carregarPainelAuditoria(supabase: Supa, status: StatusPend
     idsEmpresa.length
       ? supabase
           .from("companies")
-          .select(`${COLUNAS_EMPRESA_SIMPLES}, tax_regime`)
+          .select(`${COLUNAS_EMPRESA_SIMPLES}, tax_regime, cpf`)
           .in("id", idsEmpresa)
       : Promise.resolve({ data: [] as unknown[] }),
     idsUsuarios.length
@@ -352,7 +354,7 @@ export async function carregarPainelAuditoria(supabase: Supa, status: StatusPend
     ((perfis ?? []) as { id: string; full_name: string | null }[]).map((p) => [p.id, p.full_name ?? "—"]),
   );
   const empresaSimplesPorId = new Map(
-    ((empresas ?? []) as (EmpresaSimples & { tax_regime: string | null })[]).map((e) => [e.id, e]),
+    ((empresas ?? []) as (EmpresaSimples & { tax_regime: string | null; cpf: string | null })[]).map((e) => [e.id, e]),
   );
   const empresaPorId = (id: string): EmpresaAuditoria => {
     const e = empresaSimplesPorId.get(id);
@@ -365,6 +367,17 @@ export async function carregarPainelAuditoria(supabase: Supa, status: StatusPend
     };
   };
 
+  // Nota retida antes da leitura do CPF (Livro Caixa/CEI) ficou "indefinida":
+  // refaz a direção pelo XML — a aprovação faz o mesmo (actions/auditoria).
+  for (const l of pendLinhas) {
+    if (l.tipo !== "nota" || !l.dados) continue;
+    const e = empresaSimplesPorId.get(l.company_id);
+    const corrigidos = corrigirDirecaoRetida(l.dados, e ? documentoEmpresa(e) : null);
+    if (corrigidos !== l.dados) {
+      l.dados = corrigidos;
+      l.direcao = corrigidos.direcao as string;
+    }
+  }
   const pendencias = pendLinhas.map((l) => paraPendencia(l, nomes));
 
   // O que já está no faturamento (nota cancelada que entrou direto, ou mês

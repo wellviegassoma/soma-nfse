@@ -1,3 +1,5 @@
+import { documentosDoXml } from "@/lib/xml-nota";
+
 function soDigitos(documento: string | null | undefined): string | null {
   const d = (documento ?? "").replace(/\D/g, "");
   return d.length >= 11 ? d : null;
@@ -24,4 +26,39 @@ export function classificarDirecao(
   if (soDigitos(prestadorCnpj) === documentoEmpresa) return "saida";
   if (soDigitos(tomadorCnpj) === documentoEmpresa) return "entrada";
   return "indefinida";
+}
+
+/**
+ * Documentos de prestador/tomador de uma nota, completando pelo XML o que
+ * o ADN deixou vazio (CPF — o motor só lê <CNPJ>).
+ */
+export function documentosDaNota(
+  prestadorCnpj: string | null | undefined,
+  tomadorCnpj: string | null | undefined,
+  xml: string | null | undefined,
+): { prestador: string | null; tomador: string | null } {
+  const doXml = !xml || (prestadorCnpj && tomadorCnpj) ? null : documentosDoXml(xml);
+  return {
+    prestador: prestadorCnpj || doXml?.prestador || null,
+    tomador: tomadorCnpj || doXml?.tomador || null,
+  };
+}
+
+/**
+ * Nota retida antes da correção do CPF: se ficou "indefinida", refaz a
+ * direção pelo XML. Devolve os dados corrigidos (ou os mesmos).
+ */
+export function corrigirDirecaoRetida(
+  dados: Record<string, unknown>,
+  documentoEmpresa: string | null | undefined,
+): Record<string, unknown> {
+  if (dados.direcao !== "indefinida" || typeof dados.xml !== "string") return dados;
+  const docs = documentosDaNota(
+    dados.prestador_cnpj as string | null,
+    dados.tomador_cnpj as string | null,
+    dados.xml,
+  );
+  const direcao = classificarDirecao(docs.prestador, docs.tomador, documentoEmpresa);
+  if (direcao === "indefinida") return dados;
+  return { ...dados, direcao, prestador_cnpj: docs.prestador, tomador_cnpj: docs.tomador };
 }

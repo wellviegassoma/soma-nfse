@@ -55,6 +55,27 @@ export type NotaExtraidaXml = {
   xml: string;
 };
 
+/** CNPJ ou, para pessoa física (Livro Caixa/CEI), CPF do bloco — só dígitos. */
+function documentoDoBloco(bloco: string | null): string | undefined {
+  if (!bloco) return undefined;
+  const doc = extrairTag(bloco, "CNPJ") || extrairTag(bloco, "CPF");
+  const digitos = doc?.replace(/\D/g, "");
+  return digitos || undefined;
+}
+
+/**
+ * Documento (CNPJ ou CPF) do prestador e do tomador. O ADN (motor Python)
+ * só lê <CNPJ>; quando um dos lados é pessoa física o documento vem em
+ * <CPF> e ficava vazio — a nota de uma empresa com CPF caía como
+ * "direção indefinida".
+ */
+export function documentosDoXml(xml: string): { prestador: string | undefined; tomador: string | undefined } {
+  return {
+    prestador: documentoDoBloco(extrairBloco(xml, "prest")) ?? documentoDoBloco(extrairBloco(xml, "emit")),
+    tomador: documentoDoBloco(extrairBloco(xml, "toma")),
+  };
+}
+
 export function extrairNotaDeXml(xml: string): NotaExtraidaXml | null {
   // Precisa ao menos parecer uma NFS-e/DPS válida — senão não tem o que
   // extrair (arquivo errado, XML de outra coisa, etc).
@@ -64,11 +85,10 @@ export function extrairNotaDeXml(xml: string): NotaExtraidaXml | null {
   const emit = extrairBloco(xml, "emit");
   const toma = extrairBloco(xml, "toma");
 
-  const cnpjPrest =
-    (prest && extrairTag(prest, "CNPJ")) || (emit && extrairTag(emit, "CNPJ"));
+  const cnpjPrest = documentoDoBloco(prest) ?? documentoDoBloco(emit);
   const nomePrest =
     (prest && extrairTag(prest, "xNome")) || (emit && extrairTag(emit, "xNome")) || undefined;
-  const cnpjToma = toma ? extrairTag(toma, "CNPJ") : undefined;
+  const cnpjToma = documentoDoBloco(toma);
   const nomeToma = toma ? extrairTag(toma, "xNome") : undefined;
 
   const numero = extrairTag(xml, "nNFSe") ?? extrairTag(xml, "Numero");
