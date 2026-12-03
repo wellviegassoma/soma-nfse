@@ -299,6 +299,12 @@ export function PendenciasLista({ pendencias, status }: { pendencias: Pendencia[
                       ? `tomador ${p.tomadorNome ?? "—"}`
                       : `prestador ${p.prestadorNome ?? "—"} → tomador ${p.tomadorNome ?? "—"}`}
                 </div>
+                {p.dados.tomador_no_intermediario === true ? (
+                  <div className="text-xs font-medium text-warning">
+                    Cliente no campo “intermediário”, sem tomador: conta como nota tomada, mas o prestador deveria
+                    corrigir a nota.
+                  </div>
+                ) : null}
                 <div className="text-xs text-foreground/50">
                   Emitida em {p.dataEmissao ? formatarDataHora(p.dataEmissao) : "—"} · {ORIGEM[p.origem] ?? p.origem} ·
                   retida em {formatarDataHora(p.detectadaEm)} · chave {p.chaveAcesso}

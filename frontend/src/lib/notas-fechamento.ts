@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { classificarDirecao } from "@/lib/notas-distribuidas";
+import { classificarDirecao, documentosDaNota } from "@/lib/notas-distribuidas";
 import { extrairNotaDeXml, type NotaExtraidaXml } from "@/lib/xml-nota";
 import { carregarTrava, competenciaDaNota, competenciaFechada, reterNotas } from "@/lib/competencias-fechadas";
 
@@ -21,12 +21,13 @@ export async function salvarNotaNoFechamento(
   nota: NotaExtraidaXml & { chaveAcesso: string },
   origem: OrigemNotaFechamento,
 ): Promise<{ ok: true; retida?: boolean } | { ok: false; duplicada: boolean; mensagem?: string }> {
+  const docs = documentosDaNota(nota.prestadorCnpj, nota.tomadorCnpj, nota.xml, documentoEmpresa);
   const linha = {
     company_id: companyId,
     nsu: null,
     origem,
     chave_acesso: nota.chaveAcesso,
-    direcao: classificarDirecao(nota.prestadorCnpj, nota.tomadorCnpj, documentoEmpresa),
+    direcao: classificarDirecao(docs.prestador, docs.tomador, documentoEmpresa),
     cancelada: false,
     motivo_cancelamento: null,
     numero: nota.numero,
@@ -35,7 +36,8 @@ export async function salvarNotaNoFechamento(
     bate_competencia: true,
     prestador_cnpj: nota.prestadorCnpj,
     prestador_nome: nota.prestadorNome,
-    tomador_cnpj: nota.tomadorCnpj,
+    tomador_cnpj: docs.tomador,
+    tomador_no_intermediario: docs.tomadorNoIntermediario,
     tomador_nome: nota.tomadorNome,
     descricao_servico: nota.descricaoServico,
     local_incidencia: nota.localIncidencia,

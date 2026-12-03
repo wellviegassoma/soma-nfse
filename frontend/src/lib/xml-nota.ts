@@ -69,10 +69,15 @@ function documentoDoBloco(bloco: string | null): string | undefined {
  * <CPF> e ficava vazio — a nota de uma empresa com CPF caía como
  * "direção indefinida".
  */
-export function documentosDoXml(xml: string): { prestador: string | undefined; tomador: string | undefined } {
+export function documentosDoXml(xml: string): {
+  prestador: string | undefined;
+  tomador: string | undefined;
+  intermediario: string | undefined;
+} {
   return {
     prestador: documentoDoBloco(extrairBloco(xml, "prest")) ?? documentoDoBloco(extrairBloco(xml, "emit")),
     tomador: documentoDoBloco(extrairBloco(xml, "toma")),
+    intermediario: documentoDoBloco(extrairBloco(xml, "interm")),
   };
 }
 

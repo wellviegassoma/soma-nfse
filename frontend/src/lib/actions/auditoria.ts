@@ -258,6 +258,21 @@ export type ResultadoCorrecaoCpf = {
   /** Viram "emitida" em competência FECHADA: não mexidas — mudariam o faturamento. */
   saidasFechadas: { empresa: string; numero: string | null; competencia: string | null; valor: number | null }[];
   continuamIndefinidas: number;
+  /** As que o XML não resolve: o CPF da pessoa não está em nenhum dos lados. */
+  indefinidas: {
+    empresa: string;
+    documentoEmpresa: string | null;
+    numero: string | null;
+    competencia: string | null;
+    valor: number | null;
+    prestador: string | null;
+    prestadorDoc: string | null;
+    tomador: string | null;
+    tomadorDoc: string | null;
+    semXml: boolean;
+    /** Onde o documento da pessoa aparece no XML (blocos em volta), se aparece. */
+    ondeAparece: string | null;
+  }[];
   aplicado: boolean;
   /** As emitidas de competência fechada também foram corrigidas (decisão explícita do Super Admin). */
   fechadasAplicadas: boolean;
@@ -316,7 +331,9 @@ export async function corrigirDirecaoCpfAction(input: { aplicar: boolean; inclui
     data_emissao: string | null;
     valor_servico: unknown;
     prestador_cnpj: string | null;
+    prestador_nome: string | null;
     tomador_cnpj: string | null;
+    tomador_nome: string | null;
     xml: string | null;
   };
   const notas: Nota[] = [];
@@ -325,7 +342,9 @@ export async function corrigirDirecaoCpfAction(input: { aplicar: boolean; inclui
     for (let de = 0; ; de += 300) {
       const { data, error } = await admin
         .from("notas_distribuidas")
-        .select("id, company_id, numero, competencia, data_emissao, valor_servico, prestador_cnpj, tomador_cnpj, xml")
+        .select(
+          "id, company_id, numero, competencia, data_emissao, valor_servico, prestador_cnpj, prestador_nome, tomador_cnpj, tomador_nome, xml",
+        )
         .in("company_id", lote)
         .eq("direcao", "indefinida")
         .order("id")
@@ -342,16 +361,30 @@ export async function corrigirDirecaoCpfAction(input: { aplicar: boolean; inclui
     saidasAbertas: 0,
     saidasFechadas: [],
     continuamIndefinidas: 0,
+    indefinidas: [],
     aplicado: aplicar,
     fechadasAplicadas: aplicar && incluirFechadas,
   };
   const correcoes: { id: string; direcao: "entrada" | "saida"; prestador_cnpj: string | null; tomador_cnpj: string | null }[] = [];
   for (const n of notas) {
     const empresa = porId.get(n.company_id)!;
-    const docs = documentosDaNota(n.prestador_cnpj, n.tomador_cnpj, n.xml);
+    const docs = documentosDaNota(n.prestador_cnpj, n.tomador_cnpj, n.xml, documentoEmpresa(empresa));
     const direcao = classificarDirecao(docs.prestador, docs.tomador, documentoEmpresa(empresa));
     if (direcao === "indefinida") {
       resultado.continuamIndefinidas += 1;
+      resultado.indefinidas.push({
+        empresa: `${empresa.codigo_cliente ? `${empresa.codigo_cliente} — ` : ""}${empresa.trade_name || empresa.legal_name}`,
+        documentoEmpresa: documentoEmpresa(empresa),
+        numero: n.numero,
+        competencia: competenciaDaNota(n.competencia, n.data_emissao),
+        valor: n.valor_servico == null ? null : Number(n.valor_servico),
+        prestador: n.prestador_nome,
+        prestadorDoc: docs.prestador,
+        tomador: n.tomador_nome,
+        tomadorDoc: docs.tomador,
+        semXml: !n.xml,
+        ondeAparece: ondeApareceNoXml(n.xml, documentoEmpresa(empresa)),
+      });
       continue;
     }
     if (direcao === "saida" && competenciaFechada(trava, n.company_id, competenciaDaNota(n.competencia, n.data_emissao))) {
@@ -407,4 +440,18 @@ export async function corrigirDirecaoCpfAction(input: { aplicar: boolean; inclui
     revalidatePath("/admin", "layout");
   }
   return { ok: true, resultado };
+}
+
+/** Blocos XML em volta da primeira ocorrência do documento (ex.: "interm > CPF"). */
+function ondeApareceNoXml(xml: string | null, documento: string | null): string | null {
+  if (!xml || !documento) return null;
+  const i = xml.indexOf(documento);
+  if (i < 0) return "não aparece no XML";
+  const abertos: string[] = [];
+  for (const m of xml.slice(0, i).matchAll(/<(\/?)([\w:]+)[^>]*?(\/?)>/g)) {
+    if (m[3]) continue;
+    if (m[1]) abertos.pop();
+    else abertos.push(m[2]);
+  }
+  return abertos.slice(-3).join(" > ");
 }

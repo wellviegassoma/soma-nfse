@@ -305,7 +305,7 @@ export async function syncOneCompany(
 
     if (body.notas.length > 0) {
       const todasLinhas = body.notas.map((n) => {
-        const docs = documentosDaNota(n.prestador_cnpj, n.tomador_cnpj, n.xml);
+        const docs = documentosDaNota(n.prestador_cnpj, n.tomador_cnpj, n.xml, documentoConsulta);
         return {
           company_id: company.id,
           nsu: Number(n.nsu),
@@ -321,6 +321,7 @@ export async function syncOneCompany(
           prestador_nome: n.prestador_nome,
           tomador_cnpj: docs.tomador,
           tomador_nome: n.tomador_nome,
+          tomador_no_intermediario: docs.tomadorNoIntermediario,
           descricao_servico: n.descricao_servico,
           local_incidencia: n.local_incidencia,
           codigo_trib_nacional: n.codigo_trib_nacional,

@@ -67,6 +67,21 @@ export function CorrigirDirecaoCpf() {
             {resultado.saidasAbertas} viram nota emitida em competência aberta, {resultado.saidasFechadas.length}{" "}
             {resultado.fechadasAplicadas ? "emitidas em competência fechada (corrigidas também)" : "seriam emitidas em competência fechada (não alteradas)"} e {resultado.continuamIndefinidas} continuam indefinidas.
           </Alert>
+          {resultado.indefinidas.length > 0 ? (
+            <details className="text-xs text-foreground/80">
+              <summary className="cursor-pointer">Ver as {resultado.indefinidas.length} que continuam indefinidas</summary>
+              <ul className="mt-1 flex flex-col gap-1">
+                {resultado.indefinidas.map((n, i) => (
+                  <li key={i}>
+                    {n.empresa} · Nº {n.numero ?? "—"} · {n.competencia ? rotuloCompetencia(n.competencia) : "—"} ·{" "}
+                    {formatarMoeda(n.valor ?? 0)} · prestador {n.prestador ?? "—"} ({n.prestadorDoc ?? "sem doc"}) → tomador{" "}
+                    {n.tomador ?? "—"} ({n.tomadorDoc ?? "sem doc"}){n.semXml ? " · sem XML" : ""}
+                    {n.ondeAparece ? ` · CPF em: ${n.ondeAparece}` : ""}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
           {resultado.saidasFechadas.length > 0 ? (
             <ul className="flex flex-col gap-1 text-xs text-foreground/80">
               {resultado.saidasFechadas.map((s, i) => (

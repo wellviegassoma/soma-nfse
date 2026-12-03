@@ -36,12 +36,23 @@ export function documentosDaNota(
   prestadorCnpj: string | null | undefined,
   tomadorCnpj: string | null | undefined,
   xml: string | null | undefined,
-): { prestador: string | null; tomador: string | null } {
+  documentoEmpresa?: string | null,
+): { prestador: string | null; tomador: string | null; tomadorNoIntermediario: boolean } {
   const doXml = !xml || (prestadorCnpj && tomadorCnpj) ? null : documentosDoXml(xml);
-  return {
-    prestador: prestadorCnpj || doXml?.prestador || null,
-    tomador: tomadorCnpj || doXml?.tomador || null,
-  };
+  const prestador = prestadorCnpj || doXml?.prestador || null;
+  let tomador = tomadorCnpj || doXml?.tomador || null;
+  // Nota sem tomador em que a empresa aparece como intermediária
+  // (infDPS > interm): na prática é quem contratou — o prestador pôs no
+  // campo errado. Conta como nota tomada dela.
+  const empresa = documentoEmpresa?.replace(/\D/g, "");
+  // A nota fica marcada (tomador_no_intermediario) e vira alerta no Fechamento:
+  // o prestador deveria corrigir.
+  let tomadorNoIntermediario = false;
+  if (!tomador && empresa && doXml?.intermediario === empresa && prestador !== empresa) {
+    tomador = empresa;
+    tomadorNoIntermediario = true;
+  }
+  return { prestador, tomador, tomadorNoIntermediario };
 }
 
 /**
@@ -57,8 +68,15 @@ export function corrigirDirecaoRetida(
     dados.prestador_cnpj as string | null,
     dados.tomador_cnpj as string | null,
     dados.xml,
+    documentoEmpresa,
   );
   const direcao = classificarDirecao(docs.prestador, docs.tomador, documentoEmpresa);
   if (direcao === "indefinida") return dados;
-  return { ...dados, direcao, prestador_cnpj: docs.prestador, tomador_cnpj: docs.tomador };
+  return {
+    ...dados,
+    direcao,
+    prestador_cnpj: docs.prestador,
+    tomador_cnpj: docs.tomador,
+    ...(docs.tomadorNoIntermediario ? { tomador_no_intermediario: true } : {}),
+  };
 }

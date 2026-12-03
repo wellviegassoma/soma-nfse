@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireSomaStaff, requireUser } from "@/lib/auth";
 import { chaveDescricao } from "@/lib/equiparacao";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { logAudit } from "@/lib/audit";
 import {
   syncOneCompany,
   MESES_ANTERIORES_HISTORICO,
@@ -539,4 +540,33 @@ function primeiroDiaMesSeguinteLocal(competencia: string): string {
   const proximoMes = mes === 12 ? 1 : mes + 1;
   const proximoAno = mes === 12 ? ano + 1 : ano;
   return `${proximoAno}-${String(proximoMes).padStart(2, "0")}-01`;
+}
+
+/**
+ * Tira o alerta de "tomador no campo intermediário" de uma nota (o prestador
+ * não vai corrigir, ou já foi tratado de outro jeito). Fica no histórico.
+ */
+export async function dispensarAlertaIntermediario(notaId: string): Promise<{ ok: true } | { error: string }> {
+  await requireSomaStaff();
+  const user = await requireUser();
+  if (typeof notaId !== "string" || !/^[0-9a-f-]{36}$/i.test(notaId)) return { error: "Nota inválida." };
+  const admin = createAdminClient();
+  const { data, error } = await admin
+    .from("notas_distribuidas")
+    .update({ alerta_intermediario_dispensado_em: new Date().toISOString(), alerta_intermediario_dispensado_por: user.id })
+    .eq("id", notaId)
+    .eq("tomador_no_intermediario", true)
+    .select("company_id, numero, chave_acesso")
+    .maybeSingle();
+  if (error) return { error: `Não foi possível tirar o alerta: ${error.message}` };
+  if (!data) return { error: "Nota não encontrada." };
+  await logAudit({
+    companyId: data.company_id,
+    action: "DISPENSAR_ALERTA_TOMADOR_INTERMEDIARIO",
+    entity: "notas_distribuidas",
+    entityId: notaId,
+    newValue: { numero: data.numero, chave_acesso: data.chave_acesso },
+  });
+  revalidatePath("/admin/fechamento");
+  return { ok: true };
 }

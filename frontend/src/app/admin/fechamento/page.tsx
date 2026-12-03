@@ -10,6 +10,7 @@ import { formatarDataHora, formatarMoeda } from "@/lib/formatters";
 import { BuscarTodasButton } from "./BuscarTodasButton";
 import { BuscarHistoricoTodasButton } from "./BuscarHistoricoTodasButton";
 import { ExportarZipButton } from "./ExportarZipButton";
+import { DispensarAlertaIntermediario } from "./DispensarAlertaIntermediario";
 
 export const metadata = { title: "Fechamento — Painel SOMA" };
 export const maxDuration = 300;
@@ -72,7 +73,11 @@ export default async function AdminFechamentoIndexPage(props: PageProps<"/admin/
       : mesAnteriorBrasilia();
 
   const supabase = await createClient();
-  const [{ data: companies }, { data: notasDivergentesRaw, count: totalDivergentes }] =
+  const [
+    { data: companies },
+    { data: notasDivergentesRaw, count: totalDivergentes },
+    { data: notasIntermediario, count: totalIntermediario },
+  ] =
     await Promise.all([
       supabase
         .from("companies")
@@ -89,6 +94,19 @@ export default async function AdminFechamentoIndexPage(props: PageProps<"/admin/
         .eq("bate_competencia", false)
         .eq("cancelada", false)
         .order("created_at", { ascending: false })
+        .limit(200),
+      // Tomador no campo "intermediário": o cliente aparece só em infDPS >
+      // interm. Conta como nota tomada, mas o prestador deveria corrigir.
+      supabase
+        .from("notas_distribuidas")
+        .select(
+          "id, company_id, numero, competencia, data_emissao, valor_servico, prestador_nome, companies(legal_name, trade_name, codigo_cliente)",
+          { count: "exact" },
+        )
+        .eq("tomador_no_intermediario", true)
+        .is("alerta_intermediario_dispensado_em", null)
+        .eq("cancelada", false)
+        .order("data_emissao", { ascending: false })
         .limit(200),
     ]);
 
@@ -169,6 +187,67 @@ export default async function AdminFechamentoIndexPage(props: PageProps<"/admin/
           </Card>
         ))}
       </div>
+
+      {notasIntermediario && notasIntermediario.length > 0 && (
+        <Card className="border-warning/30 bg-warning-soft/40 p-6">
+          <div className="text-sm font-semibold text-warning">
+            Notas com o cliente no campo &ldquo;intermediário&rdquo; — {totalIntermediario ?? notasIntermediario.length}
+          </div>
+          <p className="mt-1 text-xs text-foreground/60">
+            O prestador emitiu sem tomador e colocou o cliente como intermediário. O sistema conta como nota tomada
+            do cliente, mas a nota está errada: peça ao prestador para cancelar e emitir de novo com o cliente como
+            tomador. Quando a nota for cancelada o alerta some; se não houver correção, tire o alerta.
+          </p>
+          <div className="mt-3 max-h-96 overflow-y-auto overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="sticky top-0 bg-warning-soft">
+                <tr className="text-xs text-foreground/50">
+                  <th className="pr-4 py-1 font-medium">Cliente</th>
+                  <th className="pr-4 py-1 font-medium">Nota</th>
+                  <th className="pr-4 py-1 font-medium">Emitida em</th>
+                  <th className="pr-4 py-1 font-medium">Valor</th>
+                  <th className="pr-4 py-1 font-medium">Prestador</th>
+                  <th className="pr-4 py-1 font-medium" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {notasIntermediario.map((n) => {
+                  const empresa = Array.isArray(n.companies) ? n.companies[0] : n.companies;
+                  return (
+                    <tr key={n.id}>
+                      <td className="pr-4 py-1.5">
+                        {empresa?.codigo_cliente && `#${empresa.codigo_cliente} `}
+                        {empresa?.trade_name || empresa?.legal_name || "—"}
+                      </td>
+                      <td className="pr-4 py-1.5">{n.numero ?? "—"}</td>
+                      <td className="pr-4 py-1.5">
+                        {n.data_emissao ? new Date(n.data_emissao).toLocaleDateString("pt-BR") : "—"}
+                      </td>
+                      <td className="pr-4 py-1.5">
+                        {n.valor_servico != null ? formatarMoeda(n.valor_servico) : "—"}
+                      </td>
+                      <td className="pr-4 py-1.5">{n.prestador_nome || "—"}</td>
+                      <td className="whitespace-nowrap py-1.5">
+                        <span className="inline-flex items-center gap-3">
+                          <a
+                            href={`/admin/empresas/${n.company_id}/fechamento/notas/${n.id}/pdf`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-xs text-brand underline"
+                          >
+                            Ver PDF
+                          </a>
+                          <DispensarAlertaIntermediario notaId={n.id} />
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
 
       {notasDivergentesRaw && notasDivergentesRaw.length > 0 && (
         <Card className="border-warning/30 bg-warning-soft/40 p-6">
