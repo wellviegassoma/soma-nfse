@@ -8,7 +8,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { uuidLike } from "@/lib/zod-helpers";
 import { situacaoNoSistema } from "@/lib/auditoria";
 import { documentoEmpresa } from "@/lib/formatters";
-import { corrigirDirecaoRetida } from "@/lib/notas-distribuidas";
+import { classificarDirecao, corrigirDirecaoRetida, documentosDaNota } from "@/lib/notas-distribuidas";
+import { carregarTrava, competenciaDaNota, competenciaFechada } from "@/lib/competencias-fechadas";
 
 // Auditoria — trava de competências e aprovação das notas retidas
 // (ver lib/competencias-fechadas.ts e a migration fase_cu).
@@ -248,4 +249,162 @@ export async function recusarPendenciasAction(input: { ids: string[]; observacao
   revalidatePath("/admin/auditoria");
   revalidatePath("/admin", "layout");
   return { ok: true, mensagem: `${pendentes.length} recusada(s).` };
+}
+
+export type ResultadoCorrecaoCpf = {
+  analisadas: number;
+  entradas: number;
+  saidasAbertas: number;
+  /** Viram "emitida" em competência FECHADA: não mexidas — mudariam o faturamento. */
+  saidasFechadas: { empresa: string; numero: string | null; competencia: string | null; valor: number | null }[];
+  continuamIndefinidas: number;
+  aplicado: boolean;
+  /** As emitidas de competência fechada também foram corrigidas (decisão explícita do Super Admin). */
+  fechadasAplicadas: boolean;
+};
+
+const correcaoSchema = z.object({ aplicar: z.boolean(), incluirFechadas: z.boolean().optional() });
+
+/**
+ * Notas de empresas com CPF (Livro Caixa/CEI) gravadas antes da leitura do
+ * CPF ficaram com direção "indefinida". Refaz pelo XML:
+ * - virou nota tomada → corrige (não mexe em faturamento);
+ * - virou nota emitida em competência aberta → corrige (o mês ainda está aberto);
+ * - virou nota emitida em competência FECHADA → não mexe, só lista, porque
+ *   mudaria o faturamento de mês fechado sem passar pela Auditoria.
+ * Com incluirFechadas=true (decisão explícita) corrige também essas — a
+ * lista vai para o log. Com aplicar=false só simula. Só Super Admin.
+ */
+export async function corrigirDirecaoCpfAction(input: { aplicar: boolean; incluirFechadas?: boolean }): Promise<
+  { ok: true; resultado: ResultadoCorrecaoCpf } | { error: string }
+> {
+  await requireSuperAdmin();
+  const parsed = correcaoSchema.safeParse(input);
+  if (!parsed.success) return { error: "Dados inválidos." };
+  const { aplicar } = parsed.data;
+  const incluirFechadas = parsed.data.incluirFechadas === true;
+  const admin = createAdminClient();
+
+  let trava: Awaited<ReturnType<typeof carregarTrava>>;
+  try {
+    trava = await carregarTrava(admin);
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+
+  const { data: empresas, error: erroEmpresas } = await admin
+    .from("companies")
+    .select("id, cpf, cnpj, legal_name, trade_name, codigo_cliente")
+    .not("cpf", "is", null);
+  if (erroEmpresas) return { error: `Não foi possível ler as empresas: ${erroEmpresas.message}` };
+  type Empresa = {
+    id: string;
+    cpf: string | null;
+    cnpj: string | null;
+    legal_name: string;
+    trade_name: string | null;
+    codigo_cliente: string | null;
+  };
+  const porId = new Map(((empresas ?? []) as Empresa[]).map((e) => [e.id, e]));
+  const ids = [...porId.keys()];
+
+  type Nota = {
+    id: string;
+    company_id: string;
+    numero: string | null;
+    competencia: string | null;
+    data_emissao: string | null;
+    valor_servico: unknown;
+    prestador_cnpj: string | null;
+    tomador_cnpj: string | null;
+    xml: string | null;
+  };
+  const notas: Nota[] = [];
+  for (let i = 0; i < ids.length; i += 150) {
+    const lote = ids.slice(i, i + 150);
+    for (let de = 0; ; de += 300) {
+      const { data, error } = await admin
+        .from("notas_distribuidas")
+        .select("id, company_id, numero, competencia, data_emissao, valor_servico, prestador_cnpj, tomador_cnpj, xml")
+        .in("company_id", lote)
+        .eq("direcao", "indefinida")
+        .order("id")
+        .range(de, de + 299);
+      if (error) return { error: `Não foi possível ler as notas: ${error.message}` };
+      notas.push(...((data ?? []) as Nota[]));
+      if (!data || data.length < 300) break;
+    }
+  }
+
+  const resultado: ResultadoCorrecaoCpf = {
+    analisadas: notas.length,
+    entradas: 0,
+    saidasAbertas: 0,
+    saidasFechadas: [],
+    continuamIndefinidas: 0,
+    aplicado: aplicar,
+    fechadasAplicadas: aplicar && incluirFechadas,
+  };
+  const correcoes: { id: string; direcao: "entrada" | "saida"; prestador_cnpj: string | null; tomador_cnpj: string | null }[] = [];
+  for (const n of notas) {
+    const empresa = porId.get(n.company_id)!;
+    const docs = documentosDaNota(n.prestador_cnpj, n.tomador_cnpj, n.xml);
+    const direcao = classificarDirecao(docs.prestador, docs.tomador, documentoEmpresa(empresa));
+    if (direcao === "indefinida") {
+      resultado.continuamIndefinidas += 1;
+      continue;
+    }
+    if (direcao === "saida" && competenciaFechada(trava, n.company_id, competenciaDaNota(n.competencia, n.data_emissao))) {
+      resultado.saidasFechadas.push({
+        empresa: `${empresa.codigo_cliente ? `${empresa.codigo_cliente} — ` : ""}${empresa.trade_name || empresa.legal_name}`,
+        numero: n.numero,
+        competencia: competenciaDaNota(n.competencia, n.data_emissao),
+        valor: n.valor_servico == null ? null : Number(n.valor_servico),
+      });
+      if (incluirFechadas) correcoes.push({ id: n.id, direcao, prestador_cnpj: docs.prestador, tomador_cnpj: docs.tomador });
+      continue;
+    }
+    if (direcao === "entrada") resultado.entradas += 1;
+    else resultado.saidasAbertas += 1;
+    correcoes.push({ id: n.id, direcao, prestador_cnpj: docs.prestador, tomador_cnpj: docs.tomador });
+  }
+
+  if (aplicar && correcoes.length > 0) {
+    // Agrupa por valores iguais para atualizar em lote (.in nos ids).
+    const grupos = new Map<string, { valores: Omit<(typeof correcoes)[number], "id">; ids: string[] }>();
+    for (const { id, ...valores } of correcoes) {
+      const chave = `${valores.direcao}|${valores.prestador_cnpj}|${valores.tomador_cnpj}`;
+      const g = grupos.get(chave) ?? { valores, ids: [] };
+      g.ids.push(id);
+      grupos.set(chave, g);
+    }
+    let feitas = 0;
+    for (const g of grupos.values()) {
+      for (let i = 0; i < g.ids.length; i += 150) {
+        const lote = g.ids.slice(i, i + 150);
+        const { error } = await admin
+          .from("notas_distribuidas")
+          .update(g.valores)
+          .in("id", lote)
+          .eq("direcao", "indefinida");
+        if (error) return { error: `Corrigidas ${feitas} de ${correcoes.length}; falhou: ${error.message}` };
+        feitas += lote.length;
+      }
+    }
+    await logAudit({
+      companyId: null,
+      action: "CORRIGIR_DIRECAO_NOTAS_CPF",
+      entity: "notas_distribuidas",
+      entityId: null,
+      newValue: {
+        entradas: resultado.entradas,
+        saidasAbertas: resultado.saidasAbertas,
+        saidasFechadas: resultado.saidasFechadas.length,
+        saidasFechadasCorrigidas: incluirFechadas,
+        ...(incluirFechadas ? { listaFechadas: resultado.saidasFechadas } : {}),
+      },
+    });
+    revalidatePath("/admin", "layout");
+  }
+  return { ok: true, resultado };
 }

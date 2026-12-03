@@ -7,6 +7,7 @@ import { cn } from "@/lib/cn";
 import { carregarPainelAuditoria, type PainelAuditoria, type StatusPendencia } from "@/lib/auditoria";
 import { TravaCompetencias } from "./TravaCompetencias";
 import { PendenciasLista } from "./PendenciasLista";
+import { CorrigirDirecaoCpf } from "./CorrigirDirecaoCpf";
 
 export const metadata = { title: "Auditoria — Painel SOMA" };
 export const maxDuration = 120;
@@ -69,6 +70,8 @@ export default async function AuditoriaPage({ searchParams }: { searchParams: Pr
           nome: `${e.codigo_cliente ? `${e.codigo_cliente} — ` : ""}${(e.trade_name as string | null) || (e.legal_name as string)}`,
         }))}
       />
+
+      {superAdmin ? <CorrigirDirecaoCpf /> : null}
 
       {!painel.trava.global && painel.trava.excecoes.length === 0 ? (
         <Alert tone="warning">
