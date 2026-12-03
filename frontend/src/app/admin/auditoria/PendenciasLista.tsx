@@ -8,7 +8,7 @@ import { Alert } from "@/components/ui/Alert";
 import { cn } from "@/lib/cn";
 import { formatarDataHora, formatarMoeda, formatarPercentual } from "@/lib/formatters";
 import { aprovarPendenciasAction, recusarPendenciasAction } from "@/lib/actions/auditoria";
-import type { ImpactoMes, PainelAuditoria, StatusPendencia } from "@/lib/auditoria";
+import type { ImpactoMes, LadoPendencia, PainelAuditoria, StatusPendencia } from "@/lib/auditoria";
 import { rotuloCompetencia } from "./formato";
 
 type Pendencia = PainelAuditoria["pendencias"][number];
@@ -34,6 +34,63 @@ function Diferenca({ antes, depois, formato }: { antes: number; depois: number; 
 }
 
 const pct = (n: number) => formatarPercentual(n, 2);
+
+// Faixa e selo de cada lado, do ponto de vista do cliente.
+const ESTILO_LADO: Record<LadoPendencia, { faixa: string; selo: string; nota: string; cancelamento: string }> = {
+  emitidas: {
+    faixa: "border-l-4 border-l-success",
+    selo: "bg-success-soft text-success",
+    nota: "Emitida pelo cliente",
+    cancelamento: "Cancelamento de nota emitida pelo cliente",
+  },
+  tomadas: {
+    faixa: "border-l-4 border-l-brand",
+    selo: "bg-brand-soft text-brand",
+    nota: "Tomada pelo cliente",
+    cancelamento: "Cancelamento de nota tomada pelo cliente",
+  },
+  conferir: {
+    faixa: "border-l-4 border-l-warning",
+    selo: "bg-warning-soft text-warning",
+    nota: "Cliente não é prestador nem tomador",
+    cancelamento: "Cancelamento (cliente não é prestador nem tomador)",
+  },
+};
+
+/** Quem prestou e quem contratou, com o cliente marcado. */
+function PapelDoCliente({ p, lado }: { p: Pendencia; lado: LadoPendencia }) {
+  const cliente = p.empresa.nome;
+  if (lado === "emitidas") {
+    return (
+      <div className="text-sm text-foreground">
+        O cliente <strong>prestou</strong> o serviço para <strong>{p.tomadorNome ?? "tomador não informado"}</strong>
+        <span className="text-foreground/60"> · entra no faturamento</span>
+        <div className="text-xs text-foreground/60">
+          Prestador: {cliente} (cliente) → Tomador: {p.tomadorNome ?? "—"}
+        </div>
+      </div>
+    );
+  }
+  if (lado === "tomadas") {
+    return (
+      <div className="text-sm text-foreground">
+        O cliente <strong>contratou</strong> o serviço de <strong>{p.prestadorNome ?? "prestador não informado"}</strong>
+        <span className="text-foreground/60"> · não muda o faturamento</span>
+        <div className="text-xs text-foreground/60">
+          Prestador: {p.prestadorNome ?? "—"} → Tomador: {cliente} (cliente)
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="text-sm text-foreground">
+      Prestador: <strong>{p.prestadorNome ?? "—"}</strong> → Tomador: <strong>{p.tomadorNome ?? "—"}</strong>
+      <div className="text-xs text-foreground/60">
+        O documento do cliente não está em nenhum dos dois lados (pode ser destinatário ou intermediário).
+      </div>
+    </div>
+  );
+}
 
 function TabelaImpacto({ meses, simples }: { meses: ImpactoMes[]; simples: boolean }) {
   return (
@@ -112,7 +169,15 @@ function TabelaImpacto({ meses, simples }: { meses: ImpactoMes[]; simples: boole
   );
 }
 
-export function PendenciasLista({ pendencias, status }: { pendencias: Pendencia[]; status: StatusPendencia }) {
+export function PendenciasLista({
+  pendencias,
+  status,
+  lado,
+}: {
+  pendencias: Pendencia[];
+  status: StatusPendencia;
+  lado: LadoPendencia;
+}) {
   const router = useRouter();
   const [selecionadas, setSelecionadas] = useState<Set<string>>(new Set());
   const [observacao, setObservacao] = useState("");
@@ -212,7 +277,8 @@ export function PendenciasLista({ pendencias, status }: { pendencias: Pendencia[
               checked={visiveis.length > 0 && selecionadas.size === visiveis.length}
               onChange={(e) => setSelecionadas(e.target.checked ? new Set(visiveis.map((p) => p.id)) : new Set())}
             />
-            {filtroAtivo ? "Selecionar todas desta empresa" : "Selecionar todas"} ({selecionadas.size}/{visiveis.length})
+            {filtroAtivo ? "Selecionar todas desta empresa nesta aba" : "Selecionar todas desta aba"} ({selecionadas.size}/
+            {visiveis.length})
           </label>
           <label className="flex min-w-64 flex-1 flex-col gap-1 text-xs text-foreground/60">
             Observação (obrigatória para recusar)
@@ -244,8 +310,9 @@ export function PendenciasLista({ pendencias, status }: { pendencias: Pendencia[
 
       {visiveis.map((p) => {
         const simples = p.empresa.regime === "SIMPLES_NACIONAL";
+        const estilo = ESTILO_LADO[lado];
         return (
-          <Card key={p.id} className="flex flex-col gap-3 p-4">
+          <Card key={p.id} className={cn("flex flex-col gap-3 p-4", estilo.faixa)}>
             <div className="flex flex-wrap items-start gap-3">
               {aberta ? (
                 <input
@@ -262,19 +329,8 @@ export function PendenciasLista({ pendencias, status }: { pendencias: Pendencia[
                     {p.empresa.codigoCliente ? `${p.empresa.codigoCliente} — ` : ""}
                     {p.empresa.nome}
                   </span>
-                  <span
-                    className={cn(
-                      "rounded-full px-2 py-0.5 text-xs font-medium",
-                      p.tipo === "cancelamento" ? "bg-warning-soft text-warning" : "bg-surface-muted text-foreground/70",
-                    )}
-                  >
-                    {p.tipo === "cancelamento"
-                      ? "Cancelamento"
-                      : p.direcao === "entrada"
-                        ? "Nota tomada"
-                        : p.direcao === "saida"
-                          ? "Nota emitida"
-                          : "Nota (direção indefinida)"}
+                  <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-semibold", estilo.selo)}>
+                    {p.tipo === "cancelamento" ? estilo.cancelamento : estilo.nota}
                   </span>
                   {p.cancelada || p.motivoCancelamento ? (
                     <span className="rounded-full bg-danger-soft px-2 py-0.5 text-xs font-medium text-danger">
@@ -290,16 +346,12 @@ export function PendenciasLista({ pendencias, status }: { pendencias: Pendencia[
                     {p.empresa.regime?.replaceAll("_", " ").toLowerCase() ?? "regime não informado"}
                   </span>
                 </div>
+                <PapelDoCliente p={p} lado={lado} />
                 <div className="text-sm text-foreground/80">
                   Nº {p.numero ?? "—"} · competência <strong>{rotuloCompetencia(p.competencia)}</strong> (fechada até{" "}
-                  {rotuloCompetencia(p.empresa.fechadoAte)}) · {formatarMoeda(p.valorServico ?? 0)} ·{" "}
-                  {p.direcao === "entrada"
-                    ? `prestador ${p.prestadorNome ?? "—"}`
-                    : p.direcao === "saida"
-                      ? `tomador ${p.tomadorNome ?? "—"}`
-                      : `prestador ${p.prestadorNome ?? "—"} → tomador ${p.tomadorNome ?? "—"}`}
+                  {rotuloCompetencia(p.empresa.fechadoAte)}) · {formatarMoeda(p.valorServico ?? 0)}
                 </div>
-                {p.dados.tomador_no_intermediario === true ? (
+                {p.tomadorNoIntermediario ? (
                   <div className="text-xs font-medium text-warning">
                     Cliente no campo “intermediário”, sem tomador: conta como nota tomada, mas o prestador deveria
                     corrigir a nota.

@@ -4,7 +4,13 @@ import { isSuperAdmin, requireSomaStaff } from "@/lib/auth";
 import { Card } from "@/components/ui/Card";
 import { Alert } from "@/components/ui/Alert";
 import { cn } from "@/lib/cn";
-import { carregarPainelAuditoria, type PainelAuditoria, type StatusPendencia } from "@/lib/auditoria";
+import {
+  LADOS,
+  carregarPainelAuditoria,
+  type LadoPendencia,
+  type PainelAuditoria,
+  type StatusPendencia,
+} from "@/lib/auditoria";
 import { TravaCompetencias } from "./TravaCompetencias";
 import { PendenciasLista } from "./PendenciasLista";
 import { CorrigirDirecaoCpf } from "./CorrigirDirecaoCpf";
@@ -18,16 +24,48 @@ const ABAS: { status: StatusPendencia; rotulo: string }[] = [
   { status: "recusada", rotulo: "Recusadas" },
 ];
 
-export default async function AuditoriaPage({ searchParams }: { searchParams: Promise<{ status?: string }> }) {
+// Do ponto de vista do cliente: a equipe confundia "prestador"/"tomador".
+const ABAS_LADO: Record<LadoPendencia, { rotulo: string; dica: string; ativa: string }> = {
+  emitidas: {
+    rotulo: "Emitidas pelo cliente",
+    dica: "O cliente prestou o serviço: entram no faturamento e mudam o DAS dos meses fechados. Revise com calma.",
+    ativa: "border-success bg-success-soft text-success",
+  },
+  tomadas: {
+    rotulo: "Tomadas pelo cliente",
+    dica: "O cliente contratou o serviço: não mudam o faturamento. Confira só retenções e Reinf do mês.",
+    ativa: "border-brand bg-brand-soft text-brand",
+  },
+  conferir: {
+    rotulo: "A conferir",
+    dica: "O documento do cliente não aparece como prestador nem como tomador da nota. Não entram no faturamento.",
+    ativa: "border-warning bg-warning-soft text-warning",
+  },
+};
+
+function urlAuditoria(status: StatusPendencia, lado?: LadoPendencia): string {
+  const q = new URLSearchParams();
+  if (status !== "pendente") q.set("status", status);
+  if (lado) q.set("lado", lado);
+  const s = q.toString();
+  return s ? `/admin/auditoria?${s}` : "/admin/auditoria";
+}
+
+export default async function AuditoriaPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ status?: string; lado?: string }>;
+}) {
   await requireSomaStaff();
-  const { status: statusParam } = await searchParams;
+  const { status: statusParam, lado: ladoParam } = await searchParams;
   const status: StatusPendencia =
     statusParam === "aprovada" || statusParam === "recusada" ? statusParam : "pendente";
+  const ladoPedido = LADOS.find((l) => l === ladoParam);
 
   const supabase = await createClient();
   let painel: PainelAuditoria;
   try {
-    painel = await carregarPainelAuditoria(supabase, status);
+    painel = await carregarPainelAuditoria(supabase, status, ladoPedido);
   } catch (e) {
     const mensagem = e instanceof Error ? e.message : String(e);
     return (
@@ -83,7 +121,7 @@ export default async function AuditoriaPage({ searchParams }: { searchParams: Pr
         {ABAS.map((aba) => (
           <Link
             key={aba.status}
-            href={aba.status === "pendente" ? "/admin/auditoria" : `/admin/auditoria?status=${aba.status}`}
+            href={urlAuditoria(aba.status)}
             className={cn(
               "border-b-2 px-3 py-2 text-sm font-medium",
               aba.status === status
@@ -96,18 +134,44 @@ export default async function AuditoriaPage({ searchParams }: { searchParams: Pr
         ))}
       </div>
 
-      {painel.pendencias.length < painel.contagem[status] ? (
+      {painel.carregadas > 0 ? (
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap gap-2">
+            {LADOS.map((lado) => (
+              <Link
+                key={lado}
+                href={urlAuditoria(status, lado)}
+                className={cn(
+                  "rounded-lg border px-3 py-2 text-sm font-medium",
+                  lado === painel.lado
+                    ? ABAS_LADO[lado].ativa
+                    : "border-border text-foreground/60 hover:bg-surface-muted hover:text-foreground",
+                )}
+              >
+                {ABAS_LADO[lado].rotulo} ({painel.contagemLado[lado]})
+              </Link>
+            ))}
+          </div>
+          <p className="text-xs text-foreground/60">{ABAS_LADO[painel.lado].dica}</p>
+        </div>
+      ) : null}
+
+      {painel.carregadas < painel.contagem[status] ? (
         <Alert tone="warning">
-          Mostrando {painel.pendencias.length} de {painel.contagem[status]}. Decida estas para ver as próximas.
+          Mostrando {painel.carregadas} de {painel.contagem[status]}. Decida estas para ver as próximas.
         </Alert>
       ) : null}
 
       {painel.pendencias.length === 0 ? (
         <Card className="p-6 text-sm text-foreground/60">
-          {status === "pendente" ? "Nenhuma nota esperando aprovação." : "Nada por aqui ainda."}
+          {painel.carregadas > 0
+            ? "Nenhuma nota nesta aba."
+            : status === "pendente"
+              ? "Nenhuma nota esperando aprovação."
+              : "Nada por aqui ainda."}
         </Card>
       ) : (
-        <PendenciasLista pendencias={painel.pendencias} status={status} />
+        <PendenciasLista key={painel.lado} pendencias={painel.pendencias} status={status} lado={painel.lado} />
       )}
     </div>
   );

@@ -28,6 +28,20 @@ type Supa = SupabaseClient<any, any, any>;
 
 export type StatusPendencia = "pendente" | "aprovada" | "recusada";
 
+/**
+ * Lado da nota do ponto de vista do cliente: emitidas (o cliente prestou o
+ * serviço — mexe no faturamento), tomadas (o cliente contratou — não mexe) e
+ * a conferir (o cliente não aparece como prestador nem tomador).
+ */
+export type LadoPendencia = "emitidas" | "tomadas" | "conferir";
+export const LADOS: LadoPendencia[] = ["emitidas", "tomadas", "conferir"];
+
+export function ladoDaDirecao(direcao: string | null): LadoPendencia {
+  if (direcao === "saida") return "emitidas";
+  if (direcao === "entrada") return "tomadas";
+  return "conferir";
+}
+
 export type PendenciaAuditoria = {
   id: string;
   companyId: string;
@@ -56,6 +70,8 @@ export type PendenciaAuditoria = {
    * a equipe só confirma a ciência.
    */
   jaNoSistema: boolean;
+  /** Cliente no campo "intermediário", sem tomador (o XML não vai para a tela). */
+  tomadorNoIntermediario: boolean;
 };
 
 export type EmpresaAuditoria = {
@@ -101,6 +117,11 @@ export type PainelAuditoria = {
   trava: { global: string | null; excecoes: { companyId: string; nome: string; fechadoAte: string }[] };
   pendencias: (PendenciaAuditoria & { empresa: EmpresaAuditoria; impacto: ImpactoPendencia | null })[];
   contagem: Record<StatusPendencia, number>;
+  /** Aba de lado mostrada e quantas das carregadas caem em cada uma. */
+  lado: LadoPendencia;
+  contagemLado: Record<LadoPendencia, number>;
+  /** Quantas pendências do status foram carregadas (há um limite). */
+  carregadas: number;
 };
 
 const COLUNAS_PENDENCIA =
@@ -312,10 +333,15 @@ function paraPendencia(l: LinhaPendencia, nomes: Map<string, string>): Pendencia
     dados: l.dados ?? {},
     cancelada: l.tipo === "nota" && l.dados?.cancelada === true,
     jaNoSistema: false,
+    tomadorNoIntermediario: l.dados?.tomador_no_intermediario === true,
   };
 }
 
-export async function carregarPainelAuditoria(supabase: Supa, status: StatusPendencia): Promise<PainelAuditoria> {
+export async function carregarPainelAuditoria(
+  supabase: Supa,
+  status: StatusPendencia,
+  ladoPedido?: LadoPendencia,
+): Promise<PainelAuditoria> {
   const [trava, { data: linhas, error }, contagens] = await Promise.all([
     carregarTrava(supabase),
     supabase
@@ -378,7 +404,14 @@ export async function carregarPainelAuditoria(supabase: Supa, status: StatusPend
       l.direcao = corrigidos.direcao as string;
     }
   }
-  const pendencias = pendLinhas.map((l) => paraPendencia(l, nomes));
+  const todas = pendLinhas.map((l) => paraPendencia(l, nomes));
+  // Separa pelo lado depois de refazer a direção pelo XML (a coluna do banco
+  // ainda pode dizer "indefinida"). Sem aba pedida, abre a primeira com nota.
+  const contagemLado = Object.fromEntries(
+    LADOS.map((lado) => [lado, todas.filter((p) => ladoDaDirecao(p.direcao) === lado).length]),
+  ) as Record<LadoPendencia, number>;
+  const lado = ladoPedido ?? LADOS.find((l) => contagemLado[l] > 0) ?? "emitidas";
+  const pendencias = todas.filter((p) => ladoDaDirecao(p.direcao) === lado);
 
   // O que já está no faturamento (nota cancelada que entrou direto, ou mês
   // reaberto depois da retenção).
@@ -452,6 +485,9 @@ export async function carregarPainelAuditoria(supabase: Supa, status: StatusPend
       impacto: impactos.get(p.id) ?? null,
     })),
     contagem: Object.fromEntries(contagens) as Record<StatusPendencia, number>,
+    lado,
+    contagemLado,
+    carregadas: todas.length,
   };
 }
 
