@@ -11,6 +11,7 @@ import { logAudit } from "@/lib/audit";
 import { buscarDadosCep, type DadosCep } from "@/lib/cep-lookup";
 import { buscarDadosCnpj } from "@/lib/cnpj-lookup";
 import type { ActionState } from "@/lib/actions/auth";
+import type { Customer } from "@/lib/types";
 
 async function requireCompanyMember(companyId: string) {
   await requireUser();
@@ -218,6 +219,12 @@ export async function saveCustomer(
     };
   }
 
+  // Edição pela janela "Editar tomador" (emissão, pedidos, lote, consulta):
+  // não sai da tela — quem chamou fecha a janela e dá refresh.
+  if (formData.get("inline") === "1") {
+    return { success: true };
+  }
+
   // Reaproveitado pelo módulo de emissão da equipe (/admin/emissao-notas) —
   // sem redirectTo explícito, cai no comportamento original (portal do
   // cliente). Só aceita caminho relativo interno, nunca uma URL externa.
@@ -322,4 +329,21 @@ export async function importarTomadoresXml(
 
   revalidatePath(`/empresas/${companyId}/tomadores`);
   return { resultado: { importados, ignorados, erros } };
+}
+
+/** Cadastro completo do tomador pra janela "Editar tomador". */
+export async function carregarTomadorAction(
+  companyId: string,
+  customerId: string,
+): Promise<{ data: Customer } | { error: string }> {
+  await requireCompanyMember(companyId);
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("customers")
+    .select("*")
+    .eq("id", customerId)
+    .eq("company_id", companyId)
+    .maybeSingle();
+  if (error || !data) return { error: "Tomador não encontrado." };
+  return { data: data as Customer };
 }

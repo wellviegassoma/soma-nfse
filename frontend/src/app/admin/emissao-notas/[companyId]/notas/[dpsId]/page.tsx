@@ -1,3 +1,4 @@
+import { EditarTomadorButton } from "@/components/EditarTomadorButton";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { requirePermissao, temPermissao } from "@/lib/auth";
@@ -29,7 +30,7 @@ export default async function AdminNotaDetailPage(
   const { data: nota } = await supabase
     .from("dps")
     .select(
-      "id, numero_dps, serie, valor, descricao, data_competencia, status, created_at, customer:customers(name, cpf_cnpj), service:services(name), nfse(access_key, xml_nfse, status)",
+      "id, numero_dps, serie, valor, descricao, data_competencia, status, created_at, customer_id, customer:customers(name, cpf_cnpj), service:services(name), nfse(access_key, xml_nfse, status)",
     )
     .eq("id", dpsId)
     .eq("company_id", companyId)
@@ -64,6 +65,11 @@ export default async function AdminNotaDetailPage(
           <div>
             <dt className="text-xs text-foreground/50">Tomador</dt>
             <dd className="text-sm font-medium text-foreground">{customer?.name ?? "—"}</dd>
+            {nota.customer_id && (
+              <EditarTomadorButton companyId={companyId} customerId={nota.customer_id}>
+                Editar cadastro do tomador
+              </EditarTomadorButton>
+            )}
           </div>
           <div>
             <dt className="text-xs text-foreground/50">CPF/CNPJ</dt>

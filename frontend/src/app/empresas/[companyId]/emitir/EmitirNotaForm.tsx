@@ -10,6 +10,7 @@ import { Select } from "@/components/ui/Select";
 import { Field } from "@/components/ui/Field";
 import { Alert } from "@/components/ui/Alert";
 import { Card } from "@/components/ui/Card";
+import { EditarTomadorButton } from "@/components/EditarTomadorButton";
 import { hojeBrasilia } from "@/lib/competencia";
 import { calcularRetencoes, lerPercentual, tomadorRetem } from "@/lib/retencoes-nota";
 import type { NotaRecente, PrefillEmissao } from "@/lib/emissao-prefill";
@@ -371,9 +372,9 @@ export function EmitirNotaForm({
                       {m.onde === "tomador" && customerId && (
                         <>
                           {" "}
-                          <Link href={`${base}/tomadores/${customerId}`} className="underline">
-                            Abrir cadastro do tomador
-                          </Link>
+                          <EditarTomadorButton companyId={companyId} customerId={customerId} className="font-medium underline">
+                            Corrigir cadastro do tomador
+                          </EditarTomadorButton>
                         </>
                       )}
                       {m.codigo && <span className="ml-1 text-xs opacity-60">({m.codigo})</span>}
@@ -388,7 +389,13 @@ export function EmitirNotaForm({
             <Row
               label="Tomador"
               value={selectedCustomer?.name ?? "—"}
-              editHref={customerId ? `${base}/tomadores/${customerId}` : undefined}
+              edit={
+                customerId ? (
+                  <EditarTomadorButton companyId={companyId} customerId={customerId}>
+                    editar
+                  </EditarTomadorButton>
+                ) : undefined
+              }
             />
             <Row label="Serviço" value={selectedService?.name ?? "—"} />
             <Row label="Valor" value={formatMoney(Number(amount.replace(",", ".")) || 0)} />
@@ -466,12 +473,13 @@ export function EmitirNotaForm({
         </Field>
 
         {customerId && (
-          <Link
-            href={`${base}/tomadores/${customerId}`}
-            className="-mt-2 text-xs font-medium text-brand hover:underline"
+          <EditarTomadorButton
+            companyId={companyId}
+            customerId={customerId}
+            className="-mt-2 self-start text-xs font-medium text-brand hover:underline"
           >
-            Editar cadastro deste tomador
-          </Link>
+            Editar cadastro deste tomador (CEP, endereço, e-mail…)
+          </EditarTomadorButton>
         )}
 
         {customers.length === 0 &&
@@ -663,17 +671,13 @@ function dataCurta(iso: string) {
   return a && m && d ? `${d}/${m}/${a}` : iso;
 }
 
-function Row({ label, value, editHref }: { label: string; value: string; editHref?: string }) {
+function Row({ label, value, edit }: { label: string; value: string; edit?: React.ReactNode }) {
   return (
     <div className="flex items-center justify-between px-4 py-3 text-sm">
       <span className="text-foreground/50">{label}</span>
       <span className="flex items-center gap-2">
         <span className="font-medium text-foreground">{value}</span>
-        {editHref && (
-          <Link href={editHref} className="text-xs font-medium text-brand hover:underline">
-            editar
-          </Link>
-        )}
+        {edit}
       </span>
     </div>
   );

@@ -7,6 +7,7 @@ import { issueNfse, type IssueNfseState } from "@/lib/actions/notas";
 import { Button } from "@/components/ui/Button";
 import { Alert } from "@/components/ui/Alert";
 import { Card } from "@/components/ui/Card";
+import { EditarTomadorButton } from "@/components/EditarTomadorButton";
 
 type Resultado =
   | { status: "emitindo" }
@@ -246,6 +247,11 @@ export function LoteEmissao({ companyId, basePath }: { companyId: string; basePa
                       <td className="px-2 py-2 align-top">
                         <div className="font-medium text-foreground">{l.tomador ?? (l.nomePlanilha || "—")}</div>
                         <div className="text-xs text-foreground/50">{mascararDocumento(l.documento)}</div>
+                        {l.customerId && (
+                          <EditarTomadorButton companyId={companyId} customerId={l.customerId}>
+                            editar tomador
+                          </EditarTomadorButton>
+                        )}
                       </td>
                       <td className="max-w-[240px] px-2 py-2 align-top">
                         <div className="text-foreground">{l.servico ?? "—"}</div>

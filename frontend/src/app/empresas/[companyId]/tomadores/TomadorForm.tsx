@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useCallback, useState } from "react";
+import { useActionState, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { saveCustomer, buscarCepAction, buscarDadosTomadorAction } from "@/lib/actions/tomadores";
 import { Button } from "@/components/ui/Button";
@@ -16,6 +16,8 @@ export function TomadorForm({
   customer,
   redirectTo,
   cancelHref,
+  onSaved,
+  onCancel,
 }: {
   companyId: string;
   customer?: Customer;
@@ -24,8 +26,14 @@ export function TomadorForm({
    * (/admin/emissao-notas) usa isso pra voltar pra tela de emitir nota. */
   redirectTo?: string;
   cancelHref?: string;
+  /** Modo janela: salva sem sair da tela e avisa aqui. */
+  onSaved?: () => void;
+  onCancel?: () => void;
 }) {
   const [state, formAction, pending] = useActionState(saveCustomer, undefined);
+  useEffect(() => {
+    if (state?.success) onSaved?.();
+  }, [state, onSaved]);
   const [type, setType] = useState(customer?.type ?? "PF");
 
   const [documento, setDocumento] = useState(customer?.cpf_cnpj ?? "");
@@ -35,7 +43,7 @@ export function TomadorForm({
   const [inscricaoMunicipal, setInscricaoMunicipal] = useState(customer?.municipal_registration ?? "");
   const [numero, setNumero] = useState(customer?.number ?? "");
   const [complemento, setComplemento] = useState(customer?.complement ?? "");
-  const [enderecoAberto, setEnderecoAberto] = useState(Boolean(customer?.address));
+  const [enderecoAberto, setEnderecoAberto] = useState(Boolean(customer?.address || customer?.zip_code));
   const [buscandoDoc, setBuscandoDoc] = useState(false);
   const [msgDoc, setMsgDoc] = useState<{ tom: "ok" | "erro"; texto: string } | null>(null);
   const documentoDigits = documento.replace(/\D/g, "");
@@ -112,6 +120,7 @@ export function TomadorForm({
       <input type="hidden" name="companyId" value={companyId} />
       {customer && <input type="hidden" name="customerId" value={customer.id} />}
       {redirectTo && <input type="hidden" name="redirectTo" value={redirectTo} />}
+      {onSaved && <input type="hidden" name="inline" value="1" />}
 
       {state?.error && <Alert tone="danger">{state.error}</Alert>}
 
@@ -248,12 +257,18 @@ export function TomadorForm({
         <Button type="submit" loading={pending}>
           Salvar
         </Button>
-        <Link
-          href={cancelHref ?? `/empresas/${companyId}/tomadores`}
-          className="text-sm font-medium text-foreground/60 hover:underline"
-        >
-          Cancelar
-        </Link>
+        {onCancel ? (
+          <button type="button" onClick={onCancel} className="text-sm font-medium text-foreground/60 hover:underline">
+            Cancelar
+          </button>
+        ) : (
+          <Link
+            href={cancelHref ?? `/empresas/${companyId}/tomadores`}
+            className="text-sm font-medium text-foreground/60 hover:underline"
+          >
+            Cancelar
+          </Link>
+        )}
       </div>
     </form>
   );

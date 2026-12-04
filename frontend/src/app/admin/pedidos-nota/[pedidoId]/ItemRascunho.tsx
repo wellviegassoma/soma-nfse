@@ -1,5 +1,6 @@
 "use client";
 
+import { EditarTomadorButton } from "@/components/EditarTomadorButton";
 import Link from "next/link";
 import { useActionState, useState } from "react";
 import { Card } from "@/components/ui/Card";
@@ -116,6 +117,11 @@ export function ItemRascunho({
             ))}
           </Select>
         </Field>
+        {tomadorId && companyId ? (
+          <EditarTomadorButton companyId={companyId} customerId={tomadorId} className="-mt-1 self-start text-xs font-medium text-brand hover:underline">
+            Editar cadastro deste tomador (CEP, endereço, e-mail…)
+          </EditarTomadorButton>
+        ) : null}
         {!tomadorId && editavel ? (
           <div className="flex flex-col gap-3 rounded-lg border border-brand/30 bg-brand/5 p-3">
             <p className="text-xs font-medium text-foreground">
