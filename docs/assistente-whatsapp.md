@@ -82,7 +82,23 @@ Os nomes dos menus mudam com frequência; se algo não bater, o caminho geral é
    URL `https://<domínio do SOMA Gestão>/api/whatsapp-assistente/webhook`, token de verificação =
    `WHATSAPP_ASSISTENTE_VERIFY_TOKEN` › Verificar e salvar. Depois, em "Campos do webhook",
    **assinar `messages`**.
-8. **Testar:** mandar "oi" do celular cadastrado para o número de teste.
+8. **Publicar o app** (Meta › app › Publicar). Sem publicar, a Meta só mostra as mensagens no
+   painel e não entrega no webhook. Exige URL de política de privacidade:
+   `https://nfse.somaintegrada.com.br/privacidade` (página pública do próprio sistema).
+9. **Inscrever o app na conta do WhatsApp** (uma vez por conta; sem isso nada chega ao webhook):
+   `curl -X POST -H "x-verify-token: <VERIFY_TOKEN>" "https://nfse.somaintegrada.com.br/api/whatsapp-assistente/inscrever?waba=<id da conta>"`
+   — deve voltar `"success": true` e o app na lista `appsInscritos`.
+10. **Primeira conversa com o número de teste:** ele não aparece como contato até mandar a
+    primeira mensagem. No painel (Etapa 1 › Enviar mensagem) dispare o modelo de teste para o
+    seu celular e responda por ali.
+
+### Feito em 05/12/2026
+App "Assistente SOMA" (id 28788144020861051) no portfólio somacontabilidade.integrada, publicado.
+Número de teste +1 555 635-6640 (phone number id 1601068213080159, conta 1191558197164304).
+Usuário do sistema `assistente-soma` (Admin) com acesso total ao app e à conta. Webhook em
+`https://nfse.somaintegrada.com.br/api/whatsapp-assistente/webhook`. Primeira resposta real às 19:02.
+Atenção: `NEXT_PUBLIC_SITE_URL` em produção está como placeholder; o assistente usa
+`WHATSAPP_ASSISTENTE_SITE_URL` (padrão `https://nfse.somaintegrada.com.br`).
 
 Regra da Meta que importa: o assistente só pode responder livremente até 24 h depois da última
 mensagem da pessoa. Na fase 1 sempre é a pessoa que puxa a conversa, então não afeta. Na fase 3

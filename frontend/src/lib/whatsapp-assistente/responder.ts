@@ -114,8 +114,12 @@ function ferramentas(db: SupabaseClient, profileId: string, competencia: string)
   } as Record<string, Tool>;
 }
 
+// NEXT_PUBLIC_SITE_URL em produção não aponta para o domínio do sistema
+// (05/12/2026); o assistente usa o domínio próprio, com variável para trocar.
+const SITE_ASSISTENTE = process.env.WHATSAPP_ASSISTENTE_SITE_URL || "https://nfse.somaintegrada.com.br";
+
 function sistema(nome: string, competencia: string) {
-  const site = process.env.NEXT_PUBLIC_SITE_URL || "";
+  const site = SITE_ASSISTENTE;
   return `Você é o Assistente da SOMA Contabilidade (Petrópolis), falando pelo WhatsApp com ${nome || "alguém da equipe"}, da equipe interna da SOMA. Nunca fala com cliente.
 
 Competência do fechamento atual: ${competencia} (use essa, salvo se pedirem outra).
@@ -123,6 +127,7 @@ Competência do fechamento atual: ${competencia} (use essa, salvo se pedirem out
 O que você faz nesta fase: SÓ CONSULTA o SOMA Gestão pelas ferramentas.
 - Ferramentas simples_* = carteira da Serena (Simples Nacional). presumido_* = carteira do Newton (Lucro Presumido). As outras são gerais (empresas, faturamento, erros de emissão, certificados, legalização, extratos, societário, documentos).
 - Se a pergunta citar uma empresa pelo nome, ache-a primeiro (buscarEmpresa ou listarEmpresas da carteira certa).
+- Para "quantas empresas", use contarEmpresas (número exato). listarEmpresas devolve no máximo 100 linhas: nunca conte por ela.
 - Responda sempre com base no retorno das ferramentas. Nunca invente número, data, empresa ou situação. Se nenhuma ferramenta cobre, diga isso.
 - Você NÃO transmite declaração, NÃO gera guia, NÃO emite/cancela nota, NÃO altera cadastro e NÃO manda mensagem a cliente. Se pedirem, diga que por aqui ainda é só consulta e indique a tela do sistema${site ? ` (${site})` : ""}.
 

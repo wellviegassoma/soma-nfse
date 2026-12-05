@@ -344,6 +344,41 @@ export const listarEmpresas = tool({
 
 // --- Leitura de documentos já anexados no sistema ---------------------------
 
+// listarEmpresas para em 100 linhas: para "quantas empresas" a IA precisa da
+// contagem exata, feita no banco.
+const REGIMES = ["SIMPLES_NACIONAL", "LUCRO_PRESUMIDO", "LUCRO_REAL", "IMUNE_ISENTO"] as const;
+export const contarEmpresas = tool({
+  description:
+    "Conta as empresas do cadastro (número exato): total, ativas/inativas e por regime tributário. Filtro opcional por cidade. Use para perguntas de 'quantas empresas'.",
+  inputSchema: z.object({ cidade: z.string().optional() }),
+  execute: async ({ cidade }) => {
+    const supabase = await clienteDoContexto();
+    const contar = async (filtro: (q: ReturnType<typeof base>) => ReturnType<typeof base>) => {
+      const { count } = await filtro(base());
+      return count ?? 0;
+    };
+    function base() {
+      let q = supabase.from("companies").select("id", { count: "exact", head: true });
+      if (cidade) q = q.ilike("municipality_name", `%${cidade}%`);
+      return q;
+    }
+    const [total, ativas, ...porRegime] = await Promise.all([
+      contar((q) => q),
+      contar((q) => q.eq("ativa", true)),
+      ...REGIMES.map((r) => contar((q) => q.eq("tax_regime", r).eq("ativa", true))),
+    ]);
+    const regimes = Object.fromEntries(REGIMES.map((r, i) => [r, porRegime[i]]));
+    const somaRegimes = porRegime.reduce((a, b) => a + b, 0);
+    return {
+      cidade: cidade ?? "todas",
+      total,
+      ativas,
+      inativas: total - ativas,
+      ativasPorRegime: { ...regimes, SEM_REGIME_DEFINIDO: ativas - somaRegimes },
+    };
+  },
+});
+
 export const listarDocumentosDaEmpresa = tool({
   description:
     "Lista todos os documentos já cadastrados de uma empresa (legalização, societário, sócios, extratos bancários) — use antes de lerConteudoDocumento pra descobrir o documentoId e o módulo certos.",
@@ -475,6 +510,7 @@ export const chatTools = {
   consultarExtratosPendentes,
   consultarSocietario,
   listarEmpresas,
+  contarEmpresas,
   listarDocumentosDaEmpresa,
   lerConteudoDocumento,
 };
