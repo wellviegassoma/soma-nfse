@@ -16,6 +16,8 @@ const PUBLIC_ROUTES = [
   // Assistente da SOMA no WhatsApp (Cloud API da Meta) — se autentica pela
   // assinatura X-Hub-Signature-256 (ver app/api/whatsapp-assistente/webhook/route.ts).
   "/api/whatsapp-assistente/webhook",
+  // Política de privacidade — pública, exigida pela Meta para publicar o app do WhatsApp.
+  "/privacidade",
 ];
 // /api/cron/ e /api/rotina-fechamento/ não usam sessão de usuário — se
 // autenticam sozinhas via CRON_SECRET (ver route.ts de cada uma, e

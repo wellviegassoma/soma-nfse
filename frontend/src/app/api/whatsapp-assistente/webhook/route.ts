@@ -23,9 +23,10 @@ export async function GET(request: Request) {
 }
 
 type MensagemMeta = { id?: string; from?: string; type?: string; text?: { body?: string } };
+type StatusMeta = { status?: string; recipient_id?: string; errors?: { code?: number; title?: string; message?: string }[] };
 type CorpoMeta = {
   object?: string;
-  entry?: { changes?: { field?: string; value?: { messages?: MensagemMeta[] } }[] }[];
+  entry?: { changes?: { field?: string; value?: { messages?: MensagemMeta[]; statuses?: StatusMeta[] } }[] }[];
 };
 
 export async function POST(request: Request) {
@@ -42,11 +43,18 @@ export async function POST(request: Request) {
   }
   if (corpo.object !== "whatsapp_business_account") return NextResponse.json({ ok: true, ignorado: "objeto" });
 
-  // Status de entrega/leitura também chegam aqui (value.statuses) — ignorados.
+  // Status de entrega/leitura também chegam aqui (value.statuses): só as
+  // falhas vão para o log, com o motivo que a Meta deu.
   const mensagens: MensagemRecebida[] = [];
   for (const entrada of corpo.entry ?? []) {
     for (const mudanca of entrada.changes ?? []) {
       if (mudanca.field !== "messages") continue;
+      for (const s of mudanca.value?.statuses ?? []) {
+        if (s.status === "failed") {
+          const destino = (s.recipient_id ?? "").slice(0, 6) + "…";
+          console.warn("[assistente-whatsapp] envio falhou para", destino, JSON.stringify(s.errors ?? []));
+        }
+      }
       for (const m of mudanca.value?.messages ?? []) {
         if (!m.id || !m.from || !m.type) continue;
         mensagens.push({ wamid: m.id, de: m.from, tipo: m.type, texto: m.text?.body ?? null });
