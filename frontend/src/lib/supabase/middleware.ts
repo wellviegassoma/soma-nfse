@@ -16,6 +16,8 @@ const PUBLIC_ROUTES = [
   // Assistente da SOMA no WhatsApp (Cloud API da Meta) — se autentica pela
   // assinatura X-Hub-Signature-256 (ver app/api/whatsapp-assistente/webhook/route.ts).
   "/api/whatsapp-assistente/webhook",
+  // Inscrição do app na conta do WhatsApp — protegida pelo verify token no cabeçalho.
+  "/api/whatsapp-assistente/inscrever",
   // Política de privacidade — pública, exigida pela Meta para publicar o app do WhatsApp.
   "/privacidade",
 ];
