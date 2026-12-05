@@ -1,0 +1,96 @@
+# Assistente da SOMA no WhatsApp
+
+Um número de WhatsApp **só da equipe**, ligado ao SOMA Gestão. A pessoa pergunta pelo WhatsApp e o
+assistente (Claude) consulta o sistema pelas mesmas ferramentas do chat interno, da Serena e do
+Newton. Ele nunca fala com cliente.
+
+Decidido em 05/12/2026 com o Wellington: começar com o **número de teste da Meta** (grátis, até 5
+destinatários) e trocar pelo número definitivo (fixo virtual/VoIP ou eSIM; a SOMA não tem fixo livre)
+quando o assistente estiver aprovado.
+
+## Fases
+
+| Fase | O que faz | Situação |
+|---|---|---|
+| 1 | **Só consulta**: carteiras do Simples (Serena) e do Presumido (Newton), faturamento, erros de emissão, certificados, legalização, extratos, societário, documentos | **Feita (05/12)** |
+| 2 | Ações internas com confirmação "sim" na conversa: criar tarefa, gerar DAS, rodar conferência da Serena/Newton | A fazer |
+| 3 | Os agentes avisam por aqui: resumo do fechamento às 8h, intimação nova, nota errada (precisa de modelo de mensagem aprovado pela Meta) | A fazer |
+| 4 | Ações que saem do escritório (transmitir, emitir/cancelar nota, falar com cliente): confirmação + aprovação dentro do sistema | Só depois de semanas de uso |
+
+Áudio, foto e documento: ainda não (fase 1 responde "só leio texto").
+
+## Como funciona
+
+```
+WhatsApp (número da Meta) ─► POST /api/whatsapp-assistente/webhook
+   1. confere a assinatura X-Hub-Signature-256 (chave secreta do app)
+   2. responde 200 na hora; o resto roda no after()
+   3. número está em WHATSAPP_ASSISTENTE_AUTORIZADOS?  perfil ativo?  "empresas.ver" global?
+      não ► silêncio (só log)
+   4. grava a pergunta em chat_ia_mensagens (conversa "WhatsApp" do usuário)
+   5. Claude + ferramentas de leitura ► resposta
+   6. grava resposta + audit_logs (ASSISTENTE_WHATSAPP_CONSULTA) ► envia pelo WhatsApp
+```
+
+- Código: `frontend/src/lib/whatsapp-assistente/` (`meta.ts`: tudo da Meta; `responder.ts`: autorização,
+  histórico, IA) e `frontend/src/app/api/whatsapp-assistente/webhook/route.ts`.
+- Rota liberada no middleware como rota **exata** (`lib/supabase/middleware.ts`).
+- As ferramentas gerais (`lib/ai/tools.ts`) pegam o banco por `lib/ai/db-contexto.ts`: na tela é a
+  sessão do usuário (RLS); no WhatsApp é o cliente de serviço, liberado só depois da checagem do passo 3.
+- Histórico: as últimas 16 mensagens da conversa. Mandar `nova` começa uma conversa nova.
+  As conversas aparecem também no chat interno, com o título "WhatsApp".
+- Duplicidade: a Meta reenvia o webhook se demorar; o id da mensagem (wamid) fica em
+  `chat_ia_mensagens.tool_calls` e a segunda entrega é ignorada.
+- Celular brasileiro às vezes chega sem o nono dígito; os dois formatos valem.
+- Modelo: `claude-sonnet-5-5` (troca por `WHATSAPP_ASSISTENTE_MODELO`).
+- Não precisou de migration.
+
+Testado em 05/12 localmente com mensagens assinadas simuladas: verificação do webhook, assinatura
+errada (401), número fora da lista (ignorado), pergunta do Simples (bloqueios do mês) e pergunta geral
+(certificados vencendo). Faltou só o envio real pela Meta, que depende do app criado.
+
+## Variáveis (Vercel)
+
+| Variável | Onde pegar |
+|---|---|
+| `WHATSAPP_ASSISTENTE_PHONE_NUMBER_ID` | Meta › app › WhatsApp › Configuração da API › "Identificação do número de telefone" |
+| `WHATSAPP_ASSISTENTE_TOKEN` | Token permanente do usuário do sistema (passo 4 abaixo) |
+| `WHATSAPP_ASSISTENTE_APP_SECRET` | Meta › app › Configurações do app › Básico › "Chave secreta do aplicativo" |
+| `WHATSAPP_ASSISTENTE_VERIFY_TOKEN` | Inventado por nós; o mesmo texto vai no cadastro do webhook |
+| `WHATSAPP_ASSISTENTE_AUTORIZADOS` | `5524999998888:email@...,5524...:outro@...` (o e-mail é o do perfil no SOMA Gestão) |
+| `WHATSAPP_ASSISTENTE_MODELO`, `WHATSAPP_GRAPH_VERSION` | Opcionais |
+
+## Passo a passo na Meta (o Wellington faz, com login e senha dele)
+
+Os nomes dos menus mudam com frequência; se algo não bater, o caminho geral é o mesmo.
+
+1. **Criar o app.** developers.facebook.com › Meus apps › Criar app › caso de uso do **WhatsApp**
+   (conectar-se com clientes). Vincular a um portfólio empresarial (Business Manager); se não houver,
+   a própria Meta cria um.
+2. **Número de teste.** No app › WhatsApp › Configuração da API: o campo "De" já mostra o número de
+   teste. Copiar a **Identificação do número de telefone** (Phone number ID).
+3. **Destinatários.** Na mesma tela, campo "Para" › gerenciar lista › adicionar o celular de quem vai
+   usar (até 5). Cada um recebe um código no WhatsApp para confirmar.
+4. **Token permanente.** O token que aparece na tela vence em 24 h. Para o definitivo:
+   business.facebook.com › Configurações do negócio › Usuários › **Usuários do sistema** › Adicionar
+   (função Administrador) › Atribuir ativos: o **app** e a **conta do WhatsApp**, controle total ›
+   **Gerar token**, permissões `whatsapp_business_messaging` e `whatsapp_business_management`,
+   validade "Nunca".
+5. **Chave secreta do app.** Configurações do app › Básico › Chave secreta do aplicativo › Mostrar.
+6. **Variáveis na Vercel** (tabela acima) e publicar.
+7. **Webhook.** No app › WhatsApp › Configuração › Webhook › Editar:
+   URL `https://<domínio do SOMA Gestão>/api/whatsapp-assistente/webhook`, token de verificação =
+   `WHATSAPP_ASSISTENTE_VERIFY_TOKEN` › Verificar e salvar. Depois, em "Campos do webhook",
+   **assinar `messages`**.
+8. **Testar:** mandar "oi" do celular cadastrado para o número de teste.
+
+Regra da Meta que importa: o assistente só pode responder livremente até 24 h depois da última
+mensagem da pessoa. Na fase 1 sempre é a pessoa que puxa a conversa, então não afeta. Na fase 3
+(avisos espontâneos) entra o modelo de mensagem aprovado.
+
+## Trocar pelo número definitivo
+
+1. Contratar o número (fixo virtual com DDD 24 ou eSIM) e mantê-lo ativo enquanto o assistente existir.
+2. Meta › Gerenciador do WhatsApp › adicionar número de telefone › verificar por ligação/SMS.
+3. Trocar **só** `WHATSAPP_ASSISTENTE_PHONE_NUMBER_ID` na Vercel (o token do usuário do sistema serve,
+   se o número estiver na mesma conta do WhatsApp). Webhook e código não mudam.

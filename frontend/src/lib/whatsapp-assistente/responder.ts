@@ -1,0 +1,231 @@
+import "server-only";
+import { generateText, stepCountIs, type ModelMessage, type Tool } from "ai";
+import { anthropic } from "@ai-sdk/anthropic";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { chatTools } from "@/lib/ai/tools";
+import { comDb } from "@/lib/ai/db-contexto";
+import { ferramentasSerena } from "@/lib/serena-chat";
+import { ferramentasNewton } from "@/lib/newton-chat";
+import { mesAnteriorBrasilia } from "@/lib/competencia";
+import { enviarTexto, marcarLidaDigitando } from "./meta";
+
+// Assistente da SOMA no WhatsApp — Fase 1: SÓ CONSULTA (docs/assistente-whatsapp.md).
+// Nenhuma ferramenta daqui muda dado, transmite declaração, gera guia ou fala
+// com cliente. Ações entram na Fase 2, sempre com confirmação.
+
+const TITULO_CONVERSA = "WhatsApp";
+const HISTORICO = 16;
+
+type Autorizado = { profileId: string; nome: string };
+
+function soDigitos(s: string) {
+  return s.replace(/\D/g, "");
+}
+
+/**
+ * Celular brasileiro chega da Meta às vezes sem o nono dígito (5524 8xxx-xxxx
+ * em vez de 5524 98xxx-xxxx). Considera as duas formas o mesmo número.
+ */
+export function variantesTelefone(numero: string): string[] {
+  const d = soDigitos(numero);
+  const v = new Set([d]);
+  if (d.startsWith("55") && d.length === 13 && d[4] === "9") v.add(d.slice(0, 4) + d.slice(5));
+  if (d.startsWith("55") && d.length === 12) v.add(d.slice(0, 4) + "9" + d.slice(4));
+  return [...v];
+}
+
+/** WHATSAPP_ASSISTENTE_AUTORIZADOS="5524999998888:email@soma.com,5524...:outro@soma.com" */
+function emailAutorizado(numero: string): string | null {
+  const lista = (process.env.WHATSAPP_ASSISTENTE_AUTORIZADOS || "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .map((item) => {
+      const [tel, email] = item.split(":");
+      return { tel: soDigitos(tel ?? ""), email: (email ?? "").trim().toLowerCase() };
+    });
+  const variantes = new Set(variantesTelefone(numero));
+  const achado = lista.find((a) => a.email && variantesTelefone(a.tel).some((t) => variantes.has(t)));
+  return achado?.email ?? null;
+}
+
+/** Número na lista + perfil ativo + permissão global "empresas.ver" (staff da SOMA). */
+async function autorizar(db: SupabaseClient, numero: string): Promise<Autorizado | null> {
+  const email = emailAutorizado(numero);
+  if (!email) return null;
+  const { data: perfil } = await db.from("profiles").select("id, full_name, ativo").ilike("email", email.replace(/[\\%_]/g, (c) => `\\${c}`)).maybeSingle();
+  if (!perfil?.ativo) return null;
+  const { data: perm } = await db
+    .from("usuario_permissoes")
+    .select("permissao")
+    .eq("user_id", perfil.id)
+    .eq("permissao", "empresas.ver")
+    .is("company_id", null)
+    .limit(1);
+  if (!perm?.length) return null;
+  return { profileId: perfil.id as string, nome: ((perfil.full_name as string | null) ?? "").split(" ")[0] || "" };
+}
+
+async function conversaAtual(db: SupabaseClient, profileId: string, nova: boolean): Promise<string> {
+  if (!nova) {
+    const { data } = await db
+      .from("chat_ia_conversas")
+      .select("id")
+      .eq("user_id", profileId)
+      .eq("titulo", TITULO_CONVERSA)
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (data?.id) return data.id as string;
+  }
+  const { data, error } = await db
+    .from("chat_ia_conversas")
+    .insert({ user_id: profileId, titulo: TITULO_CONVERSA })
+    .select("id")
+    .single();
+  if (error || !data) throw new Error(`Não criou a conversa: ${error?.message}`);
+  return data.id as string;
+}
+
+/** A Meta reenvia o webhook se demorarmos; o id da mensagem (wamid) evita responder duas vezes. */
+async function jaProcessada(db: SupabaseClient, wamid: string): Promise<boolean> {
+  const { data } = await db.from("chat_ia_mensagens").select("id").eq("tool_calls->>wamid", wamid).limit(1);
+  return Boolean(data?.length);
+}
+
+function ferramentas(db: SupabaseClient, profileId: string, competencia: string): Record<string, Tool> {
+  const s = ferramentasSerena(db, profileId, competencia);
+  const n = ferramentasNewton(db, competencia);
+  // Só as de leitura. Fora de propósito: conferirPrefeitura e auditarComIa
+  // (rodam motores e custam), servicosSemAtividade/proporClassificacao (proposta).
+  return {
+    ...chatTools,
+    simples_resumoCarteira: s.resumoCarteira,
+    simples_listarEmpresas: s.listarEmpresas,
+    simples_detalheEmpresa: s.detalheEmpresa,
+    simples_faturamentoPorMes: s.faturamentoPorMes,
+    simples_notasDaEmpresa: s.notasDaEmpresa,
+    presumido_resumoCarteira: n.resumoCarteira,
+    presumido_listarEmpresas: n.listarEmpresas,
+    presumido_detalheEmpresa: n.detalheEmpresa,
+    presumido_faturamentoPorMes: n.faturamentoPorMes,
+    presumido_notasDaEmpresa: n.notasDaEmpresa,
+  } as Record<string, Tool>;
+}
+
+function sistema(nome: string, competencia: string) {
+  const site = process.env.NEXT_PUBLIC_SITE_URL || "";
+  return `Você é o Assistente da SOMA Contabilidade (Petrópolis), falando pelo WhatsApp com ${nome || "alguém da equipe"}, da equipe interna da SOMA. Nunca fala com cliente.
+
+Competência do fechamento atual: ${competencia} (use essa, salvo se pedirem outra).
+
+O que você faz nesta fase: SÓ CONSULTA o SOMA Gestão pelas ferramentas.
+- Ferramentas simples_* = carteira da Serena (Simples Nacional). presumido_* = carteira do Newton (Lucro Presumido). As outras são gerais (empresas, faturamento, erros de emissão, certificados, legalização, extratos, societário, documentos).
+- Se a pergunta citar uma empresa pelo nome, ache-a primeiro (buscarEmpresa ou listarEmpresas da carteira certa).
+- Responda sempre com base no retorno das ferramentas. Nunca invente número, data, empresa ou situação. Se nenhuma ferramenta cobre, diga isso.
+- Você NÃO transmite declaração, NÃO gera guia, NÃO emite/cancela nota, NÃO altera cadastro e NÃO manda mensagem a cliente. Se pedirem, diga que por aqui ainda é só consulta e indique a tela do sistema${site ? ` (${site})` : ""}.
+
+Formato (é WhatsApp, no celular):
+- Curto e direto. Português do Brasil. Valores em R$.
+- Negrito é *assim* (um asterisco). Nada de #títulos, tabelas ou [links](...): escreva o endereço puro.
+- Listas com "• " ou números. Se a lista for longa, mostre os principais e diga quantos faltam.`;
+}
+
+async function registrarAuditoria(db: SupabaseClient, profileId: string, conversaId: string, pergunta: string, ferramentasUsadas: string[]) {
+  try {
+    await db.from("audit_logs").insert({
+      user_id: profileId,
+      action: "ASSISTENTE_WHATSAPP_CONSULTA",
+      entity: "chat_ia_conversa",
+      entity_id: conversaId,
+      new_value: { pergunta: pergunta.slice(0, 2000), ferramentas: ferramentasUsadas },
+      user_agent: "whatsapp-cloud-api",
+    });
+  } catch {
+    // auditoria nunca derruba a resposta
+  }
+}
+
+export type MensagemRecebida = { wamid: string; de: string; tipo: string; texto: string | null };
+
+export async function responderMensagem(m: MensagemRecebida): Promise<string> {
+  const db = createAdminClient();
+
+  const autorizado = await autorizar(db, m.de);
+  if (!autorizado) {
+    // Silêncio de propósito: número fora da lista não descobre que existe um assistente aqui.
+    console.warn("[assistente-whatsapp] número não autorizado:", m.de.slice(0, 6) + "…");
+    return "nao_autorizado";
+  }
+  if (await jaProcessada(db, m.wamid)) return "duplicada";
+
+  await marcarLidaDigitando(m.wamid);
+
+  if (m.tipo !== "text" || !m.texto?.trim()) {
+    await enviarTexto(m.de, "Por enquanto eu só leio mensagem de texto. Áudio, foto e documento chegam numa próxima fase.");
+    return "tipo_nao_suportado";
+  }
+
+  const texto = m.texto.trim();
+  const pedeNova = /^\/?nova( conversa)?$/i.test(texto);
+  const conversaId = await conversaAtual(db, autorizado.profileId, pedeNova);
+  if (pedeNova) {
+    await db.from("chat_ia_mensagens").insert({ conversa_id: conversaId, role: "user", content: texto, tool_calls: { canal: "whatsapp", wamid: m.wamid } });
+    await enviarTexto(m.de, "Pronto, conversa nova. O que você quer consultar?");
+    return "nova_conversa";
+  }
+
+  const { data: anteriores } = await db
+    .from("chat_ia_mensagens")
+    .select("role, content")
+    .eq("conversa_id", conversaId)
+    .order("created_at", { ascending: false })
+    .limit(HISTORICO);
+
+  await db.from("chat_ia_mensagens").insert({
+    conversa_id: conversaId,
+    role: "user",
+    content: texto.slice(0, 8000),
+    tool_calls: { canal: "whatsapp", wamid: m.wamid },
+  });
+
+  const historico: ModelMessage[] = (anteriores ?? [])
+    .reverse()
+    .filter((r) => r.content && !/^\/?nova( conversa)?$/i.test(String(r.content)))
+    .map((r) => ({ role: r.role === "assistant" ? "assistant" : "user", content: String(r.content) }) as ModelMessage);
+  // O histórico precisa começar por uma mensagem do usuário.
+  while (historico.length && historico[0].role !== "user") historico.shift();
+
+  const competencia = mesAnteriorBrasilia();
+  let resposta: string;
+  let usadas: string[] = [];
+  try {
+    const resultado = await comDb(db, () =>
+      generateText({
+        model: anthropic(process.env.WHATSAPP_ASSISTENTE_MODELO || "claude-sonnet-5-5"),
+        system: sistema(autorizado.nome, competencia),
+        messages: [...historico, { role: "user", content: texto }],
+        tools: ferramentas(db, autorizado.profileId, competencia),
+        stopWhen: stepCountIs(10),
+      }),
+    );
+    usadas = resultado.steps.flatMap((s) => s.toolCalls.map((t) => t.toolName));
+    resposta = resultado.text.trim() || "Não consegui montar uma resposta. Pode reformular a pergunta?";
+  } catch (e) {
+    console.error("[assistente-whatsapp] falha na IA:", e instanceof Error ? e.message : e);
+    resposta = "Tive um problema para consultar o sistema agora. Tenta de novo em alguns minutos.";
+  }
+
+  await db.from("chat_ia_mensagens").insert({
+    conversa_id: conversaId,
+    role: "assistant",
+    content: resposta,
+    tool_calls: usadas.length ? { canal: "whatsapp", ferramentas: usadas } : { canal: "whatsapp" },
+  });
+  await db.from("chat_ia_conversas").update({ updated_at: new Date().toISOString() }).eq("id", conversaId);
+  await registrarAuditoria(db, autorizado.profileId, conversaId, texto, usadas);
+
+  await enviarTexto(m.de, resposta);
+  return "respondida";
+}

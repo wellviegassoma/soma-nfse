@@ -2,14 +2,17 @@ import "server-only";
 import { tool, type Tool } from "ai";
 import { get } from "@vercel/blob";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
+import { clienteDoContexto } from "@/lib/ai/db-contexto";
 import { tipoAplicavel } from "@/app/legalizacao/status";
 
 // Cada ferramenta aqui é uma consulta bem definida, nunca SQL livre escrito
 // pela IA — a "inteligência" vem de Claude decidir quais chamar e como
-// interpretar o resultado, não de gerar a query. Todas usam createClient()
-// (RLS do usuário logado, nunca service role), então mesmo uma chamada com
-// parâmetro estranho nunca vaza mais do que aquele staff já poderia ver.
+// interpretar o resultado, não de gerar a query. Todas pegam o cliente em
+// clienteDoContexto(): na tela é createClient() (RLS do usuário logado, nunca
+// service role), então mesmo uma chamada com parâmetro estranho nunca vaza
+// mais do que aquele staff já poderia ver. Exceção única: o Assistente do
+// WhatsApp (lib/whatsapp-assistente), que só atende número autorizado de
+// perfil com "empresas.ver" global — ver lib/ai/db-contexto.ts.
 
 function diasAteVencer(data: string): number {
   return Math.ceil((new Date(data).getTime() - Date.now()) / 86_400_000);
@@ -30,7 +33,7 @@ export const buscarEmpresa = tool({
     termo: z.string().describe("Nome (parcial ou completo) ou CNPJ da empresa."),
   }),
   execute: async ({ termo }) => {
-    const supabase = await createClient();
+    const supabase = await clienteDoContexto();
     const digits = termo.replace(/\D/g, "");
     const query = supabase
       .from("companies")
@@ -53,7 +56,7 @@ export const consultarFaturamentoPorServico = tool({
     competenciaFim: z.string().regex(/^\d{4}-\d{2}$/).describe("Mês final (inclusive), formato YYYY-MM."),
   }),
   execute: async ({ companyId, competenciaInicio, competenciaFim }) => {
-    const supabase = await createClient();
+    const supabase = await clienteDoContexto();
     const inicio = `${competenciaInicio}-01`;
     const fim = new Date(`${competenciaFim}-01T00:00:00Z`);
     fim.setUTCMonth(fim.getUTCMonth() + 1);
@@ -101,7 +104,7 @@ export const consultarFaturamentoMensal = tool({
     competenciaFim: z.string().regex(/^\d{4}-\d{2}$/),
   }),
   execute: async ({ companyId, competenciaInicio, competenciaFim }) => {
-    const supabase = await createClient();
+    const supabase = await clienteDoContexto();
     const inicio = `${competenciaInicio}-01`;
     const fim = new Date(`${competenciaFim}-01T00:00:00Z`);
     fim.setUTCMonth(fim.getUTCMonth() + 1);
@@ -148,7 +151,7 @@ export const consultarNotasComErro = tool({
     competenciaFim: z.string().regex(/^\d{4}-\d{2}$/).optional(),
   }),
   execute: async ({ companyId, competenciaInicio, competenciaFim }) => {
-    const supabase = await createClient();
+    const supabase = await clienteDoContexto();
     let query = supabase
       .from("nfse_errors")
       .select("id, user_message, created_at, companies(legal_name, trade_name, codigo_cliente)")
@@ -173,7 +176,7 @@ export const consultarFolhaMensal = tool({
     competencia: z.string().regex(/^\d{4}-\d{2}$/),
   }),
   execute: async ({ companyId, competencia }) => {
-    const supabase = await createClient();
+    const supabase = await clienteDoContexto();
     const { data } = await supabase
       .from("folha_mensal")
       .select("valor")
@@ -190,7 +193,7 @@ export const consultarCertificados = tool({
     status: z.enum(["vencendo_45d", "vencido", "todos"]).default("todos"),
   }),
   execute: async ({ status }) => {
-    const supabase = await createClient();
+    const supabase = await clienteDoContexto();
     const { data } = await supabase
       .from("companies")
       .select("id, legal_name, trade_name, codigo_cliente, certificates(expires_at)")
@@ -229,7 +232,7 @@ export const consultarLegalizacaoPendencias = tool({
     "Pendências de documentação de legalização (Alvará, CNES, Certidão, Vigilância Sanitária, etc.) — tipos aplicáveis sem documento cadastrado ou com documento vencido. Opcionalmente filtrado por uma empresa.",
   inputSchema: z.object({ companyId: z.string().optional() }),
   execute: async ({ companyId }) => {
-    const supabase = await createClient();
+    const supabase = await clienteDoContexto();
     let empresasQuery = supabase
       .from("companies")
       .select("id, legal_name, trade_name, codigo_cliente, legalizacao_documentos(tipo_id, data_vencimento)")
@@ -274,7 +277,7 @@ export const consultarExtratosPendentes = tool({
   description: "Contas bancárias que ainda não entregaram o extrato de uma competência.",
   inputSchema: z.object({ competencia: z.string().regex(/^\d{4}-\d{2}$/) }),
   execute: async ({ competencia }) => {
-    const supabase = await createClient();
+    const supabase = await clienteDoContexto();
     const { data } = await supabase
       .from("extrato_contas_bancarias")
       .select("id, banco, agencia, conta, companies(legal_name, trade_name, codigo_cliente), extratos_mensais(competencia, entregue)")
@@ -309,7 +312,7 @@ export const consultarSocietario = tool({
   description: "Sócios de uma empresa (PF ou PJ) com percentual de participação, e quantos documentos societários/de sócio estão cadastrados.",
   inputSchema: z.object({ companyId: z.string() }),
   execute: async ({ companyId }) => {
-    const supabase = await createClient();
+    const supabase = await clienteDoContexto();
     const [{ data: socios }, { data: documentos }] = await Promise.all([
       supabase
         .from("socios")
@@ -328,7 +331,7 @@ export const listarEmpresas = tool({
     cidade: z.string().optional(),
   }),
   execute: async ({ regimeTributario, cidade }) => {
-    const supabase = await createClient();
+    const supabase = await clienteDoContexto();
     let query = supabase
       .from("companies")
       .select("id, legal_name, trade_name, codigo_cliente, tax_regime, municipality_name, state");
@@ -346,7 +349,7 @@ export const listarDocumentosDaEmpresa = tool({
     "Lista todos os documentos já cadastrados de uma empresa (legalização, societário, sócios, extratos bancários) — use antes de lerConteudoDocumento pra descobrir o documentoId e o módulo certos.",
   inputSchema: z.object({ companyId: z.string() }),
   execute: async ({ companyId }) => {
-    const supabase = await createClient();
+    const supabase = await clienteDoContexto();
     const [{ data: legalizacao }, { data: societario }, { data: socios }, { data: extratos }] = await Promise.all([
       supabase
         .from("legalizacao_documentos")
@@ -427,7 +430,7 @@ const lerConteudoDocumentoConfig: Tool<LerConteudoDocumentoInput, LerConteudoDoc
     documentoId: z.string(),
   }),
   execute: async ({ modulo, documentoId }) => {
-    const supabase = await createClient();
+    const supabase = await clienteDoContexto();
     const tabela = TABELA_POR_MODULO[modulo];
     const { data: documento } = await supabase
       .from(tabela)
