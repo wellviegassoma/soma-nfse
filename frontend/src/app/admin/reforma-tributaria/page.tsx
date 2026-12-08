@@ -500,12 +500,16 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                       </span>
                     ) : l.b.analise?.entrada
                       ? "dados da análise salva"
+                      : l.b.pessoaFisica && l.b.analise?.livroCaixa.tem
+                        ? l.b.entradaSistema.receitaAnual > 0
+                          ? "notas + recibos (carnê-leão)"
+                          : "recibos (carnê-leão)"
                       : l.b.receitaEstimada
                         ? `receita projetada de ${l.b.mesesReceita} mês(es)`
                         : "12 meses de receita"}
                     {l.b.folhaInformada || l.b.analise?.entrada ? "" : " · sem folha"}
                     {l.b.entrada.reducaoCbsIbs > 0 ? ` · redução CBS/IBS ${formatarPercentual(l.b.entrada.reducaoCbsIbs, 0)}` : ""}
-                    {l.b.analise?.livroCaixa.tem ? " · com livro caixa" : ""}
+                    {l.b.analise?.livroCaixa.tem && !l.b.pessoaFisica ? " · com livro caixa" : ""}
                   </div>
                 </td>
                 <td className="px-4 py-3 text-foreground/70">
@@ -513,7 +517,7 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                 </td>
                 <td className="px-4 py-3 text-right tabular-nums">
                   {formatarMoeda(l.receitaExibida)}
-                  {(l.b.entrada.receitaLivroCaixaAnual ?? 0) > 0 && (
+                  {!l.b.pessoaFisica && (l.b.entrada.receitaLivroCaixaAnual ?? 0) > 0 && (
                     <div className="text-xs text-foreground/50">
                       PJ + livro caixa {formatarMoeda(l.b.entrada.receitaLivroCaixaAnual ?? 0)}
                     </div>
