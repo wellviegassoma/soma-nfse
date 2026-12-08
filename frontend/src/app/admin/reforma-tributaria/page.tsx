@@ -498,16 +498,16 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                       <span className="font-medium text-warning">
                         sem receita no sistema — informe no simulador e salve
                       </span>
-                    ) : l.b.analise?.entrada
-                      ? "dados da análise salva"
-                      : l.b.pessoaFisica && l.b.analise?.livroCaixa.tem
-                        ? l.b.entradaSistema.receitaAnual > 0
-                          ? "notas + recibos (carnê-leão)"
-                          : "recibos (carnê-leão)"
+                    ) : l.b.pessoaFisica && l.b.analise?.livroCaixa.tem
+                      ? l.b.entradaSistema.receitaAnual > 0
+                        ? "notas + recibos (carnê-leão)"
+                        : "recibos (carnê-leão)"
+                      : l.b.analise?.entrada
+                        ? "dados da análise salva"
                       : l.b.receitaEstimada
                         ? `receita projetada de ${l.b.mesesReceita} mês(es)`
                         : "12 meses de receita"}
-                    {l.b.folhaInformada || l.b.analise?.entrada ? "" : " · sem folha"}
+                    {l.b.pessoaFisica || l.b.folhaInformada || l.b.analise?.entrada ? "" : " · sem folha"}
                     {l.b.entrada.reducaoCbsIbs > 0 ? ` · redução CBS/IBS ${formatarPercentual(l.b.entrada.reducaoCbsIbs, 0)}` : ""}
                     {l.b.analise?.livroCaixa.tem && !l.b.pessoaFisica ? " · com livro caixa" : ""}
                   </div>
