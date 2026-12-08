@@ -6,7 +6,7 @@ import { NOMES_CCLASSTRIB } from "@/lib/ibscbs-correlacao";
 import { TAX_REGIME_LABELS } from "@/lib/types";
 import { competenciasRbt12 } from "@/lib/faturamento";
 import { mesCorrenteBrasilia } from "@/lib/competencia";
-import { entradaPessoaFisica } from "@/lib/reforma-tributaria/analise";
+import { entradaPessoaFisica, entradaPessoaFisicaNotas } from "@/lib/reforma-tributaria/analise";
 import { montarComunicado, textoComunicado } from "@/lib/reforma-tributaria/comunicado";
 import { SimuladorEmpresa } from "./SimuladorEmpresa";
 import { SimuladorPessoaFisica } from "./SimuladorPessoaFisica";
@@ -74,8 +74,9 @@ export default async function SimuladorEmpresaPage(props: PageProps<"/admin/refo
       {base.pessoaFisica ? (
         <SimuladorPessoaFisica
           companyId={base.id}
-          inicial={entradaPessoaFisica(base.entradaSistema, base.analise)}
-          sistema={entradaPessoaFisica(base.entradaSistema, null)}
+          inicial={entradaPessoaFisicaNotas(base.entradaSistema, base.analise)}
+          sistema={entradaPessoaFisicaNotas(base.entradaSistema, null)}
+          mesesRecibos={[...competenciasRbt12(mesCorrenteBrasilia())].reverse()}
           analise={base.analise}
           textoCliente={textoCliente}
         />

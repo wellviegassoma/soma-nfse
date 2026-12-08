@@ -119,7 +119,10 @@ export const CAMPOS_ENTRADA_SALVOS = [
 
 // Entrada do simulador pessoa física × PJ: o que foi salvo na análise (pf),
 // senão o que o sistema sabe (receita das notas no CPF, redução do serviço).
-export function entradaPessoaFisica(sistema: EntradaSimulacao, analise: AnaliseReforma | null): EntradaPessoaFisica {
+// Aqui receitaAnual é só a das NOTAS (NFS-e) — os recibos (Receita Saúde /
+// carnê-leão) ficam no livro caixa da análise e são somados em
+// entradaPessoaFisica. O simulador edita as duas partes separadas.
+export function entradaPessoaFisicaNotas(sistema: EntradaSimulacao, analise: AnaliseReforma | null): EntradaPessoaFisica {
   const pf = analise?.entrada?.pf ?? {};
   return {
     ...ENTRADA_PF_PADRAO,
@@ -128,6 +131,13 @@ export function entradaPessoaFisica(sistema: EntradaSimulacao, analise: AnaliseR
     sujeitoFatorR: true, // profissional da saúde / regulamentado: em regra sujeito ao Fator R
     ...Object.fromEntries(Object.entries(pf).filter(([, v]) => v !== undefined && v !== null)),
   };
+}
+
+/** Entrada PF completa: receita = notas + recibos do livro caixa (média dos meses × 12). */
+export function entradaPessoaFisica(sistema: EntradaSimulacao, analise: AnaliseReforma | null): EntradaPessoaFisica {
+  const e = entradaPessoaFisicaNotas(sistema, analise);
+  const recibos = analise ? receitaLivroCaixaAnual(analise.livroCaixa).anual : 0;
+  return recibos > 0 ? { ...e, receitaAnual: e.receitaAnual + recibos } : e;
 }
 
 export function aplicarAnalise(sistema: EntradaSimulacao, analise: AnaliseReforma | null): EntradaSimulacao {

@@ -7,7 +7,7 @@ import { Select } from "@/components/ui/Select";
 import { Field } from "@/components/ui/Field";
 import { cn } from "@/lib/cn";
 import { formatarMoeda, formatarPercentual } from "@/lib/formatters";
-import type { AnaliseReforma } from "@/lib/reforma-tributaria/analise";
+import { receitaLivroCaixaAnual, type AnaliseReforma, type LivroCaixa } from "@/lib/reforma-tributaria/analise";
 import { ALIQUOTAS_REFERENCIA, ANOS_SIMULACAO, OPCOES_REDUCAO, type AnoSimulacao } from "@/lib/reforma-tributaria/parametros";
 import {
   DEDUCAO_DEPENDENTE_MENSAL,
@@ -39,15 +39,25 @@ export function SimuladorPessoaFisica({
   sistema,
   analise,
   textoCliente,
+  mesesRecibos,
 }: {
   companyId: string;
+  /** receitaAnual = só as notas (NFS-e); os recibos vêm do livro caixa. */
   inicial: EntradaPessoaFisica;
   sistema: EntradaPessoaFisica;
   analise: AnaliseReforma | null;
   textoCliente: string | null;
+  mesesRecibos: string[]; // "YYYY-MM", mais antigo primeiro
 }) {
-  const [e, setE] = useState<EntradaPessoaFisica>(inicial);
+  const [notas, setE] = useState<EntradaPessoaFisica>(inicial);
   const [ano, setAno] = useState<AnoSimulacao>(2027);
+  // Recibos (Receita Saúde / carnê-leão): guardados no livro caixa da análise.
+  const [recibos, setRecibos] = useState<LivroCaixa>(
+    analise?.livroCaixa ?? { tem: false, mediaMensal: null, meses: {} },
+  );
+  const lc = receitaLivroCaixaAnual({ ...recibos, tem: true });
+  // O que a simulação usa: receita = notas + recibos.
+  const e = useMemo(() => ({ ...notas, receitaAnual: notas.receitaAnual + lc.anual }), [notas, lc.anual]);
 
   const porAno = useMemo(() => ANOS_SIMULACAO.map((a) => ({ ano: a, opcoes: simularPessoaFisica(e, a) })), [e]);
   const opcoes = porAno.find((p) => p.ano === ano)!.opcoes;
@@ -58,7 +68,7 @@ export function SimuladorPessoaFisica({
   const melhorPj: RegimeSimulado | null = melhor && melhor.id !== "PF" ? melhor.id : null;
 
   const dinheiro = (campo: CampoDinheiro) => ({
-    value: Math.round(e[campo] * 100) / 100,
+    value: Math.round(notas[campo] * 100) / 100,
     onChange: (ev: React.ChangeEvent<HTMLInputElement>) =>
       setE((s) => ({ ...s, [campo]: Math.max(0, Number(ev.target.value) || 0) })),
   });
@@ -78,7 +88,7 @@ export function SimuladorPessoaFisica({
           </button>
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          <Field label="Receita anual no CPF (R$)" htmlFor="pf-receita" hint={`Média de ${moeda(e.receitaAnual / 12)}/mês`}>
+          <Field label="Receita de notas NFS-e (R$/ano)" htmlFor="pf-receita" hint={`Total com recibos: ${moeda(e.receitaAnual)}/ano`}>
             <Input id="pf-receita" type="number" step="1000" {...dinheiro("receitaAnual")} />
           </Field>
           <Field label="Despesas do livro caixa (R$/ano)" htmlFor="pf-desp" hint="Aluguel do consultório, secretária, material…">
@@ -135,6 +145,8 @@ export function SimuladorPessoaFisica({
         </div>
       </Card>
 
+      <PainelRecibos recibos={recibos} setRecibos={setRecibos} meses={mesesRecibos} lc={lc} receitaNotas={notas.receitaAnual} />
+
       <div className="flex flex-wrap gap-1 border-b border-border">
         {ANOS_SIMULACAO.map((a) => (
           <button
@@ -157,7 +169,7 @@ export function SimuladorPessoaFisica({
 
       {e.receitaAnual <= 0 ? (
         <Card className="p-6 text-sm text-foreground/60">
-          Informe a receita anual no CPF acima para simular. Nenhuma nota desse CPF entrou no sistema.
+          Informe a receita acima (notas ou recibos mês a mês) para simular. Nenhuma nota desse CPF entrou no sistema.
         </Card>
       ) : (
         <>
@@ -252,16 +264,80 @@ export function SimuladorPessoaFisica({
         mudancaSugerida={melhorPj}
         rotuloMelhor={melhor ? NOME_OPCAO[melhor.id] : null}
         montarDados={() => ({
-          temLivroCaixa: false,
-          livroCaixaMediaMensal: null,
-          livroCaixaMeses: {},
-          entrada: { pf: { ...e } },
+          temLivroCaixa: Object.keys(recibos.meses).length > 0 || (recibos.mediaMensal ?? 0) > 0,
+          livroCaixaMediaMensal: recibos.mediaMensal,
+          livroCaixaMeses: recibos.meses,
+          entrada: { pf: { ...notas } },
         })}
       />
 
       <ParametrosPF />
       <ChecklistPF />
     </div>
+  );
+}
+
+function rotuloMes(m: string) {
+  const [a, mm] = m.split("-");
+  return `${mm}/${a}`;
+}
+
+// Faturamento por recibo (Receita Saúde / carnê-leão), mês a mês — somado à
+// receita das notas. Meses em branco: projeta pela média dos informados.
+function PainelRecibos({
+  recibos,
+  setRecibos,
+  meses,
+  lc,
+  receitaNotas,
+}: {
+  recibos: LivroCaixa;
+  setRecibos: React.Dispatch<React.SetStateAction<LivroCaixa>>;
+  meses: string[];
+  lc: ReturnType<typeof receitaLivroCaixaAnual>;
+  receitaNotas: number;
+}) {
+  // Meses já gravados fora da janela de 12 meses também aparecem (ex.: import).
+  const todos = [...new Set([...meses, ...Object.keys(recibos.meses)])].sort();
+  const origem =
+    lc.origem === "nenhum"
+      ? "nada informado"
+      : lc.mesesInformados > 0
+        ? `${lc.mesesInformados} mês(es) informados, projetado para 12`
+        : "média mensal × 12";
+  return (
+    <Card className="p-6">
+      <h2 className="text-sm font-semibold text-foreground">Faturamento por recibo (Receita Saúde / carnê-leão)</h2>
+      <p className="mt-1 text-xs text-foreground/55">
+        Somado à receita das notas. Preencha os meses que tiver — os demais são projetados pela média.
+      </p>
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+        {todos.map((m) => (
+          <Field key={m} label={rotuloMes(m)} htmlFor={`rec-${m}`}>
+            <Input
+              id={`rec-${m}`}
+              type="number"
+              step="100"
+              min={0}
+              value={recibos.meses[m] ?? ""}
+              onChange={(ev) =>
+                setRecibos((s) => {
+                  const novos = { ...s.meses };
+                  const v = Number(ev.target.value);
+                  if (ev.target.value === "" || !(v > 0)) delete novos[m];
+                  else novos[m] = v;
+                  return { ...s, tem: Object.keys(novos).length > 0, meses: novos };
+                })
+              }
+            />
+          </Field>
+        ))}
+      </div>
+      <div className="mt-4 rounded-lg bg-brand-soft px-4 py-3 text-sm text-foreground">
+        Recibos: <strong>{formatarMoeda(lc.anual)}/ano</strong> ({origem}) · notas {formatarMoeda(receitaNotas)} ·{" "}
+        <strong>receita simulada {formatarMoeda(receitaNotas + lc.anual)}</strong>
+      </div>
+    </Card>
   );
 }
 
