@@ -75,6 +75,31 @@ export function dividirTexto(texto: string, limite = LIMITE_TEXTO): string[] {
   return partes;
 }
 
+const LIMITE_MIDIA = 16 * 1024 * 1024; // áudio do WhatsApp vai até 16 MB
+
+/**
+ * Baixa uma mídia recebida (áudio etc.). Dois passos da Cloud API:
+ * GET /{media-id} devolve uma URL temporária (~5 min), que também exige o token.
+ */
+export async function baixarMidia(mediaId: string): Promise<{ dados: Buffer; mime: string }> {
+  const token = process.env.WHATSAPP_ASSISTENTE_TOKEN;
+  if (!token) throw new Error("WHATSAPP_ASSISTENTE_TOKEN não configurado.");
+  const versao = process.env.WHATSAPP_GRAPH_VERSION || VERSAO_PADRAO;
+  const auth = { Authorization: `Bearer ${token}` };
+
+  const info = await fetch(`https://graph.facebook.com/${versao}/${encodeURIComponent(mediaId)}`, { headers: auth });
+  if (!info.ok) throw new Error(`Meta (mídia) respondeu ${info.status}: ${(await info.text().catch(() => "")).slice(0, 300)}`);
+  const { url, mime_type, file_size } = (await info.json()) as { url?: string; mime_type?: string; file_size?: number };
+  if (!url) throw new Error("Meta não devolveu a URL da mídia.");
+  if (file_size && file_size > LIMITE_MIDIA) throw new Error(`Mídia grande demais (${file_size} bytes).`);
+
+  const arquivo = await fetch(url, { headers: auth });
+  if (!arquivo.ok) throw new Error(`Download da mídia falhou: ${arquivo.status}`);
+  const dados = Buffer.from(await arquivo.arrayBuffer());
+  if (dados.length > LIMITE_MIDIA) throw new Error(`Mídia grande demais (${dados.length} bytes).`);
+  return { dados, mime: mime_type || "audio/ogg" };
+}
+
 export async function enviarTexto(para: string, texto: string) {
   for (const parte of dividirTexto(texto)) {
     await postarMeta({ to: para, type: "text", text: { body: parte, preview_url: false } });

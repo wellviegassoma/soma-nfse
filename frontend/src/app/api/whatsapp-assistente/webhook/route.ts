@@ -22,7 +22,13 @@ export async function GET(request: Request) {
   return new Response("forbidden", { status: 403 });
 }
 
-type MensagemMeta = { id?: string; from?: string; type?: string; text?: { body?: string } };
+type MensagemMeta = {
+  id?: string;
+  from?: string;
+  type?: string;
+  text?: { body?: string };
+  audio?: { id?: string; mime_type?: string; voice?: boolean };
+};
 type StatusMeta = { status?: string; recipient_id?: string; errors?: { code?: number; title?: string; message?: string }[] };
 type CorpoMeta = {
   object?: string;
@@ -57,7 +63,13 @@ export async function POST(request: Request) {
       }
       for (const m of mudanca.value?.messages ?? []) {
         if (!m.id || !m.from || !m.type) continue;
-        mensagens.push({ wamid: m.id, de: m.from, tipo: m.type, texto: m.text?.body ?? null });
+        mensagens.push({
+          wamid: m.id,
+          de: m.from,
+          tipo: m.type,
+          texto: m.text?.body ?? null,
+          audioId: m.type === "audio" ? (m.audio?.id ?? null) : null,
+        });
       }
     }
   }

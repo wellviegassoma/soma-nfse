@@ -8,7 +8,8 @@ import { comDb } from "@/lib/ai/db-contexto";
 import { ferramentasSerena } from "@/lib/serena-chat";
 import { ferramentasNewton } from "@/lib/newton-chat";
 import { mesAnteriorBrasilia } from "@/lib/competencia";
-import { enviarTexto, marcarLidaDigitando } from "./meta";
+import { baixarMidia, enviarTexto, marcarLidaDigitando } from "./meta";
+import { transcreverAudio, transcricaoAtiva } from "./transcrever";
 
 // Assistente da SOMA no WhatsApp — Fase 1: SÓ CONSULTA (docs/assistente-whatsapp.md).
 // Nenhuma ferramenta daqui muda dado, transmite declaração, gera guia ou fala
@@ -136,6 +137,10 @@ Formato (é WhatsApp, no celular):
 - Negrito é *assim* (um asterisco). Nada de #títulos, tabelas ou [links](...): escreva o endereço puro.
 - Listas com "• " ou números. Se a lista for longa, mostre os principais e diga quantos faltam.
 
+Mensagens de voz:
+- Mensagem marcada "[mensagem de voz, transcrita automaticamente]" veio de áudio. A transcrição pode errar nomes de empresa, números, CNPJ e valores: se algo parecer estranho ou não bater com o sistema, diga o que entendeu e pergunte antes de seguir.
+- A pessoa já vê a transcrição antes da sua resposta: não repita o áudio.
+
 Histórico da conversa:
 - Suas respostas anteriores já foram montadas com consulta real ao sistema na hora (a nota interna entre colchetes no fim delas diz quais ferramentas foram usadas). Os dados das consultas não ficam no histórico, mas as respostas valem.
 - Não revise, não reconfira e não "corrija" respostas anteriores por conta própria. Só consulte de novo se a pessoa pedir, duvidar ou fizer uma pergunta nova.
@@ -158,7 +163,31 @@ async function registrarAuditoria(db: SupabaseClient, profileId: string, convers
   }
 }
 
-export type MensagemRecebida = { wamid: string; de: string; tipo: string; texto: string | null };
+export type MensagemRecebida = { wamid: string; de: string; tipo: string; texto: string | null; audioId?: string | null };
+
+const LIMITE_ECO = 400;
+
+/** Áudio → texto. Devolve null (e avisa a pessoa) quando não deu para transcrever. */
+async function textoDoAudio(m: MensagemRecebida): Promise<string | null> {
+  if (!transcricaoAtiva()) {
+    await enviarTexto(m.de, "Ainda não estou ouvindo áudio por aqui. Manda por escrito, por favor.");
+    return null;
+  }
+  try {
+    if (!m.audioId) throw new Error("áudio sem id");
+    const { dados, mime } = await baixarMidia(m.audioId);
+    const texto = await transcreverAudio(dados, mime);
+    if (!texto) {
+      await enviarTexto(m.de, "Não consegui entender o áudio. Pode mandar de novo ou escrever?");
+      return null;
+    }
+    return texto;
+  } catch (e) {
+    console.error("[assistente-whatsapp] transcrição:", e instanceof Error ? e.message : e);
+    await enviarTexto(m.de, "Não consegui ouvir esse áudio agora. Pode mandar por escrito?");
+    return null;
+  }
+}
 
 export async function responderMensagem(m: MensagemRecebida): Promise<string> {
   const db = createAdminClient();
@@ -173,13 +202,22 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
 
   await marcarLidaDigitando(m.wamid);
 
-  if (m.tipo !== "text" || !m.texto?.trim()) {
-    await enviarTexto(m.de, "Por enquanto eu só leio mensagem de texto. Áudio, foto e documento chegam numa próxima fase.");
+  let texto: string;
+  let veioDeAudio = false;
+  if (m.tipo === "audio") {
+    const transcrito = await textoDoAudio(m);
+    if (!transcrito) return "audio_nao_transcrito";
+    texto = transcrito;
+    veioDeAudio = true;
+  } else if (m.tipo === "text" && m.texto?.trim()) {
+    texto = m.texto.trim();
+  } else {
+    await enviarTexto(m.de, "Por enquanto eu leio texto e ouço áudio. Foto e documento chegam numa próxima fase.");
     return "tipo_nao_suportado";
   }
 
-  const texto = m.texto.trim();
-  const pedeNova = /^\/?nova( conversa)?$/i.test(texto);
+  // Áudio transcrito chega com pontuação ("Nova conversa.").
+  const pedeNova = /^\/?nova( conversa)?$/i.test(texto.replace(/[.!?…\s]+$/, ""));
   const conversaId = await conversaAtual(db, autorizado.profileId, pedeNova);
   if (pedeNova) {
     await db.from("chat_ia_mensagens").insert({ conversa_id: conversaId, role: "user", content: texto, tool_calls: { canal: "whatsapp", wamid: m.wamid } });
@@ -198,14 +236,18 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
     conversa_id: conversaId,
     role: "user",
     content: texto.slice(0, 8000),
-    tool_calls: { canal: "whatsapp", wamid: m.wamid },
+    tool_calls: { canal: "whatsapp", wamid: m.wamid, ...(veioDeAudio ? { audio: true } : {}) },
   });
+  const marcaAudio = (t: string) => `[mensagem de voz, transcrita automaticamente]\n${t}`;
 
   const historico: ModelMessage[] = (anteriores ?? [])
     .reverse()
     .filter((r) => r.content && !/^\/?nova( conversa)?$/i.test(String(r.content)))
     .map((r) => {
-      if (r.role !== "assistant") return { role: "user", content: String(r.content) } as ModelMessage;
+      if (r.role !== "assistant") {
+        const foiAudio = Boolean((r.tool_calls as { audio?: boolean } | null)?.audio);
+        return { role: "user", content: foiAudio ? marcaAudio(String(r.content)) : String(r.content) } as ModelMessage;
+      }
       // O histórico guarda só o texto, não o retorno das ferramentas. Sem esta
       // nota o modelo achava que a resposta antiga não tinha base e se
       // "corrigia" à toa num simples "oi" (05/12/2026).
@@ -226,7 +268,7 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
       generateText({
         model: anthropic(process.env.WHATSAPP_ASSISTENTE_MODELO || "claude-sonnet-5-5"),
         system: sistema(autorizado.nome, competencia),
-        messages: [...historico, { role: "user", content: texto }],
+        messages: [...historico, { role: "user", content: veioDeAudio ? marcaAudio(texto) : texto }],
         tools: ferramentas(db, autorizado.profileId, competencia),
         stopWhen: stepCountIs(10),
       }),
@@ -247,6 +289,10 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
   await db.from("chat_ia_conversas").update({ updated_at: new Date().toISOString() }).eq("id", conversaId);
   await registrarAuditoria(db, autorizado.profileId, conversaId, texto, usadas);
 
-  await enviarTexto(m.de, resposta);
-  return "respondida";
+  // Áudio: mostra antes o que foi entendido, para a pessoa conferir.
+  const eco = veioDeAudio
+    ? `🎤 _"${texto.length > LIMITE_ECO ? texto.slice(0, LIMITE_ECO).trimEnd() + "…" : texto}"_\n\n`
+    : "";
+  await enviarTexto(m.de, eco + resposta);
+  return veioDeAudio ? "respondida_audio" : "respondida";
 }
