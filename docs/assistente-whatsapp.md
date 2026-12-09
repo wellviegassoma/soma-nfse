@@ -104,6 +104,16 @@ Regra da Meta que importa: o assistente só pode responder livremente até 24 h 
 mensagem da pessoa. Na fase 1 sempre é a pessoa que puxa a conversa, então não afeta. Na fase 3
 (avisos espontâneos) entra o modelo de mensagem aprovado.
 
+### Número definitivo (09/12/2026)
+O número de teste americano não entrega no Brasil (erro 130497, "restrita para enviar mensagens a
+usuários neste país"); preencher os dados do portfólio não resolveu. Trocado pelo chip
+**+55 24 99279-0477**: conta do WhatsApp nova "SOMA Contabilidade Integrada" (id 3558478504541929),
+phone number id **1430085266862671**. "Assinar webhooks" ligado na conta; usuário do sistema
+`assistente-soma` com acesso total à conta (o token antigo serviu). Na Vercel só mudou
+`WHATSAPP_ASSISTENTE_PHONE_NUMBER_ID`. Pegadinha: a Meta recusa o número enquanto ele estiver em
+qualquer app do WhatsApp (chip reciclado vem com a conta do dono anterior) — apagar a conta no app e
+esperar alguns minutos.
+
 ## Trocar pelo número definitivo
 
 1. Contratar o número (fixo virtual com DDD 24 ou eSIM) e mantê-lo ativo enquanto o assistente existir.
