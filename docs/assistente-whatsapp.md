@@ -17,7 +17,12 @@ quando o assistente estiver aprovado.
 | 3 | Os agentes avisam por aqui: resumo do fechamento às 8h, intimação nova, nota errada (precisa de modelo de mensagem aprovado pela Meta) | A fazer |
 | 4 | Ações que saem do escritório (transmitir, emitir/cancelar nota, falar com cliente): confirmação + aprovação dentro do sistema | Só depois de semanas de uso |
 
-Áudio, foto e documento: ainda não (fase 1 responde "só leio texto").
+Áudio (09/12/2026): baixado da Cloud API (`baixarMidia` em `meta.ts`) e transcrito em
+`transcrever.ts` por um serviço com a rota `/audio/transcriptions` (o Claude não recebe áudio).
+Padrão: Groq, modelo `whisper-large-v3-turbo`; para OpenAI, trocar `WHATSAPP_TRANSCRICAO_URL` e
+`WHATSAPP_TRANSCRICAO_MODELO`. Sem `WHATSAPP_TRANSCRICAO_API_KEY` o assistente pede para escrever.
+A resposta começa com "🎤 _"o que foi entendido"_" para a pessoa conferir; a pergunta fica
+gravada com `tool_calls.audio = true`. Foto e documento: ainda não.
 
 ## Como funciona
 
