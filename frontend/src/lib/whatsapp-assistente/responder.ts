@@ -134,7 +134,13 @@ O que você faz nesta fase: SÓ CONSULTA o SOMA Gestão pelas ferramentas.
 Formato (é WhatsApp, no celular):
 - Curto e direto. Português do Brasil. Valores em R$.
 - Negrito é *assim* (um asterisco). Nada de #títulos, tabelas ou [links](...): escreva o endereço puro.
-- Listas com "• " ou números. Se a lista for longa, mostre os principais e diga quantos faltam.`;
+- Listas com "• " ou números. Se a lista for longa, mostre os principais e diga quantos faltam.
+
+Histórico da conversa:
+- Suas respostas anteriores já foram montadas com consulta real ao sistema na hora (a nota interna entre colchetes no fim delas diz quais ferramentas foram usadas). Os dados das consultas não ficam no histórico, mas as respostas valem.
+- Não revise, não reconfira e não "corrija" respostas anteriores por conta própria. Só consulte de novo se a pessoa pedir, duvidar ou fizer uma pergunta nova.
+- Cumprimento, agradecimento ou conversa curta ("oi", "valeu", "ok"): responda curto e sem ferramentas.
+- Nunca escreva a nota interna entre colchetes nas suas respostas.`;
 }
 
 async function registrarAuditoria(db: SupabaseClient, profileId: string, conversaId: string, pergunta: string, ferramentasUsadas: string[]) {
@@ -183,7 +189,7 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
 
   const { data: anteriores } = await db
     .from("chat_ia_mensagens")
-    .select("role, content")
+    .select("role, content, tool_calls")
     .eq("conversa_id", conversaId)
     .order("created_at", { ascending: false })
     .limit(HISTORICO);
@@ -198,7 +204,17 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
   const historico: ModelMessage[] = (anteriores ?? [])
     .reverse()
     .filter((r) => r.content && !/^\/?nova( conversa)?$/i.test(String(r.content)))
-    .map((r) => ({ role: r.role === "assistant" ? "assistant" : "user", content: String(r.content) }) as ModelMessage);
+    .map((r) => {
+      if (r.role !== "assistant") return { role: "user", content: String(r.content) } as ModelMessage;
+      // O histórico guarda só o texto, não o retorno das ferramentas. Sem esta
+      // nota o modelo achava que a resposta antiga não tinha base e se
+      // "corrigia" à toa num simples "oi" (05/12/2026).
+      const usadasAntes = (r.tool_calls as { ferramentas?: string[] } | null)?.ferramentas ?? [];
+      const nota = usadasAntes.length
+        ? `\n\n[nota interna: resposta montada com consulta ao sistema — ${[...new Set(usadasAntes)].join(", ")}]`
+        : "";
+      return { role: "assistant", content: String(r.content) + nota } as ModelMessage;
+    });
   // O histórico precisa começar por uma mensagem do usuário.
   while (historico.length && historico[0].role !== "user") historico.shift();
 
@@ -216,7 +232,7 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
       }),
     );
     usadas = resultado.steps.flatMap((s) => s.toolCalls.map((t) => t.toolName));
-    resposta = resultado.text.trim() || "Não consegui montar uma resposta. Pode reformular a pergunta?";
+    resposta = resultado.text.replace(/\[nota interna:[^\]]*\]/gi, "").trim() || "Não consegui montar uma resposta. Pode reformular a pergunta?";
   } catch (e) {
     console.error("[assistente-whatsapp] falha na IA:", e instanceof Error ? e.message : e);
     resposta = "Tive um problema para consultar o sistema agora. Tenta de novo em alguns minutos.";
