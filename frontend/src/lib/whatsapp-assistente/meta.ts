@@ -100,6 +100,33 @@ export async function baixarMidia(mediaId: string): Promise<{ dados: Buffer; mim
   return { dados, mime: mime_type || "audio/ogg" };
 }
 
+/** Sobe um arquivo para a Meta e manda como documento (PDF da nota). */
+export async function enviarDocumento(para: string, arquivo: { dados: Buffer; mime: string; nome: string }, legenda?: string) {
+  const token = process.env.WHATSAPP_ASSISTENTE_TOKEN;
+  const id = process.env.WHATSAPP_ASSISTENTE_PHONE_NUMBER_ID;
+  if (!token || !id) throw new Error("WhatsApp do assistente não configurado.");
+  const versao = process.env.WHATSAPP_GRAPH_VERSION || VERSAO_PADRAO;
+
+  const form = new FormData();
+  form.append("messaging_product", "whatsapp");
+  form.append("type", arquivo.mime);
+  form.append("file", new Blob([new Uint8Array(arquivo.dados)], { type: arquivo.mime }), arquivo.nome);
+  const up = await fetch(`https://graph.facebook.com/${versao}/${id}/media`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  if (!up.ok) throw new Error(`Meta (upload) respondeu ${up.status}: ${(await up.text().catch(() => "")).slice(0, 300)}`);
+  const { id: mediaId } = (await up.json()) as { id?: string };
+  if (!mediaId) throw new Error("Meta não devolveu o id do arquivo.");
+
+  await postarMeta({
+    to: para,
+    type: "document",
+    document: { id: mediaId, filename: arquivo.nome, ...(legenda ? { caption: legenda.slice(0, 1000) } : {}) },
+  });
+}
+
 export async function enviarTexto(para: string, texto: string) {
   for (const parte of dividirTexto(texto)) {
     await postarMeta({ to: para, type: "text", text: { body: parte, preview_url: false } });

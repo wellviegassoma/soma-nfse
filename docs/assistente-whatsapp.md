@@ -14,6 +14,7 @@ quando o assistente estiver aprovado.
 |---|---|---|
 | 1 | **Só consulta**: carteiras do Simples (Serena) e do Presumido (Newton), faturamento, erros de emissão, certificados, legalização, extratos, societário, documentos | **Feita (05/12)** |
 | 2 | Ações internas com confirmação "sim" na conversa: criar tarefa, gerar DAS, rodar conferência da Serena/Newton | A fazer |
+| 2a | **Emitir nota**: rascunho pelo fluxo de pedidos de nota + "emitir" na conversa (adiantado da fase 4 a pedido do Wellington) | **Feita (09/12)** |
 | 3 | Os agentes avisam por aqui: resumo do fechamento às 8h, intimação nova, nota errada (precisa de modelo de mensagem aprovado pela Meta) | A fazer |
 | 4 | Ações que saem do escritório (transmitir, emitir/cancelar nota, falar com cliente): confirmação + aprovação dentro do sistema | Só depois de semanas de uso |
 
@@ -23,6 +24,35 @@ Padrão: Groq, modelo `whisper-large-v3-turbo`; para OpenAI, trocar `WHATSAPP_TR
 `WHATSAPP_TRANSCRICAO_MODELO`. Sem `WHATSAPP_TRANSCRICAO_API_KEY` o assistente pede para escrever.
 A resposta começa com "🎤 _"o que foi entendido"_" para a pessoa conferir; a pergunta fica
 gravada com `tool_calls.audio = true`. Foto e documento: ainda não.
+
+## Emitir nota pela conversa (09/12/2026)
+
+Decidido com o Wellington: dá para emitir pelo WhatsApp, não só pelo painel.
+
+1. A pessoa pede ("emite uma nota da Clínica X para o Y, R$ 3.500, consulta de novembro"),
+   por texto ou áudio. O assistente acha a empresa prestadora (`buscarEmpresa`) e chama
+   `pedirNota` (`lib/whatsapp-assistente/nota.ts`).
+2. `pedirNota` cria um pedido no **mesmo fluxo do `#nota` do Digisac** (`pedidos_nota`, origem
+   `WHATSAPP_ASSISTENTE`, empresa_fonte `ASSISTENTE`): mesma IA (`extrairPedido`), mesmos alertas,
+   e o pedido aparece em `/admin/pedidos-nota`. Exige `notas.emitir` na empresa.
+3. O resumo (tomador com documento, serviço, valor, competência, ISS retido, alertas) é montado
+   **por código, do que ficou gravado** — o modelo só escreve uma frase antes. A mensagem do
+   assistente guarda `tool_calls.pedidoNota`.
+4. A pessoa responde **`emitir`** (ou "pode emitir", "emite"; texto exato, sem mais nada). Isso é
+   tratado por código, sem o modelo: só o pedido da **última** resposta, até **30 min**, só se
+   todos os rascunhos estiverem sem **nenhum alerta**, com tomador já cadastrado, serviço e valor.
+   Qualquer outra situação: "emita pelo painel" com o link.
+5. A emissão roda na **sessão da própria pessoa** (`lib/supabase/sessao-servidor.ts`: link mágico
+   gerado e trocado na hora, sem e-mail; `createClient()` devolve essa sessão enquanto dura) e
+   pelo **mesmo núcleo do botão "Aprovar e emitir"** (`lib/pedido-nota/emitir-item.ts` →
+   `issueNfse`): permissões, RLS, trava retroativa, retenções e auditoria iguais às da tela.
+   A trava RASCUNHO→APROVADO impede emitir duas vezes.
+6. Cada nota emitida volta como **PDF** na conversa (`enviarDocumento`). Pedido dessa origem não
+   manda nada pelo Digisac (`devolver.ts` ignora). Auditoria: `ASSISTENTE_WHATSAPP_EMITIR`.
+
+Migration `fase_cx_pedido_nota_assistente_whatsapp` (aplicar à mão no SQL Editor): libera a
+origem `WHATSAPP_ASSISTENTE` e a fonte `ASSISTENTE`. Sem ela, `pedirNota` responde que não
+conseguiu registrar o pedido; o resto do assistente segue normal.
 
 ## Como funciona
 

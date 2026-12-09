@@ -10,15 +10,18 @@ import { ferramentasNewton } from "@/lib/newton-chat";
 import { mesAnteriorBrasilia } from "@/lib/competencia";
 import { baixarMidia, enviarTexto, marcarLidaDigitando } from "./meta";
 import { transcreverAudio, transcricaoAtiva } from "./transcrever";
+import { VALIDADE_CONFIRMACAO_MS, ehComandoEmitir, emitirPedidoPendente, ferramentaPedirNota, type ContextoNota } from "./nota";
 
-// Assistente da SOMA no WhatsApp — Fase 1: SÓ CONSULTA (docs/assistente-whatsapp.md).
-// Nenhuma ferramenta daqui muda dado, transmite declaração, gera guia ou fala
-// com cliente. Ações entram na Fase 2, sempre com confirmação.
+// Assistente da SOMA no WhatsApp (docs/assistente-whatsapp.md).
+// Consulta o sistema e monta rascunho de nota (pedirNota). A única ação que
+// muda algo fora do escritório — emitir a nota — não passa pelo modelo: é o
+// "emitir" da pessoa, tratado por código em ./nota.ts. Nada aqui transmite
+// declaração, gera guia ou fala com cliente.
 
 const TITULO_CONVERSA = "WhatsApp";
 const HISTORICO = 16;
 
-type Autorizado = { profileId: string; nome: string };
+type Autorizado = { profileId: string; nome: string; email: string };
 
 function soDigitos(s: string) {
   return s.replace(/\D/g, "");
@@ -65,7 +68,7 @@ async function autorizar(db: SupabaseClient, numero: string): Promise<Autorizado
     .is("company_id", null)
     .limit(1);
   if (!perm?.length) return null;
-  return { profileId: perfil.id as string, nome: ((perfil.full_name as string | null) ?? "").split(" ")[0] || "" };
+  return { profileId: perfil.id as string, nome: ((perfil.full_name as string | null) ?? "").split(" ")[0] || "", email };
 }
 
 async function conversaAtual(db: SupabaseClient, profileId: string, nova: boolean): Promise<string> {
@@ -95,7 +98,7 @@ async function jaProcessada(db: SupabaseClient, wamid: string): Promise<boolean>
   return Boolean(data?.length);
 }
 
-function ferramentas(db: SupabaseClient, profileId: string, competencia: string): Record<string, Tool> {
+function ferramentas(db: SupabaseClient, profileId: string, competencia: string, ctxNota: ContextoNota): Record<string, Tool> {
   const s = ferramentasSerena(db, profileId, competencia);
   const n = ferramentasNewton(db, competencia);
   // Só as de leitura. Fora de propósito: conferirPrefeitura e auditarComIa
@@ -112,6 +115,7 @@ function ferramentas(db: SupabaseClient, profileId: string, competencia: string)
     presumido_detalheEmpresa: n.detalheEmpresa,
     presumido_faturamentoPorMes: n.faturamentoPorMes,
     presumido_notasDaEmpresa: n.notasDaEmpresa,
+    pedirNota: ferramentaPedirNota(ctxNota),
   } as Record<string, Tool>;
 }
 
@@ -125,12 +129,13 @@ function sistema(nome: string, competencia: string) {
 
 Competência do fechamento atual: ${competencia} (use essa, salvo se pedirem outra).
 
-O que você faz nesta fase: SÓ CONSULTA o SOMA Gestão pelas ferramentas.
+O que você faz: CONSULTA o SOMA Gestão pelas ferramentas e monta RASCUNHO de nota fiscal (pedirNota).
 - Ferramentas simples_* = carteira da Serena (Simples Nacional). presumido_* = carteira do Newton (Lucro Presumido). As outras são gerais (empresas, faturamento, erros de emissão, certificados, legalização, extratos, societário, documentos).
 - Se a pergunta citar uma empresa pelo nome, ache-a primeiro (buscarEmpresa ou listarEmpresas da carteira certa).
 - Para "quantas empresas", use contarEmpresas (número exato). listarEmpresas devolve no máximo 100 linhas: nunca conte por ela.
 - Responda sempre com base no retorno das ferramentas. Nunca invente número, data, empresa ou situação. Se nenhuma ferramenta cobre, diga isso.
-- Você NÃO transmite declaração, NÃO gera guia, NÃO emite/cancela nota, NÃO altera cadastro e NÃO manda mensagem a cliente. Se pedirem, diga que por aqui ainda é só consulta e indique a tela do sistema${site ? ` (${site})` : ""}.
+- Nota fiscal: quando pedirem para emitir uma nota, ache a empresa prestadora (buscarEmpresa) e chame pedirNota. Se faltar o valor ou o tomador, pergunte antes. pedirNota só monta o rascunho: o resumo vai automaticamente para a pessoa, que responde "emitir" para a nota sair. NUNCA diga que a nota foi emitida. Para mudar um rascunho, chame pedirNota de novo com o pedido corrigido.
+- Você NÃO transmite declaração, NÃO gera guia, NÃO cancela nota, NÃO altera cadastro e NÃO manda mensagem a cliente. Se pedirem, diga que por aqui não dá e indique a tela do sistema${site ? ` (${site})` : ""}.
 
 Formato (é WhatsApp, no celular):
 - Curto e direto. Português do Brasil. Valores em R$.
@@ -225,6 +230,75 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
     return "nova_conversa";
   }
 
+  // "emitir": tratado por código, sem o modelo. Só vale para o rascunho
+  // mostrado na ÚLTIMA resposta do assistente, até 30 min depois.
+  if (ehComandoEmitir(texto)) {
+    const { data: ultima } = await db
+      .from("chat_ia_mensagens")
+      .select("tool_calls, created_at")
+      .eq("conversa_id", conversaId)
+      .eq("role", "assistant")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const pend = (ultima?.tool_calls as { pedidoNota?: string; podeEmitir?: boolean } | null) ?? null;
+    const recente = ultima ? Date.now() - Date.parse(ultima.created_at as string) < VALIDADE_CONFIRMACAO_MS : false;
+    await db.from("chat_ia_mensagens").insert({
+      conversa_id: conversaId,
+      role: "user",
+      content: texto,
+      tool_calls: { canal: "whatsapp", wamid: m.wamid, ...(veioDeAudio ? { audio: true } : {}) },
+    });
+    let respostaEmitir: string;
+    let emitidas: string[] = [];
+    if (!pend?.pedidoNota) {
+      respostaEmitir = "Não tem rascunho de nota esperando confirmação. Me diga qual nota você quer emitir.";
+      await enviarTexto(m.de, respostaEmitir);
+    } else if (!recente) {
+      respostaEmitir = `A confirmação desse rascunho venceu (vale 30 min). Peça de novo ou emita pelo painel: ${SITE_ASSISTENTE}/admin/pedidos-nota/${pend.pedidoNota}`;
+      await enviarTexto(m.de, respostaEmitir);
+    } else {
+      try {
+        const r = await emitirPedidoPendente({
+          db,
+          pedidoId: pend.pedidoNota,
+          email: autorizado.email,
+          profileId: autorizado.profileId,
+          telefone: m.de,
+          site: SITE_ASSISTENTE,
+        });
+        respostaEmitir = r.texto;
+        emitidas = r.emitidas;
+        // Recusado antes de emitir (alerta, sem permissão…): ainda não foi enviado.
+        if (!r.enviado) await enviarTexto(m.de, respostaEmitir);
+      } catch (e) {
+        console.error("[assistente-whatsapp] emissão:", e instanceof Error ? e.message : e);
+        respostaEmitir = `Não consegui emitir agora. Confira no painel antes de tentar de novo (pode ter saído): ${SITE_ASSISTENTE}/admin/pedidos-nota/${pend.pedidoNota}`;
+        await enviarTexto(m.de, respostaEmitir);
+      }
+    }
+    await db.from("chat_ia_mensagens").insert({
+      conversa_id: conversaId,
+      role: "assistant",
+      content: respostaEmitir,
+      tool_calls: { canal: "whatsapp", ...(pend?.pedidoNota ? { emitirPedido: pend.pedidoNota, emitidas } : {}) },
+    });
+    await db.from("chat_ia_conversas").update({ updated_at: new Date().toISOString() }).eq("id", conversaId);
+    try {
+      await db.from("audit_logs").insert({
+        user_id: autorizado.profileId,
+        action: "ASSISTENTE_WHATSAPP_EMITIR",
+        entity: "pedido_nota",
+        entity_id: pend?.pedidoNota ?? null,
+        new_value: { emitidas, resposta: respostaEmitir.slice(0, 2000) },
+        user_agent: "whatsapp-cloud-api",
+      });
+    } catch {
+      // auditoria nunca derruba a resposta
+    }
+    return emitidas.length ? "nota_emitida" : "emitir_sem_emissao";
+  }
+
   const { data: anteriores } = await db
     .from("chat_ia_mensagens")
     .select("role, content, tool_calls")
@@ -263,13 +337,23 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
   const competencia = mesAnteriorBrasilia();
   let resposta: string;
   let usadas: string[] = [];
+  const ctxNota: ContextoNota = {
+    db,
+    profileId: autorizado.profileId,
+    nomeUsuario: autorizado.nome,
+    telefone: m.de,
+    wamid: m.wamid,
+    conversaId,
+    site: SITE_ASSISTENTE,
+    criados: [],
+  };
   try {
     const resultado = await comDb(db, () =>
       generateText({
         model: anthropic(process.env.WHATSAPP_ASSISTENTE_MODELO || "claude-sonnet-5-5"),
         system: sistema(autorizado.nome, competencia),
         messages: [...historico, { role: "user", content: veioDeAudio ? marcaAudio(texto) : texto }],
-        tools: ferramentas(db, autorizado.profileId, competencia),
+        tools: ferramentas(db, autorizado.profileId, competencia, ctxNota),
         stopWhen: stepCountIs(10),
       }),
     );
@@ -280,11 +364,22 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
     resposta = "Tive um problema para consultar o sistema agora. Tenta de novo em alguns minutos.";
   }
 
+  // Rascunho de nota montado nesta resposta: o resumo vai como o banco
+  // gravou (não como o modelo contou), e o último fica esperando o "emitir".
+  const ultimoPedido = ctxNota.criados.at(-1);
+  if (ctxNota.criados.length) {
+    resposta = [resposta, ...ctxNota.criados.map((c) => c.resumo)].filter(Boolean).join("\n\n");
+  }
+
   await db.from("chat_ia_mensagens").insert({
     conversa_id: conversaId,
     role: "assistant",
     content: resposta,
-    tool_calls: usadas.length ? { canal: "whatsapp", ferramentas: usadas } : { canal: "whatsapp" },
+    tool_calls: {
+      canal: "whatsapp",
+      ...(usadas.length ? { ferramentas: usadas } : {}),
+      ...(ultimoPedido ? { pedidoNota: ultimoPedido.pedidoId, podeEmitir: ultimoPedido.podeEmitir } : {}),
+    },
   });
   await db.from("chat_ia_conversas").update({ updated_at: new Date().toISOString() }).eq("id", conversaId);
   await registrarAuditoria(db, autorizado.profileId, conversaId, texto, usadas);

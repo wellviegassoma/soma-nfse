@@ -4,14 +4,12 @@ import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { createAdminClient } from "@/lib/supabase/admin";
 import { requireUser, temPermissao } from "@/lib/auth";
 import { hojeBrasilia } from "@/lib/competencia";
 import { uuidLike } from "@/lib/zod-helpers";
-import { issueNfse } from "@/lib/actions/notas";
 import { extrairPedido } from "@/lib/pedido-nota/extrair";
 import { devolverNotaAoCliente } from "@/lib/pedido-nota/devolver";
-import { cadastrarTomadorNovo } from "@/lib/pedido-nota/tomador-novo";
+import { atualizarStatusPedido, carregarItemPedido, emitirItemPedido } from "@/lib/pedido-nota/emitir-item";
 
 // Fase 3 do pedido de nota (docs/pedido-nota-ia.md): ações do painel
 // /admin/pedidos-nota. A emissão NÃO tem caminho próprio: "Aprovar e emitir"
@@ -213,19 +211,7 @@ function lerValor(v: string | undefined): number | null {
   return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
 }
 
-async function carregarItem(itemId: string) {
-  const supabase = await createClient();
-  const { data } = await supabase
-    .from("pedido_nota_itens")
-    .select(
-      "id, pedido_id, status, customer_id, tomador_nome, tomador_documento, service_id, valor, descricao, competencia, iss_retido, aliquota_iss, irrf_pct, csrf_pct, inss_pct, pedido:pedidos_nota(company_id)",
-    )
-    .eq("id", itemId)
-    .maybeSingle();
-  if (!data) return null;
-  const pedido = Array.isArray(data.pedido) ? data.pedido[0] : data.pedido;
-  return { ...data, companyId: (pedido?.company_id as string | null) ?? null };
-}
+const carregarItem = carregarItemPedido;
 
 /** Grava a edição do analista (sem emitir). */
 export async function salvarItem(_prev: AcaoState, formData: FormData): Promise<AcaoState> {
@@ -291,111 +277,25 @@ export async function descartarItem(_prev: AcaoState, formData: FormData): Promi
 }
 
 /**
- * Salva o que está no formulário e emite. Trava o item (RASCUNHO/ERRO →
- * APROVADO) antes de chamar a emissão, para um duplo clique não emitir duas
- * notas.
+ * Salva o que está no formulário e emite (lib/pedido-nota/emitir-item.ts —
+ * mesmo núcleo do "emitir" do Assistente no WhatsApp).
  */
 export async function aprovarEEmitirItem(prev: AcaoState, formData: FormData): Promise<AcaoState> {
   const salvo = await salvarItem(prev, formData);
   if (salvo?.error) return salvo;
 
-  const item = await carregarItem(String(formData.get("itemId") ?? ""));
-  if (!item || !item.companyId) return { error: "Rascunho sem empresa." };
-  if (!item.service_id) return { error: "Escolha o serviço." };
-  if (item.valor == null) return { error: "Informe o valor." };
-
-  const user = await requireUser();
-  const supabase = await createClient();
-
-  // Tomador novo com nome + CPF/CNPJ válidos (vindos da mensagem): cadastra
-  // agora, sem passar pela tela de tomadores.
-  if (!item.customer_id) {
-    if (formData.get("cadastrarTomador") !== "1" || !item.tomador_documento) {
-      return { error: "Escolha o tomador, ou confira o nome e o CPF/CNPJ do tomador novo para cadastrá-lo." };
-    }
-    const novo = await cadastrarTomadorNovo(supabase, item.companyId, item.tomador_nome, item.tomador_documento);
-    if ("error" in novo) return { error: novo.error };
-    await supabase
-      .from("pedido_nota_itens")
-      .update({ customer_id: novo.customerId, tomador_nome: null, tomador_documento: null })
-      .eq("id", item.id);
-    item.customer_id = novo.customerId;
+  const itemId = String(formData.get("itemId") ?? "");
+  const r = await emitirItemPedido(itemId, { cadastrarTomador: formData.get("cadastrarTomador") === "1" });
+  if (!r.ok) {
+    if (r.tentouEmitir && r.pedidoId) revalidatePath(caminho(r.pedidoId));
+    return { error: r.error };
   }
-  const { data: travado } = await supabase
-    .from("pedido_nota_itens")
-    .update({ status: "APROVADO", aprovado_por: user.id, aprovado_em: new Date().toISOString(), erro: null })
-    .eq("id", item.id)
-    .in("status", ["RASCUNHO", "ERRO"])
-    .select("id")
-    .maybeSingle();
-  if (!travado) return { error: "Esse rascunho já está sendo emitido." };
-
-  const { data: servico } = await supabase
-    .from("services")
-    .select("description, retencao_irrf_aliquota, retencao_pis_cofins_csll_aliquota, tipo_retencao_issqn, iss_rate")
-    .eq("id", item.service_id)
-    .single();
-
-  const fd = new FormData();
-  fd.set("companyId", item.companyId);
-  fd.set("customerId", item.customer_id);
-  fd.set("serviceId", item.service_id);
-  fd.set("amount", Number(item.valor).toFixed(2));
-  fd.set("description", item.descricao || servico?.description || "Prestação de serviços");
-  fd.set("competenceDate", item.competencia || hojeBrasilia());
-  // Retenções: o que o pedido disser; o resto, o padrão do serviço — igual
-  // à tela de emissão, que já vem preenchida com ele. Antes, sem ISS
-  // explícito no pedido, a alíquota não ia e serviço "com ISS retido" de
-  // empresa do Simples falhava (TecRadio, 17/11/2026). issueNfse ignora
-  // tudo isso quando o tomador é pessoa física.
-  const issRetido = item.iss_retido ?? (servico?.tipo_retencao_issqn ?? 1) !== 1;
-  fd.set("issRetido", issRetido ? "1" : "0");
-  const aliquotaIss = item.aliquota_iss ?? servico?.iss_rate ?? null;
-  if (aliquotaIss != null) fd.set("aliquotaIss", String(aliquotaIss));
-  const irrf = item.irrf_pct ?? servico?.retencao_irrf_aliquota;
-  const csrf = item.csrf_pct ?? servico?.retencao_pis_cofins_csll_aliquota;
-  if (irrf != null) fd.set("irrfPct", String(irrf));
-  if (csrf != null) fd.set("csrfPct", String(csrf));
-  if (item.inss_pct != null) fd.set("inssPct", String(item.inss_pct));
-
-  const r = await issueNfse(undefined, fd);
-  if (!r?.success || !r.dpsId) {
-    const motivos = r?.motivos?.map((m) => m.mensagem ?? m.codigo).filter(Boolean).join(" · ");
-    const erro = [r?.error ?? "Falha na emissão.", motivos].filter(Boolean).join(" — ");
-    await supabase.from("pedido_nota_itens").update({ status: "ERRO", erro }).eq("id", item.id);
-    await atualizarStatusPedido(item.pedido_id);
-    revalidatePath(caminho(item.pedido_id));
-    return { error: erro };
-  }
-
-  await supabase.from("pedido_nota_itens").update({ status: "EMITIDO", dps_id: r.dpsId, erro: null }).eq("id", item.id);
-  await atualizarStatusPedido(item.pedido_id);
   // PDF/XML para o cliente no Digisac — fora do caminho da resposta.
   after(async () => {
-    const d = await devolverNotaAoCliente(item.id).catch((e) => ({ enviado: false, motivo: String(e) }));
+    const d = await devolverNotaAoCliente(itemId).catch((e) => ({ enviado: false, motivo: String(e) }));
     console.log("[pedido-nota] devolução:", d.motivo);
   });
-  revalidatePath(caminho(item.pedido_id));
+  revalidatePath(caminho(r.pedidoId));
   revalidatePath("/admin/pedidos-nota");
   return { ok: "Nota emitida." };
-}
-
-// ---------------------------------------------------------------------------
-
-/** Status do pedido a partir dos itens. */
-async function atualizarStatusPedido(pedidoId: string, motivoDescarte?: string | null) {
-  const admin = createAdminClient();
-  const { data: itens } = await admin.from("pedido_nota_itens").select("status").eq("pedido_id", pedidoId);
-  const st = (itens ?? []).map((i) => i.status as string);
-  const emitidos = st.filter((s) => s === "EMITIDO").length;
-  const abertos = st.filter((s) => ["RASCUNHO", "ERRO", "APROVADO"].includes(s)).length;
-  const temErro = st.includes("ERRO");
-  let status: string;
-  if (abertos === 0) status = emitidos > 0 ? "EMITIDA" : "DESCARTADO";
-  else if (emitidos > 0) status = "PARCIAL";
-  else status = temErro ? "ERRO" : "AGUARDANDO_APROVACAO";
-  await admin
-    .from("pedidos_nota")
-    .update({ status, ...(status === "DESCARTADO" && motivoDescarte ? { descartado_motivo: motivoDescarte } : {}) })
-    .eq("id", pedidoId);
 }

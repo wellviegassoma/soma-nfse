@@ -13,7 +13,7 @@ import { digitos, empresaPelaDica, empresasPorNome, type EmpresaRef } from "@/li
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Supa = SupabaseClient<any, any, any>;
 
-export type FonteEmpresa = "CNPJ_COMANDO" | "VINCULO" | "GRUPO_IA" | "TELEFONE" | "NOME_CONTATO";
+export type FonteEmpresa = "CNPJ_COMANDO" | "VINCULO" | "GRUPO_IA" | "TELEFONE" | "NOME_CONTATO" | "ASSISTENTE";
 
 export type EmpresaResolvida = {
   companyId: string | null;

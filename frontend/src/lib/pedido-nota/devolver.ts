@@ -12,7 +12,7 @@ import { resumirNota, textoParaCliente } from "@/lib/pedido-nota/resumo-nota";
 // verdade no WhatsApp do cliente. Desligado, o atendente recebe só o
 // comentário (se DIGISAC_RESPONDER_COMENTARIOS=1) e manda a nota ele mesmo.
 
-async function gerarDanfse(xml: string): Promise<Buffer> {
+export async function gerarDanfse(xml: string): Promise<Buffer> {
   const r = await fetch(`${process.env.NFSE_ENGINE_URL}/notas/danfse`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Internal-Token": process.env.NFSE_ENGINE_INTERNAL_TOKEN ?? "" },
@@ -28,11 +28,14 @@ export async function devolverNotaAoCliente(itemId: string): Promise<{ enviado: 
   const admin = createAdminClient();
   const { data: item } = await admin
     .from("pedido_nota_itens")
-    .select("id, valor, dps_id, pedido:pedidos_nota(origem_contact_id, origem_service_id)")
+    .select("id, valor, dps_id, pedido:pedidos_nota(origem, origem_contact_id, origem_service_id)")
     .eq("id", itemId)
     .single();
   const pedido = Array.isArray(item?.pedido) ? item?.pedido[0] : item?.pedido;
   if (!item?.dps_id || !pedido) return { enviado: false, motivo: "item sem nota emitida" };
+  // Pedido feito pelo Assistente no WhatsApp: não há chamado do Digisac. O PDF
+  // volta na própria conversa com a equipe (lib/whatsapp-assistente/nota.ts).
+  if (pedido.origem !== "DIGISAC") return { enviado: false, motivo: `origem ${pedido.origem}: sem envio pelo Digisac` };
 
   const { data: nfse } = await admin.from("nfse").select("xml_nfse, access_key").eq("dps_id", item.dps_id).maybeSingle();
   if (!nfse?.xml_nfse) return { enviado: false, motivo: "NFS-e sem XML" };

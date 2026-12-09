@@ -1,10 +1,9 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { fetchComAlertaLimite } from "@/lib/supabase/alerta-limite";
+import { clienteDaSessaoServidor } from "@/lib/supabase/sessao-servidor";
 
-export async function createClient() {
-  const cookieStore = await cookies();
-
+function clienteDoCookie(cookieStore: Awaited<ReturnType<typeof cookies>>) {
   return createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
@@ -26,4 +25,13 @@ export async function createClient() {
       },
     },
   );
+}
+
+export async function createClient(): Promise<ReturnType<typeof clienteDoCookie>> {
+  // Sessão aberta pelo servidor (lib/supabase/sessao-servidor.ts — "emitir"
+  // pelo WhatsApp). Fora dela, nada muda: cookie do navegador, como sempre.
+  const daSessaoServidor = clienteDaSessaoServidor();
+  if (daSessaoServidor) return daSessaoServidor as unknown as ReturnType<typeof clienteDoCookie>;
+
+  return clienteDoCookie(await cookies());
 }

@@ -24,6 +24,7 @@ export const FONTE_EMPRESA: Record<string, string> = {
   NOME_CONTATO: "nome do grupo (confira)",
   PAINEL: "escolhida no painel",
   GRUPO_IA: "grupo com várias empresas (IA escolheu)",
+  ASSISTENTE: "pedido pelo Assistente no WhatsApp",
 };
 
 export function Selo({ s, mapa }: { s: string; mapa: Record<string, { rotulo: string; classe: string }> }) {
