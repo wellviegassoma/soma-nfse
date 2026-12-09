@@ -337,7 +337,17 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
   const competencia = mesAnteriorBrasilia();
   let resposta: string;
   let usadas: string[] = [];
+  // Rascunho mostrado na última resposta: se a pessoa corrigir, o novo o substitui.
+  const { data: ultimaResposta } = await db
+    .from("chat_ia_mensagens")
+    .select("tool_calls")
+    .eq("conversa_id", conversaId)
+    .eq("role", "assistant")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
   const ctxNota: ContextoNota = {
+    pedidoAnterior: (ultimaResposta?.tool_calls as { pedidoNota?: string } | null)?.pedidoNota ?? null,
     db,
     profileId: autorizado.profileId,
     nomeUsuario: autorizado.nome,

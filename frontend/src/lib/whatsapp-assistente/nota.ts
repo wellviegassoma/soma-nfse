@@ -119,8 +119,9 @@ export function montarResumo(r: Awaited<ReturnType<typeof lerPedido>>, site: str
       `• ISS retido: ${i.iss_retido == null ? "padrão do serviço" : i.iss_retido ? "sim" : "não"}`,
     );
     if (i.descricao) linhas.push(`• Descrição: ${i.descricao.slice(0, 300)}`);
+    // pergunta_ao_cliente fica fora: é escrita para o cliente ("Olá! ..."),
+    // e aqui quem lê é a equipe — os alertas já dizem o que falta.
     for (const a of i.alertas) linhas.push(`⚠️ ${a.mensagem}`);
-    if (i.pergunta_ao_cliente) linhas.push(`❓ ${i.pergunta_ao_cliente}`);
   });
 
   const podeEmitir = rascunhos.every((i) => bloqueios(i).length === 0);
@@ -130,6 +131,21 @@ export function montarResumo(r: Awaited<ReturnType<typeof lerPedido>>, site: str
       : `\nPor ter ponto para conferir, essa nota só sai pelo painel: ${link}`,
   );
   return { texto: linhas.join("\n"), podeEmitir };
+}
+
+/**
+ * Correção na conversa: o rascunho anterior sai do painel (senão ficam dois
+ * pedidos da mesma nota). Só se nada dele foi aprovado/emitido.
+ */
+async function descartarSubstituido(db: SupabaseClient, pedidoId: string) {
+  const { data: itens } = await db.from("pedido_nota_itens").select("status").eq("pedido_id", pedidoId);
+  if ((itens ?? []).some((i) => i.status === "APROVADO" || i.status === "EMITIDO")) return;
+  await db.from("pedido_nota_itens").update({ status: "DESCARTADO" }).eq("pedido_id", pedidoId).in("status", ["RASCUNHO", "ERRO"]);
+  await db
+    .from("pedidos_nota")
+    .update({ status: "DESCARTADO", descartado_motivo: "Substituído por um rascunho corrigido na conversa do Assistente." })
+    .eq("id", pedidoId)
+    .eq("origem", "WHATSAPP_ASSISTENTE");
 }
 
 /** Pode emitir para a empresa? Global ou da própria empresa — espelha temPermissao. */
@@ -150,6 +166,8 @@ export type ContextoNota = {
   wamid: string;
   conversaId: string;
   site: string;
+  /** Rascunho mostrado na última resposta (para substituir quando for correção). */
+  pedidoAnterior: string | null;
   /** Pedidos criados nesta resposta — o responder guarda o último para o "emitir". */
   criados: { pedidoId: string; resumo: string; podeEmitir: boolean }[];
 };
@@ -159,6 +177,9 @@ export function ferramentaPedirNota(ctx: ContextoNota) {
     description:
       "Monta o RASCUNHO de uma nota fiscal de serviço (NFS-e) a partir do pedido da pessoa. NÃO emite: a nota só sai depois que a pessoa conferir o resumo e responder 'emitir', ou pelo painel. Use quando pedirem para emitir/fazer/tirar uma nota. Antes, ache a empresa PRESTADORA com buscarEmpresa (se houver mais de uma parecida, pergunte qual). Se faltar valor ou tomador, pergunte antes de chamar.",
     inputSchema: z.object({
+      substituiRascunhoAnterior: z
+        .boolean()
+        .describe("true quando é uma CORREÇÃO do rascunho que você acabou de mostrar (o anterior é descartado). false quando é outra nota."),
       companyId: z.string().describe("UUID da empresa prestadora (de buscarEmpresa)."),
       pedido: z
         .string()
@@ -167,13 +188,15 @@ export function ferramentaPedirNota(ctx: ContextoNota) {
           "O pedido com as palavras da pessoa e tudo o que ela disse na conversa sobre esta nota: tomador (nome e CPF/CNPJ se houver), valor, serviço, descrição, competência, retenções. Não invente nada.",
         ),
     }),
-    execute: async ({ companyId, pedido }) => {
+    execute: async ({ companyId, pedido, substituiRascunhoAnterior }) => {
       const { db } = ctx;
       const { data: empresa } = await db.from("companies").select("id, ativa").eq("id", companyId).maybeSingle();
       if (!empresa) return { erro: "Empresa não encontrada. Use buscarEmpresa e passe o id." };
       if (!(await podeEmitirEmpresa(db, ctx.profileId, companyId))) {
         return { erro: "Essa pessoa não tem permissão para emitir notas dessa empresa no SOMA Gestão." };
       }
+
+      if (substituiRascunhoAnterior && ctx.pedidoAnterior) await descartarSubstituido(db, ctx.pedidoAnterior);
 
       const agora = new Date().toISOString();
       const { data: criado, error } = await db
