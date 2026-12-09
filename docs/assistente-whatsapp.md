@@ -39,9 +39,12 @@ Decidido com o Wellington: dá para emitir pelo WhatsApp, não só pelo painel.
    **por código, do que ficou gravado** — o modelo só escreve uma frase antes. A mensagem do
    assistente guarda `tool_calls.pedidoNota`.
 4. A pessoa responde **`emitir`** (ou "pode emitir", "emite"; texto exato, sem mais nada). Isso é
-   tratado por código, sem o modelo: só o pedido da **última** resposta, até **30 min**, só se
-   todos os rascunhos estiverem sem **nenhum alerta**, com tomador já cadastrado, serviço e valor.
-   Qualquer outra situação: "emita pelo painel" com o link.
+   tratado por código, sem o modelo: só o pedido da **última** resposta, até **30 min**, com
+   tomador já cadastrado, serviço e valor, e sem alerta que trave. O "emitir" só libera
+   `OBSERVACAO_IA` e `VALOR_ACIMA_PADRAO` (aparecem com ⚠️ no resumo; responder "emitir" conta
+   como ciência — decidido em 09/12 depois do teste real). Todo o resto (tomador duvidoso,
+   documento inválido, serviço/valor/competência, duplicidade, empresa duvidosa e qualquer alerta
+   novo) manda para o painel com o link. Correção na conversa descarta o rascunho anterior.
 5. A emissão roda na **sessão da própria pessoa** (`lib/supabase/sessao-servidor.ts`: link mágico
    gerado e trocado na hora, sem e-mail; `createClient()` devolve essa sessão enquanto dura) e
    pelo **mesmo núcleo do botão "Aprovar e emitir"** (`lib/pedido-nota/emitir-item.ts` →

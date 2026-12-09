@@ -20,8 +20,9 @@ import { enviarDocumento, enviarTexto } from "./meta";
 //    nunca pelo modelo (número, tomador e valor não passam por paráfrase).
 // 3. "emitir" (texto exato) emite — também por código, sem o modelo no meio:
 //    só o pedido mostrado na última resposta, até 30 min depois, só rascunho
-//    sem NENHUM alerta e com tomador já cadastrado. Qualquer outra situação
-//    vai para o painel. A emissão roda na sessão da própria pessoa
+//    com tomador já cadastrado e sem alerta que trave (o "emitir" só libera a
+//    observação da IA e o valor acima da média — ver bloqueios()). Qualquer
+//    outra situação vai para o painel. A emissão roda na sessão da própria pessoa
 //    (comoUsuario), pelo mesmo núcleo do botão "Aprovar e emitir".
 
 export const VALIDADE_CONFIRMACAO_MS = 30 * 60 * 1000;
@@ -75,6 +76,15 @@ async function lerPedido(db: SupabaseClient, pedidoId: string) {
   return { pedido, itens: lidos, empresaNome: empresa?.trade_name || empresa?.legal_name || "?" };
 }
 
+/**
+ * Alertas que o "emitir" libera: aparecem no resumo com ⚠️, e responder
+ * "emitir" depois de ler conta como ciência (decidido com o Wellington em
+ * 09/12/2026, depois do teste real com "parece nota de teste"). É a lista do
+ * que LIBERA, não do que bloqueia: alerta novo criado no futuro bloqueia até
+ * alguém avaliar.
+ */
+const ALERTAS_LIBERADOS_PELO_EMITIR = new Set(["OBSERVACAO_IA", "VALOR_ACIMA_PADRAO"]);
+
 /** O que impede emitir pelo WhatsApp (vazio = pode). */
 function bloqueios(i: ItemLido): string[] {
   const b: string[] = [];
@@ -82,7 +92,8 @@ function bloqueios(i: ItemLido): string[] {
   if (!i.customer_id) b.push("tomador sem cadastro");
   if (!i.service_id) b.push("sem serviço");
   if (i.valor == null) b.push("sem valor");
-  if (i.alertas.length) b.push(`${i.alertas.length} alerta(s)`);
+  const travam = i.alertas.filter((a) => !ALERTAS_LIBERADOS_PELO_EMITIR.has(a.codigo));
+  if (travam.length) b.push(`${travam.length} alerta(s) para conferir`);
   return b;
 }
 
@@ -125,9 +136,10 @@ export function montarResumo(r: Awaited<ReturnType<typeof lerPedido>>, site: str
   });
 
   const podeEmitir = rascunhos.every((i) => bloqueios(i).length === 0);
+  const temAviso = rascunhos.some((i) => i.alertas.length > 0);
   linhas.push(
     podeEmitir
-      ? `\nEstá certo? Responda *emitir* para emitir agora (vale por 30 min). Para mudar algo, me diga o quê.\nPainel: ${link}`
+      ? `\n${temAviso ? "Leia os ⚠️ acima: responder *emitir* confirma que você conferiu.\n" : ""}Está certo? Responda *emitir* para emitir agora (vale por 30 min). Para mudar algo, me diga o quê.\nPainel: ${link}`
       : `\nPor ter ponto para conferir, essa nota só sai pelo painel: ${link}`,
   );
   return { texto: linhas.join("\n"), podeEmitir };
