@@ -50,10 +50,16 @@ function baseDec(nome: string) {
   return nome.replace(/\.(dec|rec)$/i, "").toUpperCase();
 }
 
-/** PDF do programa do IRPF (declaração ou recibo)? Boletos de DARF e outros ficam de fora. */
-function pdfDoIrpf(nome: string) {
+/**
+ * PDF do programa do IRPF (declaração ou recibo)? Na pasta, só pelos nomes
+ * conhecidos (o programa: "…-imagem-declaracao.pdf"; o e-CAC:
+ * "CPF-IRPF-A-2026-2025-DEC.pdf"). Arquivos escolhidos um a um: qualquer PDF
+ * que não seja DARF — o servidor reconhece o tipo pelo conteúdo.
+ */
+function pdfDoIrpf(nome: string, escolhidoAUm: boolean) {
   const n = semAcento(nome).toUpperCase();
-  return n.endsWith(".PDF") && !/DARF/.test(n) && /IMAGEM-(DECLARACAO|RECIBO)|DECLARACAO|RECIBO/.test(n);
+  if (!n.endsWith(".PDF") || /DARF/.test(n)) return false;
+  return escolhidoAUm || /DECLARACAO|RECIBO|IRPF/.test(n);
 }
 
 /** Chave que junta "…-imagem-declaracao.pdf" com "…-imagem-recibo.pdf" (e "X - DECLARAÇÃO - 2026" com "X - RECIBO - 2026"). */
@@ -63,11 +69,12 @@ function basePdf(nome: string) {
     .replace(/\.PDF$/, "")
     .replace(/IMAGEM-(DECLARACAO|RECIBO)/, "#")
     .replace(/\b(DECLARACAO|RECIBO)\b/, "#")
+    .replace(/-(DEC|REC)$/, "-#")
     .replace(/\s+/g, " ")
     .trim();
 }
 
-async function prepararItens(files: File[]): Promise<Item[]> {
+async function prepararItens(files: File[], escolhidoAUm: boolean): Promise<Item[]> {
   const itens: Item[] = [];
 
   // .DEC/.REC — lidos aqui mesmo para a prévia.
@@ -108,7 +115,7 @@ async function prepararItens(files: File[]): Promise<Item[]> {
   // PDFs — agrupados por nome; lidos no servidor ao importar.
   const grupos = new Map<string, File[]>();
   const vistosPdf = new Set<string>();
-  for (const f of files.filter((x) => pdfDoIrpf(x.name))) {
+  for (const f of files.filter((x) => pdfDoIrpf(x.name, escolhidoAUm))) {
     const id = `${f.name}|${f.size}`;
     if (vistosPdf.has(id)) continue;
     vistosPdf.add(id);
@@ -141,13 +148,27 @@ export function ImportarDeclaracoes() {
   const [lendo, setLendo] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [feito, setFeito] = useState(0);
+  const [aviso, setAviso] = useState<string | null>(null);
 
-  async function selecionar(lista: FileList | null) {
-    if (!lista?.length) return;
+  async function selecionar(input: HTMLInputElement, escolhidoAUm: boolean) {
+    const lista = Array.from(input.files ?? []);
+    input.value = ""; // permite escolher o mesmo arquivo de novo
+    if (!lista.length) return;
     setLendo(true);
     setFeito(0);
-    setItens(await prepararItens(Array.from(lista)));
-    setLendo(false);
+    setAviso(null);
+    try {
+      const novos = await prepararItens(lista, escolhidoAUm);
+      setItens(novos);
+      if (!novos.length)
+        setAviso(
+          `Nenhuma declaração reconhecida entre os ${lista.length} arquivo(s). Use o .DEC (com o .REC) ou os PDFs da declaração e do recibo.`,
+        );
+    } catch (e) {
+      setAviso(e instanceof Error ? e.message : "Não foi possível ler os arquivos.");
+    } finally {
+      setLendo(false);
+    }
   }
 
   function atualizar(chave: string, patch: Partial<Item>) {
@@ -243,7 +264,7 @@ export function ImportarDeclaracoes() {
               multiple
               {...{ webkitdirectory: "", directory: "" }}
               disabled={enviando}
-              onChange={(e) => selecionar(e.target.files)}
+              onChange={(e) => selecionar(e.currentTarget, false)}
             />
           </label>
           <label className="inline-flex h-10 cursor-pointer items-center rounded-lg border border-border bg-surface px-4 text-sm font-medium text-foreground hover:bg-surface-muted">
@@ -254,11 +275,12 @@ export function ImportarDeclaracoes() {
               multiple
               accept=".DEC,.REC,.dec,.rec,.pdf,.PDF"
               disabled={enviando}
-              onChange={(e) => selecionar(e.target.files)}
+              onChange={(e) => selecionar(e.currentTarget, true)}
             />
           </label>
         </div>
         {lendo && <p className="text-sm text-foreground/60">Lendo arquivos…</p>}
+        {aviso && <Alert tone="warning">{aviso}</Alert>}
       </Card>
 
       {itens.length > 0 && (
