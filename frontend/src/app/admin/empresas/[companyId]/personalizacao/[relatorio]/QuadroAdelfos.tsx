@@ -11,7 +11,7 @@ import { CampoValor, fmt } from "./CampoValor";
 
 type Mudar = (fn: (d: DadosAdelfos) => void) => void;
 
-const celNum = "px-3 py-1.5 text-right tabular-nums";
+export const celNum = "px-3 py-1.5 text-right tabular-nums";
 
 export function QuadroAdelfos({ dados, quadro, mudar }: { dados: DadosAdelfos; quadro: Quadro; mudar: Mudar }) {
   const socios = dados.socios;
@@ -222,7 +222,7 @@ export function QuadroAdelfos({ dados, quadro, mudar }: { dados: DadosAdelfos; q
   );
 }
 
-function Secao({ n, titulo, detalhe, colunas }: { n: number; titulo: string; detalhe?: string; colunas: number }) {
+export function Secao({ n, titulo, detalhe, colunas }: { n: number; titulo: string; detalhe?: string; colunas: number }) {
   return (
     <tr>
       <td colSpan={colunas} className="border-y border-border bg-slate-50 px-4 pb-1.5 pt-4">
@@ -236,7 +236,7 @@ function Secao({ n, titulo, detalhe, colunas }: { n: number; titulo: string; det
   );
 }
 
-function Etiqueta({ children }: { children: ReactNode }) {
+export function Etiqueta({ children }: { children: ReactNode }) {
   return (
     <span className="ml-2 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-sky-800">
       {children}
@@ -244,7 +244,7 @@ function Etiqueta({ children }: { children: ReactNode }) {
   );
 }
 
-function LinhaFixa({
+export function LinhaFixa({
   rotulo,
   valores,
   total,
@@ -270,7 +270,7 @@ function LinhaFixa({
   );
 }
 
-function LinhaTotal({
+export function LinhaTotal({
   rotulo,
   valores,
   total,

@@ -4,8 +4,11 @@ import { createClient } from "@/lib/supabase/server";
 import { Alert } from "@/components/ui/Alert";
 import { competenciaPadrao, competenciaValida, relatorioDaEmpresa } from "@/lib/personalizacao/registro";
 import { buscarMes, buscarMesAnterior, buscarNotasSaidaDoMes, nomesDosPerfis } from "@/lib/personalizacao/dados";
-import { lerDados, montarMes, type NotaSistema } from "@/lib/personalizacao/adelfos";
+import { lerDados, montarMes } from "@/lib/personalizacao/adelfos";
+import * as imperial from "@/lib/personalizacao/imperial";
+import type { NotaSistema } from "@/lib/personalizacao/separacao";
 import { RelatorioAdelfos } from "./RelatorioAdelfos";
+import { RelatorioImperial } from "./RelatorioImperial";
 
 export const metadata = { title: "Personalização — Painel SOMA" };
 
@@ -51,6 +54,13 @@ export default async function RelatorioPersonalizadoPage(
   }
 
   const nomes = await nomesDosPerfis(supabase, [gravado?.atualizado_por ?? null]);
+  const gravadoInfo = gravado
+    ? {
+        status: gravado.status,
+        atualizadoEm: gravado.atualizado_em,
+        atualizadoPor: gravado.atualizado_por ? nomes.get(gravado.atualizado_por) ?? null : null,
+      }
+    : null;
 
   switch (slug) {
     case "adelfos-separacao-socios": {
@@ -66,15 +76,27 @@ export default async function RelatorioPersonalizadoPage(
             empresa={company.legal_name}
             competencia={competencia}
             inicial={inicial}
-            gravado={
-              gravado
-                ? {
-                    status: gravado.status,
-                    atualizadoEm: gravado.atualizado_em,
-                    atualizadoPor: gravado.atualizado_por ? nomes.get(gravado.atualizado_por) ?? null : null,
-                  }
-                : null
-            }
+            gravado={gravadoInfo}
+            baseAnterior={gravado ? null : anterior?.competencia ?? null}
+            notasSistema={notas as NotaSistema[]}
+          />
+        </div>
+      );
+    }
+    case "imperial-separacao-socios": {
+      const salvo = gravado ? imperial.lerDados(gravado.dados) : null;
+      const inicial = salvo ?? imperial.montarMes(notas as NotaSistema[], anterior ? imperial.lerDados(anterior.dados) : null);
+      return (
+        <div className="flex flex-col gap-3">
+          {voltar}
+          <RelatorioImperial
+            key={competencia}
+            companyId={companyId}
+            slug={slug}
+            empresa={company.legal_name}
+            competencia={competencia}
+            inicial={inicial}
+            gravado={gravadoInfo}
             baseAnterior={gravado ? null : anterior?.competencia ?? null}
             notasSistema={notas as NotaSistema[]}
           />

@@ -23,6 +23,9 @@ Quem vê: **só a equipe SOMA**. O cliente recebe o PDF (botão *Imprimir / salv
 | Lista de relatórios/meses da empresa | `app/admin/empresas/[companyId]/personalizacao/page.tsx` |
 | Tela de um relatório (escolhe o componente pelo slug) | `app/admin/empresas/[companyId]/personalizacao/[relatorio]/page.tsx` |
 | Campo de valor reutilizável (aceita `8600+18378,95`) | `.../[relatorio]/CampoValor.tsx` |
+| Base dos relatórios "separação por sócio" (fonte pelo tomador, sócio pela descrição, retenções da nota, sincronização) | `frontend/src/lib/personalizacao/separacao.ts` |
+| Painel comum (competência, salvar, avisos, recebimentos, notas, fontes, observações) | `.../[relatorio]/PainelSeparacao.tsx` |
+| Peças comuns do PDF (capa, números, quadro por sócio, extrato) | `.../[relatorio]/PdfComum.tsx` |
 
 ### Tabela `relatorios_personalizados`
 
@@ -35,7 +38,9 @@ mudar). `status`: `RASCUNHO` | `PRONTO` (só informativo, não trava edição). 
 
 1. Entender o relatório (normalmente uma planilha que a equipe já faz) e o que o sistema
    já tem daquilo.
-2. Lógica pura em `frontend/src/lib/personalizacao/<cliente>.ts`: tipo dos `dados`,
+2. Se for "separação por sócio", partir de `separacao.ts` + `PainelSeparacao` (só escrever
+   regras de fonte, sócios, cálculo do quadro, `Quadro<Cliente>` e `Impressao<Cliente>`).
+   Lógica pura em `frontend/src/lib/personalizacao/<cliente>.ts`: tipo dos `dados`,
    `montarMes(...)` (mês novo, herdando a configuração do último mês salvo), cálculo, e
    `lerDados(raw)` tolerante.
 3. Componente de tela em `.../[relatorio]/Relatorio<Cliente>.tsx` + versão impressa.
@@ -80,3 +85,23 @@ Substitui a planilha `088 - Adelfos Medical LTDA/Fiscal/Separação por nota ofi
   aparece aviso com "Atualizar notas", que mantém as divisões já feitas.
 - Conferido em 10/12/2026 contra a aba 10-2026 da planilha: todas as fontes/sócios batem;
   só a nota 199 (Santa Teresa, R$ 22.535,12) precisa de divisão manual.
+
+### 414 — IMPERIAL RADIOLOGIA LTDA · `imperial-separacao-socios`
+
+Substitui `414 - Imperial Radiologia LTDA/Fiscal/Separação por nota.xlsx`.
+
+- Sócios: Dr. Leonardo Habib e Dra. Maria Gabriela (busca "Maria Gabriela" na descrição).
+- Fontes: Guenka HST (**sempre do Leonardo** — a nota não diz o médico; `socioPadrao`),
+  Fund. Octacílio FASE, Unimed; tomador CPF → Paciente PF.
+- Impostos **por tributo**, sem margem (13,33%): ISS 2%, PIS 0,65%, COFINS 3%, CSLL 2,88%,
+  IRPJ 4,8% — alíquotas editáveis na tela, não saem no PDF.
+- **Retenção na fonte** lida das notas: `valor_ret_csll` (PIS+COFINS+CSLL, NT 007)
+  repartido em 0,65/3/1; IRRF 1,5% abate o IRPJ; ISS só quando `tipo_retencao_issqn` = 2/3
+  (Unimed e Fundação retêm, Guenka não). Parte de cada sócio proporcional à divisão da nota.
+  Retido editável por tributo/sócio. "A pagar em guia" = devido − retido.
+- Despesas: Contador e INSS **preenchidos à mão todo mês** (herdam do mês anterior).
+- Líquido a receber = faturamento − impostos − despesas. "Deve cair na conta" =
+  faturamento − retido; recebimentos por fonte comparam com esse esperado.
+- O PDF mostra a retenção para os sócios (quadro devido × retido × a pagar em guia).
+- Conferido em 10/12/2026 com a aba 11-2026: líquido 35.614,88 (planilha 35.614,87 —
+  arredondamento por tributo) e 1.109,38.

@@ -68,7 +68,9 @@ export async function buscarNotasSaidaDoMes(supabase: SupabaseClient, companyId:
   return buscarTudoPaginado((from, to) =>
     supabase
       .from("notas_distribuidas")
-      .select("id, numero, data_emissao, competencia, tomador_cnpj, tomador_nome, valor_servico, descricao_servico")
+      .select(
+        "id, numero, data_emissao, competencia, tomador_cnpj, tomador_nome, valor_servico, descricao_servico, valor_issqn, tipo_retencao_issqn, valor_ret_csll, valor_ret_irrf",
+      )
       .eq("company_id", companyId)
       .eq("direcao", "saida")
       .eq("cancelada", false)

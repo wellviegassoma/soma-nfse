@@ -22,6 +22,15 @@ const REGISTRO: Record<string, RelatorioPersonalizado[]> = {
         "Notas do mês separadas por médico, impostos e despesas de cada sócio, o que já foi recebido direto na PF e o que falta repassar.",
     },
   ],
+  // 414 — IMPERIAL RADIOLOGIA LTDA
+  "034ffa71-54bb-4798-acc1-12d4ac69ac22": [
+    {
+      slug: "imperial-separacao-socios",
+      titulo: "Separação por sócio",
+      descricao:
+        "Notas do mês separadas por médico, impostos por tributo com o que os tomadores já retiveram na fonte e o que vai para guia, despesas e líquido de cada sócio.",
+    },
+  ],
 };
 
 export function relatoriosDaEmpresa(companyId: string): RelatorioPersonalizado[] {
