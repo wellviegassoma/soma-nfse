@@ -19,6 +19,7 @@ const TABS = [
   { href: "analise", label: "Análise" },
   { href: "fator-r", label: "Fator R" },
   { href: "rbt12", label: "RBT12" },
+  { href: "personalizacao", label: "Personalização" },
 ];
 
 export function AdminCompanyTabs({ companyId }: { companyId: string }) {
@@ -29,7 +30,7 @@ export function AdminCompanyTabs({ companyId }: { companyId: string }) {
     <nav className="flex gap-1 border-b border-border">
       {TABS.map((tab) => {
         const href = `${base}/${tab.href}`;
-        const active = pathname === href;
+        const active = pathname === href || pathname.startsWith(`${href}/`);
         return (
           <Link
             key={tab.href}
