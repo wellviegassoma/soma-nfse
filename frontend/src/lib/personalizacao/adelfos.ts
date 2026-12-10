@@ -12,7 +12,19 @@
 // Lógica pura (sem servidor) — usada pela tela e pelo PDF.
 
 export type Socio = { id: string; nome: string };
-export type Fonte = { id: string; nome: string; recebidoDireto: boolean };
+export type Fonte = {
+  id: string;
+  nome: string;
+  recebidoDireto: boolean;
+  /**
+   * Fonte paga "por recebimento" (Gestão OPME): a nota emitida no mês só gera
+   * o imposto; o que entra para o sócio é o que a fonte pagou no mês, em
+   * geral referente a outro mês. Fica fora do faturamento do quadro.
+   */
+  porRecebimento?: boolean;
+};
+
+export type RecebidoFonte = { valores: Record<string, number>; referencia: string; data: string | null };
 
 export type NotaRelatorio = {
   /** notas_distribuidas.id; null = lançamento manual (sem nota). */
@@ -45,6 +57,8 @@ export type DadosAdelfos = {
   recebidoManual: Record<string, number | null>;
   /** Pagamento recebido na conta da empresa, por fonte. */
   recebimentos: Record<string, Recebimento>;
+  /** Fontes por recebimento (OPME): quanto cada sócio recebeu no mês, referente a qual mês. */
+  recebidoPorFonte: Record<string, RecebidoFonte>;
   observacoes: string;
 };
 
@@ -71,7 +85,7 @@ export const FONTES_PADRAO: Fonte[] = [
   { id: "unimed", nome: "Unimed", recebidoDireto: false },
   { id: "santa-teresa", nome: "Santa Teresa", recebidoDireto: false },
   { id: "check-up", nome: "Check-up", recebidoDireto: false },
-  { id: "gestao-opme", nome: "Gestão OPME", recebidoDireto: false },
+  { id: "gestao-opme", nome: "Gestão OPME", recebidoDireto: false, porRecebimento: true },
   { id: "smh", nome: "SMH", recebidoDireto: true },
   { id: "proadiv", nome: "ProAdiv", recebidoDireto: true },
   { id: "adventista", nome: "Asso. Adv. Sétimo Dia", recebidoDireto: true },
@@ -243,6 +257,7 @@ export function montarMes(notasSistema: NotaSistema[], anterior: DadosAdelfos | 
     impostosManual: {},
     recebidoManual: {},
     recebimentos: {},
+    recebidoPorFonte: {},
     observacoes: "",
   };
   return sincronizarNotas(base, notasSistema).dados;
@@ -303,14 +318,32 @@ export function notaFechada(n: NotaRelatorio): boolean {
   return Math.abs(soma - n.valor) <= 0.009;
 }
 
+export type BlocoRecebimento = {
+  fonte: Fonte;
+  /** Notas emitidas no mês para esta fonte (só geram imposto). */
+  emitido: Record<string, number>;
+  imposto: Record<string, number>;
+  /** Recebido da fonte no mês (de notas de outros meses). */
+  recebido: Record<string, number>;
+  /** recebido − imposto: entra no líquido do sócio. */
+  resultado: Record<string, number>;
+  referencia: string;
+  data: string | null;
+  totais: { emitido: number; imposto: number; recebido: number; resultado: number };
+};
+
 export type Quadro = {
-  /** fonteId → socioId → R$ (só fontes com algum valor no mês, na ordem configurada). */
+  /** Fontes normais com algum valor no mês (na ordem configurada). */
   porFonte: { fonte: Fonte; valores: Record<string, number>; total: number }[];
+  /** Fontes por recebimento (OPME) — bloco à parte. */
+  porRecebimento: BlocoRecebimento[];
   faturamento: Record<string, number>;
   impostos: Record<string, number>;
   impostosCalculado: Record<string, number>;
   despesas: { linha: LinhaDespesa; total: number }[];
   totalDescontos: Record<string, number>;
+  /** Soma dos blocos por recebimento (recebido − imposto). */
+  resultadoRecebimento: Record<string, number>;
   liquido: Record<string, number>;
   recebido: Record<string, number>;
   recebidoCalculado: Record<string, number>;
@@ -319,6 +352,7 @@ export type Quadro = {
     faturamento: number;
     impostos: number;
     descontos: number;
+    resultadoRecebimento: number;
     liquido: number;
     recebido: number;
     diferenca: number;
@@ -333,6 +367,7 @@ const soma = (r: Record<string, number>) => arred(Object.values(r).reduce((a, b)
 export function calcularQuadro(d: DadosAdelfos): Quadro {
   const ids = d.socios.map((s) => s.id);
   const zero = () => Object.fromEntries(ids.map((i) => [i, 0])) as Record<string, number>;
+  const arredR = (r: Record<string, number>) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, arred(v)]));
 
   const porFonteMap = new Map<string, Record<string, number>>();
   let semDono = 0;
@@ -352,28 +387,51 @@ export function calcularQuadro(d: DadosAdelfos): Quadro {
     }
   }
 
-  const fontesOrdenadas = [
+  const fontesOrdenadas: Fonte[] = [
     ...d.fontes,
     // Fonte usada numa nota mas apagada da configuração — não some do quadro.
     ...[...porFonteMap.keys()]
       .filter((id) => !d.fontes.some((f) => f.id === id))
       .map((id) => ({ id, nome: id, recebidoDireto: false })),
   ];
+
   const porFonte = fontesOrdenadas
-    .filter((f) => porFonteMap.has(f.id))
+    .filter((f) => !f.porRecebimento && porFonteMap.has(f.id))
     .map((f) => {
-      const valores = Object.fromEntries(Object.entries(porFonteMap.get(f.id)!).map(([k, v]) => [k, arred(v)]));
+      const valores = arredR(porFonteMap.get(f.id)!);
       return { fonte: f, valores, total: soma(valores) };
+    });
+
+  const porRecebimento: BlocoRecebimento[] = fontesOrdenadas
+    .filter((f) => f.porRecebimento)
+    .map((f) => {
+      const emitido = arredR(porFonteMap.get(f.id) ?? zero());
+      const info = d.recebidoPorFonte[f.id];
+      const recebido = Object.fromEntries(ids.map((id) => [id, arred(Number(info?.valores[id]) || 0)]));
+      const imposto = Object.fromEntries(ids.map((id) => [id, arred(emitido[id] * d.aliquota)]));
+      const resultado = Object.fromEntries(ids.map((id) => [id, arred(recebido[id] - imposto[id])]));
+      return {
+        fonte: f,
+        emitido,
+        imposto,
+        recebido,
+        resultado,
+        referencia: info?.referencia ?? "",
+        data: info?.data ?? null,
+        totais: { emitido: soma(emitido), imposto: soma(imposto), recebido: soma(recebido), resultado: soma(resultado) },
+      };
     });
 
   const faturamento = zero();
   const recebidoCalculado = zero();
+  const resultadoRecebimento = zero();
   for (const linha of porFonte) {
     for (const id of ids) {
       faturamento[id] += linha.valores[id];
       if (linha.fonte.recebidoDireto) recebidoCalculado[id] += linha.valores[id];
     }
   }
+  for (const b of porRecebimento) for (const id of ids) resultadoRecebimento[id] += b.resultado[id];
 
   const impostosCalculado = zero();
   const impostos = zero();
@@ -384,12 +442,13 @@ export function calcularQuadro(d: DadosAdelfos): Quadro {
   for (const id of ids) {
     faturamento[id] = arred(faturamento[id]);
     recebidoCalculado[id] = arred(recebidoCalculado[id]);
+    resultadoRecebimento[id] = arred(resultadoRecebimento[id]);
     impostosCalculado[id] = arred(faturamento[id] * d.aliquota);
     const manual = d.impostosManual[id];
     impostos[id] = manual === null || manual === undefined ? impostosCalculado[id] : arred(manual);
     const desp = d.despesas.reduce((a, l) => a + (Number(l.valores[id]) || 0), 0);
     totalDescontos[id] = arred(impostos[id] + desp);
-    liquido[id] = arred(faturamento[id] - totalDescontos[id]);
+    liquido[id] = arred(faturamento[id] - totalDescontos[id] + resultadoRecebimento[id]);
     const rManual = d.recebidoManual[id];
     recebido[id] = rManual === null || rManual === undefined ? recebidoCalculado[id] : arred(rManual);
     diferenca[id] = arred(liquido[id] - recebido[id]);
@@ -397,6 +456,7 @@ export function calcularQuadro(d: DadosAdelfos): Quadro {
 
   return {
     porFonte,
+    porRecebimento,
     faturamento,
     impostos,
     impostosCalculado,
@@ -405,6 +465,7 @@ export function calcularQuadro(d: DadosAdelfos): Quadro {
       total: arred(ids.reduce((a, id) => a + (Number(linha.valores[id]) || 0), 0)),
     })),
     totalDescontos,
+    resultadoRecebimento,
     liquido,
     recebido,
     recebidoCalculado,
@@ -413,6 +474,7 @@ export function calcularQuadro(d: DadosAdelfos): Quadro {
       faturamento: soma(faturamento),
       impostos: soma(impostos),
       descontos: soma(totalDescontos),
+      resultadoRecebimento: soma(resultadoRecebimento),
       liquido: soma(liquido),
       recebido: soma(recebido),
       diferenca: soma(diferenca),
@@ -429,13 +491,17 @@ export function lerDados(raw: unknown): DadosAdelfos | null {
   return {
     versao: 1,
     socios: r.socios?.length ? r.socios : SOCIOS_PADRAO,
-    fontes: r.fontes?.length ? r.fontes : FONTES_PADRAO,
+    // Meses salvos antes da regra da OPME (10/12/2026): OPME passa a ser por recebimento.
+    fontes: (r.fontes?.length ? r.fontes : FONTES_PADRAO).map((f) =>
+      f.id === "gestao-opme" && f.porRecebimento === undefined ? { ...f, porRecebimento: true } : f,
+    ),
     aliquota: typeof r.aliquota === "number" ? r.aliquota : 0.1533,
     notas: r.notas ?? [],
     despesas: r.despesas ?? despesasPadrao(),
     impostosManual: r.impostosManual ?? {},
     recebidoManual: r.recebidoManual ?? {},
     recebimentos: r.recebimentos ?? {},
+    recebidoPorFonte: r.recebidoPorFonte ?? {},
     observacoes: r.observacoes ?? "",
   };
 }

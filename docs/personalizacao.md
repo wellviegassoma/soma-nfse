@@ -59,9 +59,14 @@ Substitui a planilha `088 - Adelfos Medical LTDA/Fiscal/Separação por nota ofi
   <nome>"; um só → nota inteira dele; vários → lê o "R$ x" depois de cada nome e só aceita
   se a soma bater (ex.: Unimed com produção de dois médicos). Sem certeza (ex.: nota da
   Santa Teresa, que não traz o médico) → fica "sem divisão" e a equipe divide na tela.
-- **Impostos**: faturamento do sócio × **15,33%** (editável; inclui margem para o
-  financeiro deles). Gestão OPME também usa 15,33% (antes era conta à parte a 13,33%).
-  Pode-se digitar o imposto de um sócio por cima do cálculo.
+- **Impostos**: faturamento do sócio × **15,33%** (editável na tela; inclui margem para o
+  financeiro deles — **a alíquota não aparece no PDF**). Pode-se digitar o imposto de um
+  sócio por cima do cálculo.
+- **Gestão OPME (Lucas) é "por recebimento"** (flag `porRecebimento` da fonte): a OPME
+  paga referente a outro mês. A nota emitida no mês fica **fora do faturamento** e só gera
+  imposto (nota × 15,33%); o que a OPME pagou no mês (com "referente a" e data) entra para
+  o sócio. Resultado OPME = recebido − imposto, somado ao líquido. É o bloco M/N da
+  planilha (Gestão OPME / Impostos / Recebido / Líquido), que antes usava 13,33%.
 - **Despesas por sócio**: Contador (150/150/440/150), INSS (salário mínimo × 31% ÷ 4),
   Despesas Adm Santa, Certificado — linhas editáveis, dá para criar/remover; valor
   negativo soma ao líquido. Mês novo herda do anterior (menos Despesas Adm Santa, que zera).

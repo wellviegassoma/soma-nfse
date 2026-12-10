@@ -18,6 +18,7 @@ import {
 } from "@/lib/personalizacao/adelfos";
 import { CampoValor, fmt } from "./CampoValor";
 import { ImpressaoAdelfos } from "./ImpressaoAdelfos";
+import { QuadroAdelfos } from "./QuadroAdelfos";
 
 type Gravado = { status: "RASCUNHO" | "PRONTO"; atualizadoEm: string; atualizadoPor: string | null } | null;
 
@@ -189,154 +190,7 @@ export function RelatorioAdelfos({
       </div>
 
       {/* ------------------------------------------------ quadro */}
-      <Card className="overflow-x-auto p-4 print:hidden">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-foreground">Quadro do mês</h3>
-          <label className="flex items-center gap-2 text-sm text-foreground/70">
-            Alíquota de impostos
-            <CampoValor
-              valor={arred(dados.aliquota * 100)}
-              onChange={(v) => mudar((d) => void (d.aliquota = (v ?? 0) / 100))}
-              className="w-20 border-border"
-            />
-            %
-          </label>
-        </div>
-        <table className="w-full min-w-[760px] text-sm">
-          <thead>
-            <tr className="border-b border-border">
-              <th className={th}>Sócios</th>
-              {socios.map((s) => (
-                <th key={s.id} className={thNum}>
-                  {s.nome}
-                </th>
-              ))}
-              <th className={thNum}>Total</th>
-              <th className={th} title="Marcado = o médico recebe direto na conta PF (entra em “Valor já recebido”)">
-                Recebe na PF
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {quadro.porFonte.map((l) => (
-              <tr key={l.fonte.id} className="border-b border-border/50">
-                <td className="px-2 py-1 text-foreground/80">{l.fonte.nome}</td>
-                {socios.map((s) => (
-                  <td key={s.id} className={tdNum}>
-                    {fmt(l.valores[s.id] ?? 0)}
-                  </td>
-                ))}
-                <td className={cn(tdNum, "font-medium")}>{fmt(l.total)}</td>
-                <td className="px-2 py-1">
-                  <input
-                    type="checkbox"
-                    checked={l.fonte.recebidoDireto}
-                    onChange={(e) =>
-                      mudar((d) => {
-                        const f = d.fontes.find((x) => x.id === l.fonte.id);
-                        if (f) f.recebidoDireto = e.target.checked;
-                        else d.fontes.push({ ...l.fonte, recebidoDireto: e.target.checked });
-                      })
-                    }
-                  />
-                </td>
-              </tr>
-            ))}
-            <LinhaTotal rotulo="Faturamento" valores={quadro.faturamento} total={quadro.totais.faturamento} socios={socios} forte />
-
-            <tr className="border-b border-border/50">
-              <td className="px-2 py-1 text-foreground/80">Impostos ({fmt(dados.aliquota * 100)}%)</td>
-              {socios.map((s) => {
-                const manual = dados.impostosManual[s.id];
-                const temManual = manual !== null && manual !== undefined;
-                return (
-                  <td key={s.id} className="px-1 py-0.5">
-                    <CampoValor
-                      valor={quadro.impostos[s.id]}
-                      destaque={temManual}
-                      title={temManual ? `Digitado. Calculado: ${fmt(quadro.impostosCalculado[s.id])} — apague para voltar ao calculado` : undefined}
-                      onChange={(v) => mudar((d) => void (d.impostosManual[s.id] = v))}
-                    />
-                  </td>
-                );
-              })}
-              <td className={tdNum}>{fmt(quadro.totais.impostos)}</td>
-              <td />
-            </tr>
-            {dados.despesas.map((linha, i) => (
-              <tr key={linha.id} className="group border-b border-border/50">
-                <td className="px-2 py-0.5">
-                  <div className="flex items-center gap-1">
-                    <input
-                      value={linha.nome}
-                      onChange={(e) => mudar((d) => void (d.despesas[i].nome = e.target.value))}
-                      className="h-8 w-full rounded-md border border-transparent bg-transparent px-1 text-sm text-foreground/80 outline-none hover:border-border focus:border-brand"
-                    />
-                    <button
-                      title="Remover linha"
-                      className="invisible text-foreground/40 hover:text-danger group-hover:visible"
-                      onClick={() => confirm(`Remover a linha “${linha.nome}”?`) && mudar((d) => void d.despesas.splice(i, 1))}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                </td>
-                {socios.map((s) => (
-                  <td key={s.id} className="px-1 py-0.5">
-                    <CampoValor
-                      valor={linha.valores[s.id] ?? 0}
-                      onChange={(v) => mudar((d) => void (d.despesas[i].valores[s.id] = v ?? 0))}
-                    />
-                  </td>
-                ))}
-                <td className={tdNum}>{fmt(quadro.despesas[i]?.total ?? 0)}</td>
-                <td />
-              </tr>
-            ))}
-            <tr>
-              <td colSpan={socios.length + 3} className="px-2 py-1">
-                <button
-                  className="text-xs font-medium text-brand hover:underline"
-                  onClick={() =>
-                    mudar((d) => void d.despesas.push({ id: `linha-${Date.now()}`, nome: "Nova despesa", valores: {} }))
-                  }
-                >
-                  + linha de despesa / ajuste
-                </button>
-                <span className="ml-2 text-xs text-foreground/45">(valor negativo soma ao líquido)</span>
-              </td>
-            </tr>
-            <LinhaTotal rotulo="Total descontos" valores={quadro.totalDescontos} total={quadro.totais.descontos} socios={socios} />
-            <LinhaTotal rotulo="Líquido" valores={quadro.liquido} total={quadro.totais.liquido} socios={socios} forte />
-            <tr className="border-b border-border/50">
-              <td className="px-2 py-1 text-foreground/80" title="Soma das fontes marcadas “Recebe na PF”">
-                Valor já recebido
-              </td>
-              {socios.map((s) => {
-                const manual = dados.recebidoManual[s.id];
-                const temManual = manual !== null && manual !== undefined;
-                return (
-                  <td key={s.id} className="px-1 py-0.5">
-                    <CampoValor
-                      valor={quadro.recebido[s.id]}
-                      destaque={temManual}
-                      title={temManual ? `Digitado. Calculado: ${fmt(quadro.recebidoCalculado[s.id])} — apague para voltar ao calculado` : undefined}
-                      onChange={(v) => mudar((d) => void (d.recebidoManual[s.id] = v))}
-                    />
-                  </td>
-                );
-              })}
-              <td className={tdNum}>{fmt(quadro.totais.recebido)}</td>
-              <td />
-            </tr>
-            <LinhaTotal rotulo="Diferença a repassar" valores={quadro.diferenca} total={quadro.totais.diferenca} socios={socios} forte destaque />
-          </tbody>
-        </table>
-        <p className="mt-2 text-xs text-foreground/45">
-          Campos em amarelo foram digitados por cima do cálculo; apague o valor para voltar ao calculado. Aceita somas como
-          na planilha (ex.: 8600+18378,95).
-        </p>
-      </Card>
+      <QuadroAdelfos dados={dados} quadro={quadro} mudar={mudar} />
 
       {/* ------------------------------------------------ recebimentos na conta da empresa */}
       <Card className="overflow-x-auto p-4 print:hidden">
@@ -390,7 +244,7 @@ export function RelatorioAdelfos({
           </tbody>
         </table>
         <p className="mt-2 text-xs text-foreground/45">
-          Fontes marcadas “Recebe na PF” no quadro não aparecem aqui. Uma nota pode ser recebida em outro mês — use a
+          Fontes que o médico recebe na PF e fontes por recebimento (OPME) não aparecem aqui. Uma nota pode ser recebida em outro mês — use a
           observação.
         </p>
       </Card>
@@ -589,6 +443,17 @@ export function RelatorioAdelfos({
                   />
                   recebe na PF
                 </label>
+                <label
+                  className="flex items-center gap-1 text-xs text-foreground/60"
+                  title="Nota do mês só gera imposto; entra para o sócio o que a fonte pagou no mês (ex.: Gestão OPME)"
+                >
+                  <input
+                    type="checkbox"
+                    checked={!!f.porRecebimento}
+                    onChange={(e) => mudar((d) => void (d.fontes[i].porRecebimento = e.target.checked))}
+                  />
+                  por recebimento
+                </label>
               </div>
             ))}
             <button
@@ -616,35 +481,6 @@ export function RelatorioAdelfos({
 
       <ImpressaoAdelfos empresa={empresa} competencia={competencia} dados={dados} quadro={quadro} />
     </div>
-  );
-}
-
-function LinhaTotal({
-  rotulo,
-  valores,
-  total,
-  socios,
-  forte,
-  destaque,
-}: {
-  rotulo: string;
-  valores: Record<string, number>;
-  total: number;
-  socios: { id: string }[];
-  forte?: boolean;
-  destaque?: boolean;
-}) {
-  return (
-    <tr className={cn("border-b border-border", forte && "font-semibold", destaque && "bg-brand/5")}>
-      <td className="px-2 py-1.5">{rotulo}</td>
-      {socios.map((s) => (
-        <td key={s.id} className={cn(tdNum, "py-1.5", (valores[s.id] ?? 0) < 0 && "text-danger")}>
-          {fmt(valores[s.id] ?? 0)}
-        </td>
-      ))}
-      <td className={cn(tdNum, "py-1.5")}>{fmt(total)}</td>
-      <td />
-    </tr>
   );
 }
 
