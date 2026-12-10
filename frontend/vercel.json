@@ -94,6 +94,14 @@
       "schedule": "45 15 * * *"
     },
     {
+      "path": "/api/cron/carne-leao",
+      "schedule": "50 11 * * *"
+    },
+    {
+      "path": "/api/cron/carne-leao?rodada=2",
+      "schedule": "50 15 * * *"
+    },
+    {
       "path": "/api/cron/extratos-regua",
       "schedule": "0 12 * * 1-5"
     }

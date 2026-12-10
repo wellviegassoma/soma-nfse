@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Carnê-Leão · protótipo (dados fictícios)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#f4f6f9; --fg:#0f1729; --surface:#fff; --muted:#f8fafc; --border:#e2e8f0;
+    --brand:#1d4ed8; --brand-soft:#eff4ff;
+    --ded:#0f766e; --ded-soft:#e6f4f1;      /* dedutível */
+    --nd:#64748b;  --nd-soft:#eef1f5;       /* não dedutível */
+    --fora:#c2410c; --fora-soft:#fff1e8;    /* fora do livro-caixa (pessoal) */
+    --ia:#7c3aed; --ia-soft:#f3edff;        /* trabalho da IA */
+    --ok:#15803d; --warn:#b45309; --warn-soft:#fffbeb; --bad:#dc2626;
+    --mono:"Geist Mono",ui-monospace,Consolas,"SF Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 "Geist",system-ui,sans-serif}
+  button{font:inherit;cursor:pointer}
+  :focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:6px}
+  .num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+  .top{position:sticky;top:0;z-index:5;background:rgba(255,255,255,.92);backdrop-filter:blur(6px);border-bottom:1px solid var(--border)}
+  .top .in{max-width:1240px;margin:auto;height:60px;display:flex;align-items:center;gap:14px;padding:0 20px}
+  .logo{font-weight:700;letter-spacing:.04em;color:var(--brand)}
+  .sep{width:1px;height:26px;background:var(--border)}
+  .mod{font-weight:600;color:#0f172999}
+  .proto{margin-left:auto;font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid #f6dfb5;padding:4px 10px;border-radius:999px}
+  .wrap{max-width:1240px;margin:auto;padding:22px 20px 60px}
+  nav.tabs{display:flex;gap:2px;border-bottom:1px solid var(--border);margin-bottom:22px;overflow-x:auto}
+  nav.tabs button{background:none;border:0;border-bottom:2px solid transparent;padding:10px 14px;color:#0f172980;font-weight:500;white-space:nowrap}
+  nav.tabs button[aria-selected=true]{color:var(--brand);border-color:var(--brand)}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:0 1px 2px #0f17290a}
+  .eyebrow{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#0f172980}
+  .small{font-size:12px;color:#0f172999}
+  .btn{border:1px solid var(--border);background:var(--surface);border-radius:9px;padding:6px 12px;font-size:13px;font-weight:500}
+  .btn:hover{background:var(--muted)}
+  .btn.p{background:var(--brand);border-color:var(--brand);color:#fff}
+  .btn.ia{background:var(--ia);border-color:var(--ia);color:#fff}
+  .pill{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px}
+  .p-ded{background:var(--ded-soft);color:var(--ded)} .p-nd{background:var(--nd-soft);color:var(--nd)} .p-fora{background:var(--fora-soft);color:var(--fora)}
+  .p-ia{background:var(--ia-soft);color:var(--ia)} .p-warn{background:var(--warn-soft);color:var(--warn)}
+  .view{display:none} .view.on{display:block}
+
+  /* ---------- Painel ---------- */
+  .head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:14px;margin-bottom:18px}
+  .who{display:flex;align-items:center;gap:12px}
+  .avatar{width:50px;height:50px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fde68a,#d97706 70%);display:grid;place-items:center;color:#fff;font-weight:700;font-size:20px;position:relative}
+  .avatar i{position:absolute;right:-2px;bottom:-2px;width:19px;height:19px;border-radius:50%;background:#fff;color:var(--ia);display:grid;place-items:center;font-style:normal;font-size:11px;box-shadow:0 0 0 1px #ddd6fe}
+  h1{font-size:20px;margin:0;font-weight:600}
+  .comp{display:flex;align-items:center;gap:8px;font-weight:600}
+  .comp button{border:1px solid var(--border);background:var(--surface);border-radius:8px;width:30px;height:30px}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
+  .kpi{padding:14px 16px}
+  .kpi b{display:block;font-size:20px;font-weight:600;margin:2px 0}
+  .fluxo{padding:14px 16px;margin-bottom:14px}
+  .steps{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+  .steps .n{font-size:11px;color:#0f172980}
+  .filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+  .chip{border:1px solid var(--border);background:var(--surface);border-radius:9px;padding:6px 12px;font-size:13px;color:#0f1729b3}
+  .chip[aria-pressed=true]{background:var(--brand);border-color:var(--brand);color:#fff}
+  .search{margin-left:auto;height:34px;border:1px solid var(--border);border-radius:9px;padding:0 12px;width:220px;font:inherit}
+  .rows .row{display:grid;grid-template-columns:230px 1fr 250px;gap:16px;align-items:center;padding:12px 16px;border-top:1px solid var(--border)}
+  .rows .row:first-child{border-top:0}
+  .rows .row:hover{background:var(--muted)}
+  .nome{font-weight:500;cursor:pointer}
+  .nome:hover{color:var(--brand)}
+  .esteira{display:flex;align-items:flex-start;min-width:0}
+  .et{flex:1;min-width:72px;display:flex;align-items:flex-start}
+  .et .b{flex:1;text-align:center}
+  .et .l{font-size:10px;color:#0f172980}
+  .dot{margin:2px auto 0;width:26px;height:26px;border-radius:50%;border:2px solid;display:grid;place-items:center;font-size:12px;font-weight:700}
+  .ok{border-color:#10b981;color:#059669} .pend{border-color:#f59e0b;color:#d97706} .prob{border-color:#f43f5e;color:#e11d48} .na{border-color:var(--border);color:#0f17294d} .iaon{border-color:var(--ia);color:var(--ia);background:var(--ia-soft)}
+  .et .t{font-size:11px;font-weight:500;line-height:1.2;margin-top:2px}
+  .lnk{height:2px;width:10px;background:var(--border);margin-top:22px}
+  .lnk.g{background:#34d399}
+
+  /* signature: a régua do mês (receita das notas × livro-caixa) */
+  .regua{display:flex;flex-direction:column;gap:4px}
+  .regua .linha{display:flex;align-items:center;gap:8px}
+  .regua .lab{width:54px;font-size:10.5px;color:#0f172980;text-align:right}
+  .bar{flex:1;height:9px;border-radius:5px;background:var(--muted);display:flex;overflow:hidden;box-shadow:inset 0 0 0 1px var(--border)}
+  .bar span{display:block;height:100%}
+  .s-rec{background:linear-gradient(90deg,#1d4ed8,#3b82f6)}
+  .s-ded{background:var(--ded)} .s-nd{background:#94a3b8} .s-fora{background:var(--fora)}
+  .regua .v{width:84px;font-size:11.5px;text-align:right}
+
+  /* ---------- Mês do cliente ---------- */
+  .cli-head{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between;margin-bottom:14px}
+  .ano{display:flex;gap:4px;margin-top:8px}
+  .ano button{border:1px solid var(--border);background:var(--surface);border-radius:7px;padding:3px 0;width:42px;font-size:11px;color:#0f172999;position:relative}
+  .ano button::after{content:"";position:absolute;left:50%;bottom:-5px;transform:translateX(-50%);width:6px;height:6px;border-radius:50%;background:var(--c,transparent)}
+  .ano button[aria-current=true]{border-color:var(--brand);color:var(--brand);font-weight:600}
+  .resumo{display:grid;grid-template-columns:1.1fr 1fr 1fr 1fr;gap:12px;margin-bottom:14px}
+  .resumo .card{padding:13px 15px}
+  .resumo b{font-size:18px;font-weight:600;display:block}
+  .fonte{display:inline-flex;align-items:center;gap:5px;margin-top:6px;font-size:11.5px;color:var(--brand);background:var(--brand-soft);padding:2px 8px;border-radius:6px}
+  .work{display:grid;grid-template-columns:1fr 380px;gap:14px;align-items:start}
+  .drop{border:1.5px dashed #b6c4dc;border-radius:12px;padding:14px;text-align:center;color:#0f172999;background:var(--muted);margin:12px}
+  .drop b{color:var(--fg)}
+  .grupo{border-top:1px solid var(--border)}
+  .grupo>h3{margin:0;padding:11px 16px;font-size:13px;display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none}
+  .grupo>h3 .cnt{color:#0f172980;font-weight:500}
+  .grupo>h3 .tot{margin-left:auto}
+  .lanc{display:grid;grid-template-columns:62px 1fr 150px 96px;gap:10px;align-items:center;padding:9px 16px 9px 22px;border-top:1px solid #eef2f7;cursor:pointer;position:relative}
+  .lanc:hover{background:var(--muted)}
+  .lanc[aria-selected=true]{background:var(--brand-soft)}
+  .lanc[aria-selected=true]::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--brand)}
+  .lanc .d{font-size:12px;color:#0f172999}
+  .lanc .h{min-width:0}
+  .lanc .h div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .lanc .h .why{font-size:11.5px;color:#0f172999}
+  .lanc .val{text-align:right;font-weight:500}
+  .conta{font-size:11.5px}
+  .conta code{font-family:var(--mono);font-size:11px;color:#0f172980}
+  .acoes{display:flex;gap:6px;padding:0 16px 10px 22px;flex-wrap:wrap}
+  .doc{position:sticky;top:76px;padding:0;overflow:hidden}
+  .doc .tb{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border);font-size:12.5px}
+  .paper{margin:14px;background:#fff;border:1px solid var(--border);border-radius:6px;padding:16px 18px;font-size:12px;box-shadow:0 6px 18px #0f172914;min-height:300px}
+  .paper .tt{font-weight:700;font-size:13px;letter-spacing:.02em}
+  .paper hr{border:0;border-top:1px dashed #cbd5e1;margin:10px 0}
+  .paper .r{display:flex;justify-content:space-between;gap:8px;margin:3px 0}
+  mark{background:#fef08a;border-radius:3px;padding:0 3px;box-shadow:0 0 0 1px #facc15}
+  .ialeu{margin:0 14px 14px;padding:10px 12px;border-radius:10px;background:var(--ia-soft);font-size:12.5px;color:#4c1d95}
+  .ialeu b{color:var(--ia)}
+
+  /* ---------- Plano ---------- */
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#0f172980;text-align:left;padding:9px 12px;border-bottom:1px solid var(--border);font-weight:600}
+  td{padding:8px 12px;border-top:1px solid #eef2f7}
+  .twocol{display:grid;grid-template-columns:1.35fr 1fr;gap:14px;align-items:start}
+  .explica{padding:16px 18px}
+  .explica h3{margin:0 0 6px;font-size:15px}
+  .explica p{margin:6px 0;color:#0f1729cc}
+  .deparatbl td:last-child{text-align:right}
+
+  /* ---------- Histórico ---------- */
+  .opts{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:14px 0}
+  .opt{padding:16px}
+  .opt h3{margin:4px 0 6px;font-size:15px}
+  .opt p{margin:0 0 10px;color:#0f1729cc;font-size:13px}
+  .grade{overflow-x:auto}
+  .grade table td,.grade table th{text-align:center;padding:7px 6px}
+  .grade table td:first-child,.grade table th:first-child{text-align:left}
+  .q{display:inline-block;width:16px;height:16px;border-radius:4px}
+  .q.l{background:var(--ded)} .q.h{background:#99c9c2} .q.f{background:#e2e8f0} .q.x{background:#fff;box-shadow:inset 0 0 0 1.5px #cbd5e1}
+
+  @media (max-width:980px){
+    .kpis,.resumo{grid-template-columns:1fr 1fr}
+    .rows .row{grid-template-columns:1fr}
+    .work,.twocol{grid-template-columns:1fr}
+    .doc{position:static}
+    .opts{grid-template-columns:1fr}
+  }
+  @media (prefers-reduced-motion:no-preference){
+    .bar span{animation:grow .7s ease-out both}
+    @keyframes grow{from{transform:scaleX(0);transform-origin:left}}
+  }
+</style>
+</head>
+<body>
+<div class="top"><div class="in">
+  <span class="logo">SOMA</span><span class="sep"></span><span class="mod">Carnê-Leão</span>
+  <span class="proto">Protótipo para aprovação · dados fictícios</span>
+</div></div>
+
+<div class="wrap">
+  <nav class="tabs" role="tablist">
+    <button role="tab" aria-selected="true" data-v="painel">Painel do mês</button>
+    <button role="tab" aria-selected="false" data-v="cliente">Mês do cliente</button>
+    <button role="tab" aria-selected="false" data-v="plano">Plano de contas SOMA</button>
+    <button role="tab" aria-selected="false" data-v="hist">Histórico 2026</button>
+  </nav>
+
+  <!-- ================= PAINEL ================= -->
+  <section class="view on" id="painel">
+    <div class="head">
+      <div class="who">
+        <div class="avatar">A<i>✦</i></div>
+        <div>
+          <h1>Aslan · Carnê-Leão</h1>
+          <div class="small">Analista de IA da SOMA para o livro-caixa dos clientes pessoa física</div>
+        </div>
+      </div>
+      <div class="comp"><button aria-label="Mês anterior">‹</button> Competência novembro/2026 <button aria-label="Próximo mês">›</button></div>
+    </div>
+
+    <div class="kpis">
+      <div class="card kpi"><div class="eyebrow">Clientes no mês</div><b class="num">55</b><div class="small">3 marcados como "não fazer"</div></div>
+      <div class="card kpi"><div class="eyebrow">Documentos</div><b class="num">418</b><div class="small">409 lidos pela IA · 9 na fila · custo US$ 6,12</div></div>
+      <div class="card kpi"><div class="eyebrow">Notas emitidas (busca)</div><b class="num">R$ 612.480</b><div class="small">31 clientes com nota · rendimento oficial vem do Receita Saúde</div></div>
+      <div class="card kpi"><div class="eyebrow">Despesas no livro-caixa</div><b class="num">R$ 148.930</b><div class="small"><span style="color:var(--ded)">R$ 121.400 dedutíveis</span> · R$ 27.530 não dedutíveis</div></div>
+    </div>
+
+    <div class="card fluxo">
+      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
+        <strong style="font-size:14px">Fluxo do mês, na ordem</strong>
+        <span class="small">Rotina automática: leitura a cada upload, conferência do Aslan às 8h30 e 12h30 · última hoje 12:31</span>
+      </div>
+      <div class="steps">
+        <span class="n">1.</span><button class="btn">Buscar notas de todos (55)</button>
+        <span class="n">2.</span><button class="btn">Ler documentos na fila (9)</button>
+        <span class="n">3.</span><button class="btn ia">✦ Aslan conferir (12)</button>
+        <span class="n">4.</span><button class="btn">Resolver pendências (7)</button>
+        <span class="n">5.</span><button class="btn p">Gerar CSVs do eCAC (38)</button>
+        <span class="n">6.</span><button class="btn">Marcar lançados no eCAC</button>
+        <span class="n">7.</span><button class="btn">Cobrar documentos que faltam (6)</button>
+      </div>
+    </div>
+
+    <div class="filters">
+      <button class="chip" aria-pressed="true">Precisa de você <b>7</b></button>
+      <button class="chip" aria-pressed="false">Com o Aslan <b>12</b></button>
+      <button class="chip" aria-pressed="false">Prontos para o eCAC <b>38</b></button>
+      <button class="chip" aria-pressed="false">Lançados <b>0</b></button>
+      <button class="chip" aria-pressed="false">Todos <b>55</b></button>
+      <input class="search" placeholder="Buscar cliente" aria-label="Buscar cliente">
+    </div>
+
+    <div class="card rows" id="rows"></div>
+    <p class="small" style="margin-top:10px">A régua à direita compara o que entrou (notas emitidas, buscadas na Receita) com o que saiu no livro-caixa: <span style="color:var(--ded)">■ dedutível</span> <span style="color:#94a3b8">■ não dedutível</span> <span style="color:var(--fora)">■ fora do livro (pessoal)</span>. Clique no nome para abrir o mês do cliente.</p>
+  </section>
+
+  <!-- ================= CLIENTE ================= -->
+  <section class="view" id="cliente">
+    <div class="cli-head">
+      <div>
+        <div class="small">‹ Painel · Fisioterapeuta · ocupação 231 · responsável Ana</div>
+        <h1>Dra. Helena Prado</h1>
+        <div class="ano" aria-label="Meses de 2026">
+          <button style="--c:#99c9c2">jan</button><button style="--c:#99c9c2">fev</button><button style="--c:#99c9c2">mar</button><button style="--c:#99c9c2">abr</button><button style="--c:#99c9c2">mai</button><button style="--c:#99c9c2">jun</button><button style="--c:#0f766e">jul</button><button style="--c:#0f766e">ago</button><button style="--c:#0f766e">set</button><button style="--c:#0f766e">out</button><button aria-current="true" style="--c:#f59e0b">nov</button><button>dez</button>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn">+ Lançamento manual</button>
+        <button class="btn ia">✦ Pedir revisão ao Opus</button>
+        <button class="btn p">Gerar CSV do eCAC</button>
+      </div>
+    </div>
+
+    <div class="resumo">
+      <div class="card"><div class="eyebrow">Rendimento do mês</div><b class="num">R$ 18.640,00</b>
+        <span class="fonte">◉ vindo das notas emitidas (12 NFS-e)</span>
+        <div class="small" style="margin-top:6px">No eCAC o rendimento entra pelo Receita Saúde. Em 2027 a nota passa a ser obrigatória (CNPJ técnico).</div></div>
+      <div class="card"><div class="eyebrow">Dedutível</div><b class="num" style="color:var(--ded)">R$ 4.912,37</b><div class="small">31 lançamentos · vai para o CSV (P10)</div></div>
+      <div class="card"><div class="eyebrow">Não dedutível</div><b class="num" style="color:var(--nd)">R$ 1.180,00</b><div class="small">3 lançamentos · vai para o CSV (P11)</div></div>
+      <div class="card"><div class="eyebrow">Fora do livro-caixa</div><b class="num" style="color:var(--fora)">R$ 186,40</b><div class="small">2 despesas pessoais · não vão ao eCAC</div></div>
+    </div>
+
+    <div class="work">
+      <div class="card" style="overflow:hidden">
+        <div class="drop">Solte aqui os documentos do mês (PDF, foto do WhatsApp, print do Pix) · <b>o Aslan lê sozinho</b><br><span class="small">22 documentos · 2 NFS-e recebidas puxadas da busca de notas · aluguel de novembro ainda não chegou</span></div>
+
+        <div class="grupo">
+          <h3><span class="pill p-warn">Precisa de você</span><span class="cnt">2</span><span class="tot num">R$ 1.087,40</span></h3>
+          <div id="g-pend"></div>
+        </div>
+        <div class="grupo">
+          <h3><span class="pill p-ia">✦ Resolvido pelo Aslan</span><span class="cnt">34 · por conta</span><span class="tot num">R$ 5.241,87</span></h3>
+          <div id="g-ok"></div>
+        </div>
+      </div>
+
+      <aside class="card doc" aria-label="Documento de origem">
+        <div class="tb"><strong id="docnome">recibo-aluguel-sala.pdf</strong><span class="small" style="margin-left:auto">página 1 de 1</span></div>
+        <div class="paper" id="paper"></div>
+        <div class="ialeu" id="ialeu"></div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ================= PLANO ================= -->
+  <section class="view" id="plano">
+    <div class="twocol">
+      <div class="card" style="overflow:hidden">
+        <div style="padding:14px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <div><strong>Plano de contas SOMA</strong><div class="small">Um único plano para todos os clientes. O Aslan classifica sempre nele.</div></div>
+          <button class="btn">+ Nova conta</button>
+        </div>
+        <table>
+          <thead><tr><th>Conta SOMA</th><th>Lista</th><th>Código no eCAC (padrão)</th><th>Uso</th></tr></thead>
+          <tbody id="plano-body"></tbody>
+        </table>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="card explica">
+          <h3>Como fica igual em todos os clientes</h3>
+          <p>As 14 contas oficiais já existem no Carnê-Leão Web de todo mundo. As contas SOMA são criadas <strong>uma vez</strong> no eCAC de cada cliente, <strong>sempre na mesma ordem</strong>, e recebem o mesmo número em todos: 01.00015, 01.00016…</p>
+          <p>Para cliente novo, o sistema mostra a lista para criar em 5 minutos e confere no primeiro CSV.</p>
+        </div>
+        <div class="card" style="overflow:hidden">
+          <div style="padding:14px 16px"><strong>De-para: Dr. Rafael Teles</strong><div class="small">Este cliente já tinha contas próprias no eCAC. O Aslan leu o print do plano dele e fez a ponte.</div></div>
+          <table class="deparatbl"><thead><tr><th>Conta SOMA</th><th>No eCAC dele</th><th></th></tr></thead>
+            <tbody>
+              <tr><td>Internet</td><td class="num">01.00015</td><td><span class="pill p-ia">✦ lida do print</span></td></tr>
+              <tr><td>Contabilidade</td><td class="num">01.00016</td><td><span class="pill p-ia">✦ lida do print</span></td></tr>
+              <tr><td>Material clínico</td><td class="num">01.00019</td><td><span class="pill p-ia">✦ lida do print</span></td></tr>
+              <tr><td>Software e sistemas</td><td class="small">não existe</td><td><span class="pill p-warn">criar 01.00021</span></td></tr>
+            </tbody></table>
+          <div style="padding:12px 16px"><button class="btn">Enviar print do plano do cliente</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= HISTÓRICO ================= -->
+  <section class="view" id="hist">
+    <div class="head"><div><h1>Trazer o histórico de 2026</h1><div class="small">O que já foi lançado no eCAC entra como "lançado" e não gera CSV de novo. Serve para ter o ano completo de cada cliente.</div></div></div>
+    <div class="opts">
+      <div class="card opt"><span class="pill p-ded">Mais rápido</span><h3>Escrituração do eCAC</h3><p>Para cada cliente, o PDF da escrituração do ano tirado do Carnê-Leão Web. O Aslan lê os lançamentos e os meses ficam completos. Uns poucos centavos por cliente.</p><button class="btn p">Enviar PDFs</button></div>
+      <div class="card opt"><span class="pill p-nd">Sem custo de IA</span><h3>CSVs e planilhas já feitos</h3><p>Os CSVs que geramos e importamos no eCAC este ano e as planilhas dos clientes. A leitura é exata, sem IA.</p><button class="btn">Enviar arquivos</button></div>
+      <div class="card opt"><span class="pill p-ia">✦ Completo</span><h3>Documentos originais</h3><p>Os boletos, recibos e notas do mês de novo, como no fluxo normal. Fica tudo com o documento junto. Mais caro: cerca de US$ 0,015 por documento.</p><button class="btn">Enviar por mês</button></div>
+    </div>
+    <div class="card grade">
+      <table>
+        <thead><tr><th>Cliente</th><th>jan</th><th>fev</th><th>mar</th><th>abr</th><th>mai</th><th>jun</th><th>jul</th><th>ago</th><th>set</th><th>out</th><th>nov</th><th>dez</th></tr></thead>
+        <tbody id="grade"></tbody>
+      </table>
+      <div class="small" style="padding:10px 12px"><span class="q l"></span> feito no sistema &nbsp; <span class="q h"></span> histórico importado &nbsp; <span class="q f"></span> sem movimento &nbsp; <span class="q x"></span> falta trazer</div>
+    </div>
+  </section>
+</div>
+
+<script>
+// ---------- dados fictícios ----------
+const ETAPAS=["Documentos","Notas","Leitura","Aslan","Pendências","CSV","eCAC"];
+const clientes=[
+  {n:"Dra. Helena Prado",p:"Fisioterapeuta",e:["ok:22 docs","ok:12 NFS-e","ok:22/22","ok:conferido","pend:2 itens","na:–","na:–"],rec:18640,ded:4912,nd:1180,fora:237},
+  {n:"Dr. Rafael Teles",p:"Odontólogo",e:["ok:31 docs","ok:8 NFS-e","ok:31/31","prob:aluguel faltando","pend:1 item","na:–","na:–"],rec:24100,ded:9870,nd:2400,fora:0},
+  {n:"Dra. Camila Rezende",p:"Psicóloga",e:["ok:9 docs","na:sem nota","ok:9/9","ok:conferido","prob:possível pessoal","na:–","na:–"],rec:0,ded:1320,nd:0,fora:890},
+  {n:"Dr. Bruno Castilho",p:"Médico",e:["ok:14 docs","ok:21 NFS-e","iaon:lendo 3","pend:aguarda","na:–","na:–","na:–"],rec:41200,ded:6150,nd:3900,fora:0},
+  {n:"Dra. Lívia Monteiro",p:"Fonoaudióloga",e:["pend:0 docs","ok:5 NFS-e","na:–","na:–","na:–","na:–","na:–"],rec:7300,ded:0,nd:0,fora:0},
+];
+const brl=v=>v.toLocaleString("pt-BR",{style:"currency",currency:"BRL",maximumFractionDigits:0});
+const ICON={ok:"✓",pend:"…",prob:"!",na:"–",iaon:"✦"};
+const max=Math.max(...clientes.map(c=>Math.max(c.rec,c.ded+c.nd+c.fora)));
+document.getElementById("rows").innerHTML=clientes.map(c=>{
+  const et=c.e.map((s,i)=>{const[k,t]=s.split(":");return `<div class="et"><div class="b"><div class="l">${ETAPAS[i]}</div><div class="dot ${k}">${ICON[k]}</div><div class="t">${t}</div></div>${i<c.e.length-1?`<div class="lnk ${k==="ok"?"g":""}"></div>`:""}</div>`}).join("");
+  const w=v=>(v/max*100).toFixed(1)+"%";
+  return `<div class="row"><div><div class="nome" data-go="cliente">${c.n}</div><div class="small">${c.p}</div></div>
+  <div class="esteira">${et}</div>
+  <div class="regua">
+    <div class="linha"><span class="lab">Notas</span><div class="bar"><span class="s-rec" style="width:${w(c.rec)}"></span></div><span class="v num">${c.rec?brl(c.rec):"sem nota"}</span></div>
+    <div class="linha"><span class="lab">Livro</span><div class="bar"><span class="s-ded" style="width:${w(c.ded)}"></span><span class="s-nd" style="width:${w(c.nd)}"></span><span class="s-fora" style="width:${w(c.fora)}"></span></div><span class="v num">${brl(c.ded+c.nd+c.fora)}</span></div>
+  </div></div>`}).join("");
+
+const lanc={
+  pend:[
+    {id:"a",d:"03/11",h:"Drogaria Vida Nova",why:"Medicamento injetável ou uso pessoal? Valor acima do comum para este cliente.",cls:"ded",conta:"Material clínico",cod:"P10.01.00015",v:"R$ 850,50",doc:"cupom-drogaria.jpg",
+     paper:`<div class="tt">DROGARIA VIDA NOVA LTDA</div><div class="small">CNPJ 00.000.000/0001-00 · Cupom fiscal</div><hr><div class="r"><span>Ampola anestésica x10</span><span>612,00</span></div><div class="r"><span>Seringa 3ml x50</span><span>89,50</span></div><div class="r"><span>Protetor solar FPS 50</span><span>149,00</span></div><hr><div class="r"><b>TOTAL</b><b><mark>850,50</mark></b></div><div class="r"><span>CPF consumidor</span><span><mark>***.***.***-**</mark> (cliente)</span></div><div class="r"><span>Data</span><span><mark>03/11/2026</mark></span></div>`,
+     ia:`<b>Aslan:</b> ampolas e seringas são insumo clínico (dedutível). O protetor solar (R$ 149,00) parece uso pessoal. <b>Sugestão:</b> separar em dois lançamentos: R$ 701,50 em Material clínico e R$ 149,00 fora do livro.`},
+    {id:"b",d:"10/11",h:"Pix para Marcos A. Silva",why:"Pix para pessoa física sem descrição. Pode ser serviço de terceiro.",cls:"ded",conta:"Serviços de terceiros",cod:"P10.01.00016",v:"R$ 236,90",doc:"pix-10-11.png",
+     paper:`<div class="tt">Comprovante Pix</div><div class="small">Banco do cliente</div><hr><div class="r"><span>Valor</span><span><mark>R$ 236,90</mark></span></div><div class="r"><span>Para</span><span>MARCOS A. SILVA</span></div><div class="r"><span>Data</span><span><mark>10/11/2026</mark></span></div><div class="r"><span>Descrição</span><span>—</span></div>`,
+     ia:`<b>Aslan:</b> não há descrição. O mesmo valor apareceu em <b>set</b> e <b>out</b>, e a equipe classificou como "limpeza do consultório". <b>Sugestão:</b> Material de conservação e limpeza. Confirme uma vez e eu crio a regra para os próximos meses.`},
+  ],
+  ok:[
+    {id:"c",d:"05/11",h:"Aluguel sala 204, Imob. Serra",why:"Recibo no CPF · conta oficial",cls:"ded",conta:"Aluguel do consultório",cod:"P10.01.00002",v:"R$ 2.300,00",doc:"recibo-aluguel-sala.pdf",
+     paper:`<div class="tt">RECIBO DE ALUGUEL</div><div class="small">Imobiliária Serra · sala 204</div><hr><div class="r"><span>Locatária</span><span>HELENA PRADO · CPF <mark>***.***.***-**</mark></span></div><div class="r"><span>Referência</span><span>novembro/2026</span></div><div class="r"><span>Pago em</span><span><mark>05/11/2026</mark></span></div><hr><div class="r"><b>Valor</b><b><mark>R$ 2.300,00</mark></b></div>`,
+     ia:`<b>Aslan:</b> recibo no CPF da cliente, aluguel do consultório: conta oficial P10.01.00002. Confiança alta, igual aos meses anteriores.`},
+    {id:"d",d:"08/11",h:"NFS-e 4471 · SOMA Contabilidade",why:"Puxada da busca de notas (NFS-e recebida)",cls:"ded",conta:"Contabilidade",cod:"P10.01.00022",v:"R$ 480,00",doc:"NFS-e 4471 (busca de notas)",
+     paper:`<div class="tt">NFS-e nº 4471</div><div class="small">Nota recebida pelo CPF da cliente · ADN</div><hr><div class="r"><span>Prestador</span><span>SOMA</span></div><div class="r"><span>Tomador</span><span>HELENA PRADO</span></div><div class="r"><span>Serviço</span><span>Honorários contábeis</span></div><hr><div class="r"><b>Valor</b><b><mark>R$ 480,00</mark></b></div>`,
+     ia:`<b>Aslan:</b> esta veio sozinha da busca de notas: não foi preciso subir arquivo. Contabilidade é dedutível na conta SOMA "Contabilidade".`},
+    {id:"e",d:"12/11",h:"Enel · energia do consultório",why:"Fatura no CPF · conta oficial",cls:"ded",conta:"Energia do consultório",cod:"P10.01.00007",v:"R$ 318,47",doc:"enel-nov.pdf",paper:`<div class="tt">ENEL · Fatura</div><hr><div class="r"><span>Total</span><span><mark>R$ 318,47</mark></span></div>`,ia:`<b>Aslan:</b> fatura no CPF, endereço do consultório.`},
+    {id:"f",d:"20/11",h:"Carnê-Leão de outubro (DARF 0190)",why:"Exclusão legal expressa",cls:"nd",conta:"Carnê-leão pago",cod:"P11.01.00006",v:"R$ 1.180,00",doc:"darf-0190.pdf",paper:`<div class="tt">DARF · 0190</div><hr><div class="r"><span>Valor</span><span><mark>R$ 1.180,00</mark></span></div>`,ia:`<b>Aslan:</b> o próprio carnê-leão não se deduz: conta oficial P11.01.00006.`},
+    {id:"g",d:"22/11",h:"Padaria Imperial",why:"Alimentação: claramente pessoal",cls:"fora",conta:"Fora do livro-caixa",cod:"não vai ao eCAC",v:"R$ 37,40",doc:"cupom-padaria.jpg",paper:`<div class="tt">PADARIA IMPERIAL</div><hr><div class="r"><span>Total</span><span><mark>37,40</mark></span></div>`,ia:`<b>Aslan:</b> alimentação em padaria é despesa pessoal: fica registrada aqui, mas não vai para o eCAC.`},
+  ]
+};
+const PILL={ded:"p-ded",nd:"p-nd",fora:"p-fora"};
+const row=l=>`<div class="lanc" tabindex="0" data-id="${l.id}"><span class="d num">${l.d}</span><div class="h"><div>${l.h}</div><div class="why">${l.why}</div></div><div class="conta"><span class="pill ${PILL[l.cls]}">${l.conta}</span><br><code>${l.cod}</code></div><div class="val num">${l.v}</div></div>`;
+document.getElementById("g-pend").innerHTML=lanc.pend.map(l=>row(l)+`<div class="acoes"><button class="btn p">Aceitar sugestão</button><button class="btn">Mudar conta</button><button class="btn">Fora do livro</button></div>`).join("");
+document.getElementById("g-ok").innerHTML=lanc.ok.map(row).join("")+`<div class="small" style="padding:10px 22px">+ 29 lançamentos resolvidos (mostrar todos)</div>`;
+const todos=[...lanc.pend,...lanc.ok];
+function sel(id){
+  const l=todos.find(x=>x.id===id); if(!l)return;
+  document.querySelectorAll(".lanc").forEach(e=>e.setAttribute("aria-selected",e.dataset.id===id));
+  document.getElementById("docnome").textContent=l.doc;
+  document.getElementById("paper").innerHTML=l.paper;
+  document.getElementById("ialeu").innerHTML=l.ia;
+}
+document.querySelectorAll(".lanc").forEach(e=>{e.addEventListener("click",()=>sel(e.dataset.id));e.addEventListener("keydown",k=>{if(k.key==="Enter")sel(e.dataset.id)})});
+sel("a");
+
+const plano=[
+ ["Aluguel do consultório","P10","01.00002","oficial"],["Energia do consultório","P10","01.00007","oficial"],["Telefone do consultório","P10","01.00014","oficial"],["… (outras 11 oficiais)","P10","01.00001–14","oficial"],
+ ["Material clínico / uso e consumo","P10","01.00015","SOMA"],["Serviços de terceiros","P10","01.00016","SOMA"],["Internet","P10","01.00017","SOMA"],["Laboratório de prótese","P10","01.00019","SOMA"],["Software e sistemas","P10","01.00020","SOMA"],["Contabilidade","P10","01.00022","SOMA"],["Coleta de resíduos","P10","01.00024","SOMA"],["Alvará e vigilância sanitária","P10","01.00025","SOMA"],
+ ["Carnê-leão pago","P11","01.00006","oficial"],["Aquisição de máquina e equipamento","P11","01.00004","oficial"],
+ ["Fora do livro-caixa (pessoal)","—","não exporta","SOMA"],["Dúvida: resolver no eCAC","P10/P11","01.00099","SOMA"],
+];
+document.getElementById("plano-body").innerHTML=plano.map(([d,l,c,o])=>`<tr><td>${d}</td><td><span class="pill ${l==="P10"?"p-ded":l==="P11"?"p-nd":"p-fora"}">${l}</span></td><td class="num">${c}</td><td>${o==="oficial"?'<span class="small">oficial da Receita</span>':'<span class="pill p-ia" style="background:var(--brand-soft);color:var(--brand)">SOMA</span>'}</td></tr>`).join("");
+
+const grade=[["Dra. Helena Prado","hhhhhhllllx."],["Dr. Rafael Teles","hhffhhhhllx."],["Dra. Camila Rezende","xxxxxxxxllx."],["Dr. Bruno Castilho","hhhhhhhhhlx."]];
+document.getElementById("grade").innerHTML=grade.map(([n,s])=>`<tr><td>${n}</td>${[...s].map(ch=>`<td>${ch==="."?"":`<span class="q ${ch}"></span>`}</td>`).join("")}</tr>`).join("");
+
+// navegação
+function ir(v){document.querySelectorAll(".view").forEach(s=>s.classList.toggle("on",s.id===v));document.querySelectorAll("nav.tabs button").forEach(b=>b.setAttribute("aria-selected",b.dataset.v===v));scrollTo(0,0)}
+document.querySelectorAll("nav.tabs button").forEach(b=>b.addEventListener("click",()=>ir(b.dataset.v)));
+document.querySelectorAll("[data-go]").forEach(e=>e.addEventListener("click",()=>ir(e.dataset.go)));
+document.querySelectorAll(".chip").forEach(c=>c.addEventListener("click",()=>document.querySelectorAll(".chip").forEach(x=>x.setAttribute("aria-pressed",x===c))));
+</script>
+</body>
+</html>

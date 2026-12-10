@@ -41,7 +41,9 @@ export type Permissao =
   | "tomadores.editar"
   | "comercial.ver"
   | "comercial.editar"
-  | "irpf.ver";
+  | "irpf.ver"
+  | "carne_leao.ver"
+  | "carne_leao.editar";
 
 export type EscopoPermissao = "GLOBAL" | "EMPRESA" | "AMBOS";
 
@@ -76,6 +78,7 @@ export const MODULOS_EQUIPE = [
   "portal",
   "comercial",
   "irpf",
+  "carne_leao",
 ] as const;
 
 export const MODULO_LABELS: Record<string, string> = {
@@ -97,6 +100,7 @@ export const MODULO_LABELS: Record<string, string> = {
   portal: "Portal do cliente",
   comercial: "Comercial",
   irpf: "IRPF",
+  carne_leao: "Carnê-Leão",
 };
 
 export const PERMISSOES: Record<Permissao, PermissaoInfo> = {
@@ -460,6 +464,25 @@ export const PERMISSOES: Record<Permissao, PermissaoInfo> = {
     descricao: "Ver e editar contribuintes, declarações e documentos do Imposto de Renda PF (dados pessoais sensíveis).",
     escopo: "GLOBAL",
     irreversivel: false,
+  },
+  "carne_leao.ver": {
+    chave: "carne_leao.ver",
+    modulo: "carne_leao",
+    moduloLabel: "Carnê-Leão",
+    label: "Acessar o módulo Carnê-Leão",
+    descricao: "Ver o livro-caixa dos clientes pessoa física: documentos, lançamentos e despesas (dados pessoais sensíveis).",
+    escopo: "GLOBAL",
+    irreversivel: false,
+  },
+  "carne_leao.editar": {
+    chave: "carne_leao.editar",
+    modulo: "carne_leao",
+    moduloLabel: "Carnê-Leão",
+    label: "Trabalhar no Carnê-Leão",
+    descricao: "Enviar documentos, rodar o Aslan (IA), classificar, gerar o CSV do eCAC e configurar plano de contas e clientes.",
+    escopo: "GLOBAL",
+    irreversivel: false,
+    implica: ["carne_leao.ver"],
   },
 };
 

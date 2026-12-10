@@ -158,6 +158,12 @@ export async function requireIrpfAccess() {
   await requirePermissao("irpf.ver");
 }
 
+// Carnê-Leão (docs/carne-leao.md): livro-caixa dos clientes PF — permissão
+// própria, como o IRPF (decisão de 10/12/2026).
+export async function requireCarneLeaoAccess() {
+  await requirePermissao("carne_leao.ver");
+}
+
 // Atendimento é o inbox de WhatsApp da própria SOMA — cliente nunca vê,
 // mesmo padrão de requireLegalizacaoAccess/requireExtratosAccess.
 export async function requireAtendimentoAccess() {

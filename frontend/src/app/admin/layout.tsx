@@ -28,6 +28,7 @@ export default async function AdminLayout({
     podeEmitirNotas,
     podeVerComercial,
     podeVerIrpf,
+    podeVerCarneLeao,
     // Selo da aba Pedidos de Nota (o AdminNav atualiza sozinho a cada
     // minuto); contarPedidosPendentes já devolve 0 sem notas.emitir.
     pedidosPendentes,
@@ -45,6 +46,7 @@ export default async function AdminLayout({
     temPermissao("notas.emitir"),
     temPermissao("comercial.ver"),
     temPermissao("irpf.ver"),
+    temPermissao("carne_leao.ver"),
     contarPedidosPendentes().catch(() => 0),
     contarIntimacoesNovas(supabase).catch(() => 0),
     contarTarefasUrgentes(supabase, user.id).catch(() => 0),
@@ -90,6 +92,14 @@ export default async function AdminLayout({
                 className="hidden rounded-lg px-3 py-2 text-sm font-medium text-foreground/70 hover:bg-surface-muted sm:inline-block"
               >
                 IRPF
+              </Link>
+            )}
+            {podeVerCarneLeao && (
+              <Link
+                href="/carne-leao"
+                className="hidden rounded-lg px-3 py-2 text-sm font-medium text-foreground/70 hover:bg-surface-muted sm:inline-block"
+              >
+                Carnê-Leão
               </Link>
             )}
             {/* Financeiro e Atendimento saíram da barra (17/11/2026, sem uso por
