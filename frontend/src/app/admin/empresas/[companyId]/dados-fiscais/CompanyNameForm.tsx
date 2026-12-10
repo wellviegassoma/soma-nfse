@@ -6,17 +6,22 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Field } from "@/components/ui/Field";
 import { Alert } from "@/components/ui/Alert";
+import { formatarCnpjTecnico } from "@/lib/formatters";
 
 export function CompanyNameForm({
   companyId,
   legalName,
   tradeName,
   codigoCliente,
+  pessoaFisica = false,
+  cnpjTecnico = null,
 }: {
   companyId: string;
   legalName: string;
   tradeName: string | null;
   codigoCliente: string | null;
+  pessoaFisica?: boolean;
+  cnpjTecnico?: string | null;
 }) {
   const [state, formAction, pending] = useActionState(updateCompanyIdentity, undefined);
 
@@ -39,6 +44,22 @@ export function CompanyNameForm({
         <Field label="Código do cliente" htmlFor="codigoCliente" hint="Número da pasta de documentos, ex.: 007">
           <Input id="codigoCliente" name="codigoCliente" defaultValue={codigoCliente ?? ""} />
         </Field>
+        {pessoaFisica && (
+          <Field
+            label="CNPJ técnico"
+            htmlFor="cnpjTecnico"
+            hint="Inscrição da pessoa física no CNPJ pela reforma tributária (CBS/IBS). Opcional."
+          >
+            <Input
+              id="cnpjTecnico"
+              name="cnpjTecnico"
+              defaultValue={formatarCnpjTecnico(cnpjTecnico) ?? ""}
+              placeholder="00.000.000/0000-00"
+              maxLength={18}
+              className="uppercase"
+            />
+          </Field>
+        )}
       </div>
 
       <div>

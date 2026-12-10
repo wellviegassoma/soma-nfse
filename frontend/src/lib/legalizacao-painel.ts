@@ -20,6 +20,7 @@ export type LinhaLicenca = {
   codigoCliente: string | null;
   empresa: string;
   documento: string | null; // CNPJ ou CPF, só dígitos
+  cnpjTecnico: string | null; // CNPJ técnico de cliente PF (reforma tributária)
   municipio: string | null;
   municipioIbge: string | null;
   tipoId: string;
@@ -82,6 +83,7 @@ type Empresa = {
   codigo_cliente: string | null;
   cnpj: string | null;
   cpf: string | null;
+  cnpj_tecnico: string | null;
   municipality_name: string | null;
   municipality_ibge_code: string | null;
   state: string | null;
@@ -107,7 +109,7 @@ export async function carregarPainelLicencas(p: ParametrosPainel) {
     supabase
       .from("companies")
       .select(
-        "id, legal_name, trade_name, codigo_cliente, cnpj, cpf, municipality_name, municipality_ibge_code, state, legalizacao_documentos(id, tipo_id, numero, orgao, data_emissao, data_vencimento)",
+        "id, legal_name, trade_name, codigo_cliente, cnpj, cpf, cnpj_tecnico, municipality_name, municipality_ibge_code, state, legalizacao_documentos(id, tipo_id, numero, orgao, data_emissao, data_vencimento)",
       )
       .eq("ativa", true)
       .order("legal_name"),
@@ -163,6 +165,7 @@ export async function carregarPainelLicencas(p: ParametrosPainel) {
         codigoCliente: e.codigo_cliente,
         empresa: e.trade_name || e.legal_name,
         documento: e.cnpj || e.cpf,
+        cnpjTecnico: e.cnpj ? null : e.cnpj_tecnico,
         municipio: e.municipality_name ? `${e.municipality_name}${e.state ? `/${e.state}` : ""}` : null,
         municipioIbge: e.municipality_ibge_code,
         tipoId: t.id,

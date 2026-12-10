@@ -11,7 +11,7 @@ export default async function AdminCompanyLayout(
 
   const { data: company } = await supabase
     .from("companies")
-    .select("id, legal_name, trade_name, codigo_cliente, cnpj, cpf, ativa")
+    .select("id, legal_name, trade_name, codigo_cliente, cnpj, cpf, cnpj_tecnico, ativa")
     .eq("id", companyId)
     .single();
 

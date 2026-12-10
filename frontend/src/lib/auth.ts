@@ -92,7 +92,7 @@ export async function getUserCompanies(): Promise<CompanyAccess[]> {
   const { data, error } = await supabase
     .from("usuario_permissoes")
     .select(
-      "permissao, company_id, company:companies(id, organization_id, person_type, cnpj, cpf, legal_name, trade_name, created_at)",
+      "permissao, company_id, company:companies(id, organization_id, person_type, cnpj, cpf, cnpj_tecnico, legal_name, trade_name, created_at)",
     )
     .eq("user_id", user.id)
     .not("company_id", "is", null)

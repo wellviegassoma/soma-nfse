@@ -3,7 +3,7 @@ import ExcelJS from "exceljs";
 import type { Company } from "@/lib/types";
 import { TAX_REGIME_LABELS, ISS_TIPO_LABELS, AMBIENTE_LABELS, REGIME_ESPECIAL_LABELS } from "@/lib/types";
 import { resolverIssMensal } from "@/lib/calculo-impostos";
-import { formatarCnpj, formatarCpf, formatarPercentual, formatarMoeda } from "@/lib/formatters";
+import { formatarCnpj, formatarCnpjTecnico, formatarCpf, formatarPercentual, formatarMoeda } from "@/lib/formatters";
 
 const COR_MARCA_LISTA = "FF1D4ED8";
 const COR_CABECALHO_TEXTO_LISTA = "FFFFFFFF";
@@ -16,6 +16,7 @@ type EmpresaLista = {
   person_type: "PF" | "PJ";
   cnpj: string | null;
   cpf: string | null;
+  cnpj_tecnico?: string | null;
   ativa: boolean;
   tax_regime: Company["tax_regime"];
   cnae: string | null;
@@ -89,6 +90,7 @@ export async function gerarExcelListaEmpresas(
     { header: "Tipo", key: "personType", width: 10 },
     { header: "CNPJ", key: "cnpj", width: 18 },
     { header: "CPF", key: "cpf", width: 16 },
+    { header: "CNPJ técnico", key: "cnpjTecnico", width: 20 },
     { header: "Situação", key: "situacao", width: 10 },
     { header: "Regime tributário", key: "taxRegime", width: 20 },
     { header: "CNAE", key: "cnae", width: 12 },
@@ -136,6 +138,7 @@ export async function gerarExcelListaEmpresas(
       personType: e.person_type === "PF" ? "Pessoa física" : "Pessoa jurídica",
       cnpj: formatarCnpj(e.cnpj) ?? "",
       cpf: formatarCpf(e.cpf) ?? "",
+      cnpjTecnico: formatarCnpjTecnico(e.cnpj_tecnico) ?? "",
       situacao: e.ativa ? "Ativa" : "Inativa",
       taxRegime: e.tax_regime ? TAX_REGIME_LABELS[e.tax_regime] : "",
       cnae: e.cnae ?? "",
@@ -218,6 +221,7 @@ export async function gerarExcelDadosEmpresa(company: Company): Promise<Buffer> 
   linha(ws, "Tipo de pessoa", company.person_type === "PF" ? "Pessoa física" : "Pessoa jurídica");
   linha(ws, "CNPJ", formatarCnpj(company.cnpj));
   linha(ws, "CPF", formatarCpf(company.cpf));
+  if (company.person_type === "PF") linha(ws, "CNPJ técnico", formatarCnpjTecnico(company.cnpj_tecnico));
   linha(ws, "Situação", company.ativa ? "Ativa" : "Inativa");
   if (!company.ativa) linha(ws, "Data de encerramento (SOMA)", company.data_encerramento_soma);
   linha(ws, "Inscrição municipal", company.municipal_registration);

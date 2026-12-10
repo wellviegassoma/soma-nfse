@@ -4,7 +4,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
-import { STATUS_PILL_CLASSES, formatarCpfCnpj } from "@/lib/formatters";
+import { STATUS_PILL_CLASSES, formatarCnpjTecnico, formatarCpfCnpj } from "@/lib/formatters";
 import { temPermissao } from "@/lib/auth";
 import { RenovarButton } from "./RenovarButton";
 import { SITUACAO_LABELS, SITUACAO_TONES, textoDias, type Situacao } from "@/lib/legalizacao-licencas";
@@ -180,7 +180,10 @@ export default async function LicencasPage(props: PageProps<"/legalizacao/licenc
                         {l.codigoCliente && <span className="mr-1 text-foreground/40">#{l.codigoCliente}</span>}
                         {l.empresa}
                       </div>
-                      <div className="text-xs text-foreground/50">{formatarCpfCnpj(l.documento) ?? "—"}</div>
+                      <div className="text-xs text-foreground/50">
+                        {formatarCpfCnpj(l.documento) ?? "—"}
+                        {l.cnpjTecnico && ` · CNPJ técnico ${formatarCnpjTecnico(l.cnpjTecnico)}`}
+                      </div>
                     </td>
                     <td className="px-3 py-2.5">
                       <div className="text-foreground">{l.tipo}</div>

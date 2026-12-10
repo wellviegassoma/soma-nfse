@@ -30,7 +30,7 @@ export default async function LegalizacaoEmpresaPage(
       supabase
         .from("companies")
         .select(
-          "id, legal_name, trade_name, codigo_cliente, person_type, cnpj, cpf, tax_regime, address_street, address_number, address_complement, address_neighborhood, address_zip, municipality_name, state",
+          "id, legal_name, trade_name, codigo_cliente, person_type, cnpj, cpf, cnpj_tecnico, tax_regime, address_street, address_number, address_complement, address_neighborhood, address_zip, municipality_name, state",
         )
         .eq("id", companyId)
         .single(),
@@ -63,6 +63,7 @@ export default async function LegalizacaoEmpresaPage(
     | "person_type"
     | "cnpj"
     | "cpf"
+    | "cnpj_tecnico"
     | "tax_regime"
     | "address_street"
     | "address_number"

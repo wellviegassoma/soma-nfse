@@ -4,6 +4,7 @@ import { requirePermissao } from "@/lib/auth";
 import { hojeBrasilia } from "@/lib/competencia";
 import { createClient } from "@/lib/supabase/server";
 import { listarTomadoresEmpresa } from "@/lib/tomadores-lista";
+import { formatarCnpjTecnico } from "@/lib/formatters";
 import { Card } from "@/components/ui/Card";
 import { Alert } from "@/components/ui/Alert";
 import { Selo, STATUS_PEDIDO, FONTE_EMPRESA } from "../status";
@@ -49,7 +50,7 @@ export default async function PedidoNotaPage(props: { params: Promise<{ pedidoId
       ? listarTomadoresEmpresa<{ id: string; name: string; cpf_cnpj: string | null }>(supabase, companyId, "id, name, cpf_cnpj")
       : Promise.resolve({ data: [] as { id: string; name: string; cpf_cnpj: string | null }[] }),
     ["RECEBIDO", "ERRO", "AGUARDANDO_APROVACAO", "PARCIAL"].includes(pedido.status)
-      ? supabase.from("companies").select("id, legal_name, trade_name, codigo_cliente, cnpj, cpf").eq("ativa", true).order("legal_name")
+      ? supabase.from("companies").select("id, legal_name, trade_name, codigo_cliente, cnpj, cpf, cnpj_tecnico").eq("ativa", true).order("legal_name")
       : Promise.resolve({ data: [] }),
   ]);
 
@@ -57,10 +58,10 @@ export default async function PedidoNotaPage(props: { params: Promise<{ pedidoId
   const mensagens = (pedido.mensagens ?? []) as Mensagem[];
   const anexos = (pedido.anexos ?? []) as Anexo[];
   const candidatas = new Set((pedido.companies_candidatas ?? []) as string[]);
-  const empresas = ((empresasRes.data ?? []) as { id: string; legal_name: string; trade_name: string | null; codigo_cliente: string | null; cnpj: string | null; cpf: string | null }[])
+  const empresas = ((empresasRes.data ?? []) as { id: string; legal_name: string; trade_name: string | null; codigo_cliente: string | null; cnpj: string | null; cpf: string | null; cnpj_tecnico: string | null }[])
     .map((c) => ({
       id: c.id,
-      nome: `${c.codigo_cliente ? `#${c.codigo_cliente} ` : ""}${c.trade_name || c.legal_name}${c.cnpj ? ` · ${c.cnpj}` : c.cpf ? ` · CPF ${c.cpf}` : ""}`,
+      nome: `${c.codigo_cliente ? `#${c.codigo_cliente} ` : ""}${c.trade_name || c.legal_name}${c.cnpj ? ` · ${c.cnpj}` : c.cpf ? ` · CPF ${c.cpf}${c.cnpj_tecnico ? ` · CNPJ técnico ${formatarCnpjTecnico(c.cnpj_tecnico)}` : ""}` : ""}`,
       candidata: candidatas.has(c.id),
     }))
     .sort((a, b) => Number(b.candidata) - Number(a.candidata));

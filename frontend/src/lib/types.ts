@@ -61,6 +61,8 @@ export type Company = {
   person_type: CustomerType;
   cnpj: string | null;
   cpf: string | null;
+  /** CNPJ técnico (reforma tributária) — só pessoa física, sem máscara. */
+  cnpj_tecnico?: string | null;
   legal_name: string;
   trade_name: string | null;
   codigo_cliente: string | null;

@@ -15,7 +15,7 @@ export default async function AdminEmpresasPage(props: PageProps<"/admin/empresa
   const supabase = await createClient();
   let query = supabase
     .from("companies")
-    .select("id, legal_name, trade_name, codigo_cliente, cnpj, cpf, created_at, ativa")
+    .select("id, legal_name, trade_name, codigo_cliente, cnpj, cpf, cnpj_tecnico, created_at, ativa")
     .order("legal_name", { ascending: true });
 
   if (!mostrarInativas) query = query.eq("ativa", true);
@@ -30,7 +30,7 @@ export default async function AdminEmpresasPage(props: PageProps<"/admin/empresa
       `trade_name.ilike.%${termoSeguro}%`,
       `codigo_cliente.ilike.%${termoSeguro}%`,
     ];
-    if (digits) termos.push(`cnpj.ilike.%${digits}%`, `cpf.ilike.%${digits}%`);
+    if (digits) termos.push(`cnpj.ilike.%${digits}%`, `cpf.ilike.%${digits}%`, `cnpj_tecnico.ilike.%${digits}%`);
     if (termoSeguro || digits) query = query.or(termos.join(","));
   }
 

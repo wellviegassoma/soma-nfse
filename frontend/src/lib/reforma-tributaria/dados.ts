@@ -81,7 +81,7 @@ export async function carregarBasesReforma(
   let companiesQuery = supabase
     .from("companies")
     .select(
-      "id, legal_name, trade_name, codigo_cliente, cnpj, cpf, person_type, data_abertura, tax_regime, sujeito_fator_r, iss_aliquota_padrao, iss_tipo, iss_valor_fixo_profissional, iss_quantidade_profissionais",
+      "id, legal_name, trade_name, codigo_cliente, cnpj, cpf, cnpj_tecnico, person_type, data_abertura, tax_regime, sujeito_fator_r, iss_aliquota_padrao, iss_tipo, iss_valor_fixo_profissional, iss_quantidade_profissionais",
     )
     .eq("ativa", true)
     .order("legal_name", { ascending: true });
@@ -295,7 +295,7 @@ export async function carregarBasesReforma(
       nome: c.trade_name || c.legal_name,
       codigoCliente: c.codigo_cliente,
       documento: (() => {
-        const d = formatarDocumentoEmpresa({ cnpj: c.cnpj, cpf: c.cpf });
+        const d = formatarDocumentoEmpresa({ cnpj: c.cnpj, cpf: c.cpf, cnpj_tecnico: c.cnpj_tecnico });
         return d ? `${d.label}: ${d.valor}` : null;
       })(),
       receitaMensal: [...meses12]

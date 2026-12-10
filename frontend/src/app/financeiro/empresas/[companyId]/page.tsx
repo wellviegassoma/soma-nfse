@@ -55,7 +55,7 @@ export default async function FinanceiroEmpresaPage(
     await Promise.all([
       supabase
         .from("companies")
-        .select("id, legal_name, trade_name, codigo_cliente, person_type, cnpj, cpf")
+        .select("id, legal_name, trade_name, codigo_cliente, person_type, cnpj, cpf, cnpj_tecnico")
         .eq("id", companyId)
         .single(),
       supabase

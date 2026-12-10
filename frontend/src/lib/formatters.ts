@@ -91,7 +91,36 @@ export function isCpfValido(cpf: string): boolean {
   return digitos === digitos.slice(0, 9) + String(digito1) + String(digito2);
 }
 
-type EmpresaComDocumento = { cnpj: string | null; cpf: string | null };
+type EmpresaComDocumento = { cnpj: string | null; cpf: string | null; cnpj_tecnico?: string | null };
+
+/** CNPJ técnico (alfanumérico, IN RFB 2.229/2024) sem máscara e em maiúsculas. */
+export function normalizarCnpjTecnico(valor: string | null | undefined): string {
+  return String(valor ?? "").toUpperCase().replace(/[^0-9A-Z]/g, "");
+}
+
+/** Confere formato e dígitos verificadores do CNPJ (numérico ou
+ * alfanumérico): cada posição vale o código ASCII − 48, módulo 11. */
+export function isCnpjTecnicoValido(valor: string | null | undefined): boolean {
+  const v = normalizarCnpjTecnico(valor);
+  if (!/^[0-9A-Z]{12}[0-9]{2}$/.test(v)) return false;
+  if (/^(.)\1+$/.test(v)) return false;
+  const dv = (base: string) => {
+    const pesos = base.length === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+    const soma = base.split("").reduce((acc, c, i) => acc + (c.charCodeAt(0) - 48) * pesos[i], 0);
+    const resto = soma % 11;
+    return resto < 2 ? 0 : 11 - resto;
+  };
+  const d1 = dv(v.slice(0, 12));
+  const d2 = dv(v.slice(0, 12) + d1);
+  return v.slice(12) === `${d1}${d2}`;
+}
+
+export function formatarCnpjTecnico(valor: string | null | undefined): string | null {
+  if (!valor) return null;
+  const v = normalizarCnpjTecnico(valor);
+  if (v.length !== 14) return valor;
+  return v.replace(/^(.{2})(.{3})(.{3})(.{4})(.{2})$/, "$1.$2.$3/$4-$5");
+}
 
 /** CNPJ ou CPF, o que estiver preenchido — nunca ambos (ver check
  * constraint `companies_documento_por_tipo`). */
@@ -103,7 +132,11 @@ export function formatarDocumentoEmpresa(
   empresa: EmpresaComDocumento,
 ): { label: "CNPJ" | "CPF"; valor: string } | null {
   if (empresa.cnpj) return { label: "CNPJ", valor: formatarCnpj(empresa.cnpj)! };
-  if (empresa.cpf) return { label: "CPF", valor: formatarCpf(empresa.cpf)! };
+  if (empresa.cpf) {
+    // Cliente PF com CNPJ técnico (reforma tributária): mostra os dois juntos.
+    const tecnico = formatarCnpjTecnico(empresa.cnpj_tecnico);
+    return { label: "CPF", valor: `${formatarCpf(empresa.cpf)!}${tecnico ? ` · CNPJ técnico ${tecnico}` : ""}` };
+  }
   return null;
 }
 

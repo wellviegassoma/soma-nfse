@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { temPermissao } from "@/lib/auth";
-import { formatarCnpj } from "@/lib/formatters";
+import { formatarDocumentoEmpresa } from "@/lib/formatters";
 import { mesAnteriorBrasilia, ultimasCompetencias } from "@/lib/competencia";
 import type { StatusMes } from "@/lib/extratos-status";
 import type { Aviso, Leitura } from "@/lib/extratos-leitura-core";
@@ -26,7 +26,7 @@ export default async function ExtratosEmpresaPage(props: PageProps<"/extratos/em
   const [{ data: company }, { data: contas }, podeEditar] = await Promise.all([
     db
       .from("companies")
-      .select("id, legal_name, trade_name, codigo_cliente, cnpj, cpf, person_type, responsavel_contabil_id")
+      .select("id, legal_name, trade_name, codigo_cliente, cnpj, cpf, cnpj_tecnico, person_type, responsavel_contabil_id")
       .eq("id", companyId)
       .single(),
     db
@@ -105,7 +105,11 @@ export default async function ExtratosEmpresaPage(props: PageProps<"/extratos/em
             {nome}
           </h1>
           <p className="text-sm text-foreground/60">
-            {company.person_type === "PF" ? company.cpf : formatarCnpj(company.cnpj as string | null)}
+            {formatarDocumentoEmpresa({
+              cnpj: company.cnpj as string | null,
+              cpf: company.cpf as string | null,
+              cnpj_tecnico: company.cnpj_tecnico as string | null,
+            })?.valor ?? "Sem CNPJ/CPF"}
             {" · "}Contabilidade: {responsavel ? (responsavel.full_name || responsavel.email) : "sem responsável"}
           </p>
         </div>

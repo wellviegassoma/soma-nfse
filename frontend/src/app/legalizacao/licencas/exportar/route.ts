@@ -1,7 +1,7 @@
 import { requireLegalizacaoAccess } from "@/lib/auth";
 import { SITUACAO_LABELS } from "@/lib/legalizacao-licencas";
 import { carregarPainelLicencas, lerParametros } from "@/lib/legalizacao-painel";
-import { formatarCpfCnpj } from "@/lib/formatters";
+import { formatarCnpjTecnico, formatarCpfCnpj } from "@/lib/formatters";
 import { hojeSaoPaulo } from "@/app/legalizacao/processos/status";
 
 // CSV do painel de licenças com os mesmos filtros da tela (separador ";" e
@@ -16,12 +16,13 @@ export async function GET(request: Request) {
     const s = v == null ? "" : String(v);
     return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const cabecalho = ["Código", "Cliente", "CNPJ/CPF", "Município", "Tipo", "Número", "Órgão", "Emissão", "Vencimento", "Dias para vencer", "Situação", "Etapa da renovação", "Responsável", "Protocolo"];
+  const cabecalho = ["Código", "Cliente", "CNPJ/CPF", "CNPJ técnico", "Município", "Tipo", "Número", "Órgão", "Emissão", "Vencimento", "Dias para vencer", "Situação", "Etapa da renovação", "Responsável", "Protocolo"];
   const corpo = linhas.map((l) =>
     [
       l.codigoCliente,
       l.empresa,
       formatarCpfCnpj(l.documento),
+      formatarCnpjTecnico(l.cnpjTecnico),
       l.municipio,
       l.tipo,
       l.numero,

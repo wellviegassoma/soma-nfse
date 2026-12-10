@@ -21,7 +21,7 @@ export default async function AdminCompanyFiscalPage(
   const { data: company } = await supabase
     .from("companies")
     .select(
-      "id, organization_id, person_type, cnpj, cpf, legal_name, trade_name, codigo_cliente, created_at, municipal_registration, inscricao_estadual, data_abertura, tax_regime, cnae, municipality_ibge_code, municipality_name, state, address_street, address_number, address_complement, address_neighborhood, address_zip, petropolis_cmc, nfse_ambiente, dps_series, dps_next_number, regime_especial_tributacao, allow_retroactive_emission, sujeito_fator_r, irpj_csll_apuracao_mensal, equiparacao_hospitalar, iss_aliquota_padrao, iss_tipo, iss_valor_fixo_profissional, iss_quantidade_profissionais, ativa, data_encerramento_soma, responsavel_contabil_id, responsavel_fiscal_id, responsavel_dp_id, responsavel_legalizacao_id",
+      "id, organization_id, person_type, cnpj, cpf, cnpj_tecnico, legal_name, trade_name, codigo_cliente, created_at, municipal_registration, inscricao_estadual, data_abertura, tax_regime, cnae, municipality_ibge_code, municipality_name, state, address_street, address_number, address_complement, address_neighborhood, address_zip, petropolis_cmc, nfse_ambiente, dps_series, dps_next_number, regime_especial_tributacao, allow_retroactive_emission, sujeito_fator_r, irpj_csll_apuracao_mensal, equiparacao_hospitalar, iss_aliquota_padrao, iss_tipo, iss_valor_fixo_profissional, iss_quantidade_profissionais, ativa, data_encerramento_soma, responsavel_contabil_id, responsavel_fiscal_id, responsavel_dp_id, responsavel_legalizacao_id",
     )
     .eq("id", companyId)
     .single();
@@ -82,6 +82,8 @@ export default async function AdminCompanyFiscalPage(
             legalName={company.legal_name}
             tradeName={company.trade_name}
             codigoCliente={company.codigo_cliente}
+            pessoaFisica={company.person_type === "PF"}
+            cnpjTecnico={company.cnpj_tecnico}
           />
         </Card>
         <Card className="p-5 sm:p-6">

@@ -9,7 +9,7 @@ import { requireSomaStaff } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
 import { uuidLike } from "@/lib/zod-helpers";
 import { buscarDadosCnpj, type DadosCnpj } from "@/lib/cnpj-lookup";
-import { isCpfValido } from "@/lib/formatters";
+import { isCnpjTecnicoValido, isCpfValido, normalizarCnpjTecnico } from "@/lib/formatters";
 import type { ActionState } from "@/lib/actions/auth";
 
 export async function buscarCnpjAction(
@@ -184,6 +184,7 @@ const updateIdentitySchema = z.object({
   legalName: z.string().trim().min(2, "Informe a razão social."),
   tradeName: z.string().trim().optional(),
   codigoCliente: z.string().trim().optional(),
+  cnpjTecnico: z.string().trim().optional(),
 });
 
 export async function updateCompanyIdentity(
@@ -197,6 +198,7 @@ export async function updateCompanyIdentity(
     legalName: formData.get("legalName"),
     tradeName: formData.get("tradeName") || undefined,
     codigoCliente: formData.get("codigoCliente") || undefined,
+    cnpjTecnico: formData.get("cnpjTecnico") || undefined,
   });
   if (!parsed.success) {
     return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
@@ -206,17 +208,35 @@ export async function updateCompanyIdentity(
   const supabase = await createClient();
   const { data: before } = await supabase
     .from("companies")
-    .select("legal_name, trade_name, codigo_cliente")
+    .select("legal_name, trade_name, codigo_cliente, person_type, cnpj_tecnico")
     .eq("id", companyId)
     .single();
 
+  // CNPJ técnico (reforma tributária) só existe para pessoa física; em PJ o
+  // campo nem aparece no formulário e o valor salvo é sempre nulo.
+  const cnpjTecnico = before?.person_type === "PF" ? normalizarCnpjTecnico(parsed.data.cnpjTecnico) || null : null;
+  if (cnpjTecnico && !isCnpjTecnicoValido(cnpjTecnico)) {
+    return { error: "CNPJ técnico inválido — confira os 14 caracteres e os dígitos verificadores." };
+  }
+
   const { error } = await supabase
     .from("companies")
-    .update({ legal_name: legalName, trade_name: tradeName || null, codigo_cliente: codigoCliente || null })
+    .update({
+      legal_name: legalName,
+      trade_name: tradeName || null,
+      codigo_cliente: codigoCliente || null,
+      cnpj_tecnico: cnpjTecnico,
+    })
     .eq("id", companyId);
   if (error) {
+    const duplicado = error.code === "23505";
     return {
-      error: error.code === "23505" ? "Já existe uma empresa cadastrada com esse código." : "Não foi possível salvar o nome da empresa.",
+      error:
+        duplicado && error.message.includes("cnpj_tecnico")
+          ? "Esse CNPJ técnico já está cadastrado em outro cliente."
+          : duplicado
+            ? "Já existe uma empresa cadastrada com esse código."
+            : "Não foi possível salvar o nome da empresa.",
     };
   }
 
@@ -226,7 +246,7 @@ export async function updateCompanyIdentity(
     entity: "company_identity",
     entityId: companyId,
     oldValue: before,
-    newValue: { legal_name: legalName, trade_name: tradeName || null, codigo_cliente: codigoCliente || null },
+    newValue: { legal_name: legalName, trade_name: tradeName || null, codigo_cliente: codigoCliente || null, cnpj_tecnico: cnpjTecnico },
   });
 
   revalidatePath(`/admin/empresas/${companyId}`);
