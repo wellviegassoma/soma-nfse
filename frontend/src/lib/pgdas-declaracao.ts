@@ -30,6 +30,14 @@ function resolverIdAtividade(tratamento: TratamentoAtividade, tipoRetencaoIssqn:
   return retido ? par.comRetencao : par.semRetencao;
 }
 
+// PA (AAAAMM) em que a folha dos 12 meses (FS12) vai para todas as empresas,
+// com ou sem Fator R — Manual PGDAS-D 13/11/2026, itens 8.2 e 8.2.2.
+export const PAS_FOLHA_OBRIGATORIA_TODOS = new Set([202611, 202612]);
+
+export function folhaObrigatoriaParaTodos(competencia: string): boolean {
+  return PAS_FOLHA_OBRIGATORIA_TODOS.has(Number(competencia.replace("-", "")));
+}
+
 type ReceitaAnterior = { pa: number; valorInterno: number; valorExterno: number };
 type FolhaSalario = { pa: number; valor: number };
 
@@ -178,7 +186,12 @@ export function montarDeclaracaoPgdasD(params: {
   // Só os 12 meses ANTERIORES ao PA (mesma janela do RBT12/Fator R) — a Serpro
   // recusa com "Foi enviada folha de um período desnecessário" se a folha do
   // próprio mês de apuração for junto (visto em produção, HERA, 09/2026).
-  const folhasSalario = temAtividadeFatorR
+  //
+  // Exceção: nos PA 11/2026 e 12/2026 a FS12 é obrigatória para TODAS as
+  // atividades do Simples (Manual PGDAS-D de 13/11/2026, item 8.2.2 —
+  // Res. CGSN 190/2026, adequação à Reforma Tributária).
+  const folhaObrigatoria = temAtividadeFatorR || PAS_FOLHA_OBRIGATORIA_TODOS.has(pa);
+  const folhasSalario = folhaObrigatoria
     ? meses12
         .map((m) => {
           const [a, mm] = m.split("-").map(Number);
@@ -191,7 +204,7 @@ export function montarDeclaracaoPgdasD(params: {
   // Com atividade de Fator R a folha passa a ser obrigatória desde o primeiro
   // mês com receita na janela (MSG_ISN_029, LOUSADA, 10/2026: pediu 07 e 08,
   // receita começou em 07). Barra antes de ir à Serpro, sem inventar zero.
-  if (temAtividadeFatorR) {
+  if (folhaObrigatoria) {
     const cronologico = [...meses12].sort();
     const primeiroComReceita = cronologico.find((m) => receitaPorMes(m) > 0);
     const faltando = primeiroComReceita
@@ -203,7 +216,9 @@ export function montarDeclaracaoPgdasD(params: {
       return {
         dados: null,
         bloqueios: [
-          `Tem nota de atividade sujeita ao Fator R e falta a folha de ${lista}. Informe na aba Fator R (coloque 0 se não houve folha nesses meses).`,
+          temAtividadeFatorR
+            ? `Tem nota de atividade sujeita ao Fator R e falta a folha de ${lista}. Informe na aba Fator R (coloque 0 se não houve folha nesses meses).`
+            : `Em ${String(pa).slice(4)}/${String(pa).slice(0, 4)} o PGDAS-D exige a folha de todas as empresas do Simples e falta a de ${lista}. Informe na aba Folha/Fator R (coloque 0 se não houve folha nesses meses).`,
         ],
       };
     }

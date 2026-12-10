@@ -65,20 +65,9 @@ export default async function FatorRPage(props: PageProps<"/admin/empresas/[comp
     );
   }
 
-  if (!company.sujeito_fator_r) {
-    return (
-      <div className="flex flex-col gap-6">
-        <Alert tone="warning">
-          Essa empresa não está marcada como sujeita ao Fator R — o cálculo de imposto usa direto
-          o Anexo III.{" "}
-          <Link href={`/admin/empresas/${companyId}/dados-fiscais`} className="underline">
-            Marque em Dados fiscais
-          </Link>{" "}
-          se essa empresa precisa decidir entre Anexo III e V pelo Fator R.
-        </Alert>
-      </div>
-    );
-  }
+  // Sem Fator R a folha continua editável: nos PA 11/2026 e 12/2026 o PGDAS-D
+  // exige a folha de todas as empresas do Simples (Manual PGDAS-D, item 8.2.2).
+  const semFatorR = !company.sujeito_fator_r;
 
   const [notas, receitaManualPorMes, folhaMensal] = await Promise.all([
     buscarFaturamentoMensal(supabase, companyId),
@@ -141,6 +130,18 @@ export default async function FatorRPage(props: PageProps<"/admin/empresas/[comp
           .
         </p>
       </div>
+
+      {semFatorR && (
+        <Alert tone="warning">
+          Essa empresa não está marcada como sujeita ao Fator R — o cálculo de imposto usa direto
+          o Anexo III e as colunas de Fator R/Anexo abaixo são só referência (
+          <Link href={`/admin/empresas/${companyId}/dados-fiscais`} className="underline">
+            marque em Dados fiscais
+          </Link>{" "}
+          se ela decide entre Anexo III e V). A folha continua obrigatória no PGDAS-D dos
+          períodos 11/2026 e 12/2026 para todas as empresas do Simples.
+        </Alert>
+      )}
 
       <ImportarPgdasdForm companyId={companyId} />
       <ImportarFolhaAnaliticaForm companyId={companyId} />

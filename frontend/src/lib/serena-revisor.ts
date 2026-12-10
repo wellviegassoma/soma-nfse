@@ -18,6 +18,7 @@ import { buscarExtrasConferencia, calcularSimplesEmpresa, carregarDadosSimplesLo
 import { somarMeses } from "@/lib/tarefas-comum";
 import { bloquearSeFilialFaturou, filiaisPorMatriz, somarDadosFiliais } from "@/lib/serena";
 import { CONHECIMENTO_SIMPLES, MANUAL_SOMA } from "@/lib/serena-conhecimento";
+import { folhaObrigatoriaParaTodos } from "@/lib/pgdas-declaracao";
 
 type Db = SupabaseClient;
 
@@ -73,7 +74,7 @@ async function montarPacote(db: Db, companyId: string, competencia: string): Pro
       .lt("competencia", `${somarMeses(competencia, 1)}-01`)
       .order("data_emissao")
       .limit(60),
-    db.from("folha_mensal").select("competencia, valor").eq("company_id", companyId).in("competencia", meses),
+    db.from("folha_mensal").select("competencia, valor, pro_labore, fgts").eq("company_id", companyId).in("competencia", meses),
     db
       .from("integra_contador_pgdas_declaracoes")
       .select("competencia, valor_total")
@@ -92,11 +93,12 @@ async function montarPacote(db: Db, companyId: string, competencia: string): Pro
     const issRetido = n.tipo_retencao_issqn === 2 || n.tipo_retencao_issqn === 3;
     return `nº ${n.numero ?? "?"} ${String(n.data_emissao ?? "").slice(0, 10)} ${brl(Number(n.valor_servico ?? 0))}${n.cancelada ? " CANCELADA" : ""}${issRetido ? ` ISS RETIDO ${brl(Number(n.valor_issqn ?? 0))}` : ""}${Number(n.valor_ret_irrf ?? 0) ? ` IRRF ${brl(Number(n.valor_ret_irrf))}` : ""}${Number(n.valor_pis ?? 0) + Number(n.valor_cofins ?? 0) ? ` PIS/COFINS ret. ${brl(Number(n.valor_pis ?? 0) + Number(n.valor_cofins ?? 0))}` : ""} · ${(n.tomador_nome ?? "").slice(0, 40)}`;
   });
-  const folhaPor = new Map((folha ?? []).map((f) => [f.competencia as string, Number(f.valor)]));
+  // Total com encargos (salários + pró-labore + FGTS), o mesmo que vai ao PGDAS-D.
+  const folhaPor = new Map((folha ?? []).map((f) => [f.competencia as string, Number(f.valor) + Number(f.pro_labore ?? 0) + Number(f.fgts ?? 0)]));
   return [
     `CADASTRO: regime ${c?.tax_regime ?? "?"} · sujeita ao Fator R: ${c?.sujeito_fator_r ? "sim" : "não"} · abertura ${c?.data_abertura ?? "não informada"} · município ${c?.municipality_name ?? "?"} · CMC Petrópolis ${c?.petropolis_cmc ? "cadastrado" : "não cadastrado"} · ISS ${c?.iss_tipo ?? "?"} · CNAE ${c?.cnae ?? "?"} · certificado ${certTxt} · grupos WhatsApp: ${(grupos ?? []).map((g) => g.grupo_nome).join(", ") || "nenhum"}`,
     `NOTAS EMITIDAS NA COMPETÊNCIA (base nacional, ${linhasNotas.length}${linhasNotas.length === 60 ? "+, lista cortada" : ""}):\n${linhasNotas.join("\n") || "(nenhuma)"}`,
-    `FOLHA INFORMADA (13 meses): ${meses.map((m) => `${m}: ${folhaPor.has(m) ? brl(folhaPor.get(m)!) : "não informada"}`).join(" | ")}`,
+    `FOLHA INFORMADA (13 meses, salários + pró-labore + FGTS)${folhaObrigatoriaParaTodos(competencia) ? " — neste PA o PGDAS-D exige a folha dos 12 meses de TODAS as empresas do Simples, com ou sem Fator R" : ""}: ${meses.map((m) => `${m}: ${folhaPor.has(m) ? brl(folhaPor.get(m)!) : "não informada"}`).join(" | ")}`,
     `PGDAS-D TRANSMITIDOS PELO SISTEMA: ${(decl ?? []).map((d) => `${d.competencia}: ${brl(Number(d.valor_total ?? 0))}`).join(" | ") || "nenhum"}`,
     `CONFERÊNCIAS COM A PREFEITURA: ${(pref ?? []).map((p) => `${p.competencia}: ${p.erro ? `erro (${String(p.erro).slice(0, 80)})` : `prefeitura ${brl(Number(p.valor_prefeitura ?? 0))} × notas ${brl(Number(p.valor_notas ?? 0))}`}`).join(" | ") || "nenhuma"}`,
   ].join("\n\n");

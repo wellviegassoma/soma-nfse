@@ -18,6 +18,7 @@ Limites: federal R$ 4.800.000/ano; sublimite ISS/ICMS R$ 3.600.000. DAS vence di
 Fator R (medicina, odontologia, fisioterapia, fonoaudiologia, psicologia, engenharia, arquitetura, consultoria, TI, advocacia, contabilidade, marketing, perícia, despachante):
 Fator R = folha 12 meses (salários + PRÓ-LABORE + 13º + INSS patronal/FGTS conforme a regra) / RBT12. ≥ 28% → Anexo III; < 28% → Anexo V.
 Empresa com menos de 12 meses (CGSN 140 art. 22/26): proporcionalizar receita e folha — não comparar meses parciais.
+PA 11/2026 e 12/2026 (só esses dois): o PGDAS-D exige a folha dos 12 meses anteriores (FS12) de TODAS as empresas do Simples, com ou sem Fator R (Manual PGDAS-D 13/11/2026, item 8.2.2; Res. CGSN 190/2026). Sem Fator R a folha não muda o DAS, mas falta de folha impede a transmissão; mês sem folha vai como 0.
 Troca de anexo vale por competência, não retroage.
 
 ISS retido pelo tomador: não mexe na base de cálculo; o ISS retido é informado no campo próprio do PGDAS-D e abatido. Esquecer o ISS retido gera DAS maior que o devido.
