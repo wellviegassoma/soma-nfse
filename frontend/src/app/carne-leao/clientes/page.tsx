@@ -37,6 +37,7 @@ export default async function ClientesCarneLeaoPage() {
               <ParticipaToggle companyId={c.id} participa={c.participa} disabled={!podeEditar} cliente={c} />
               <Link href={`/carne-leao/clientes/${c.id}`} className={`min-w-0 flex-1 truncate font-medium hover:text-brand ${c.participa ? "" : "text-foreground/45 line-through"}`}>
                 {c.nome}
+                {c.documento && <span className="ml-2 text-xs font-normal tabular-nums text-foreground/50">{c.documento}</span>}
               </Link>
               <span className="w-36 text-xs text-foreground/60">{OCUPACOES.find((o) => o.codigo === c.codigoOcupacao)?.rotulo ?? (c.codigoOcupacao ? `ocupação ${c.codigoOcupacao}` : "ocupação —")}</span>
               <span className="w-28 text-xs text-foreground/60">{c.responsavelId ? (perfis.get(c.responsavelId) ?? "—") : "sem responsável"}</span>

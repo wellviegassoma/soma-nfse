@@ -294,3 +294,77 @@ Pronto quando um mês real de um cliente passar com a equipe vendo só as exceç
    o Aslan decide sozinho e registra o porquê).
 3. **Teste da numeração no eCAC:** criar as contas SOMA na ordem num cliente real e importar um CSV
    pequeno, antes de padronizar para todos.
+
+---
+
+## 10. Resumo anual do cliente (construído 11/12/2026, migration `fase_dc` a aplicar)
+
+Pedido do Wellington: o "Demonstrativo de apuração do Carnê-Leão" do ano inteiro dentro do sistema,
+mais bonito e clicável. Protótipo: [`docs/carne-leao-resumo-anual-prototipo.html`](carne-leao-resumo-anual-prototipo.html).
+
+**Tela** `/carne-leao/[companyId]/ano/2026` (botão "Ver o ano" no mês do cliente e no painel):
+- 5 números do ano: rendimento, livro-caixa dedutível, imposto devido (alíquota efetiva), pago (DARF 0190), em aberto.
+- **O ano mês a mês**: 12 colunas (rendimento, livro-caixa + dependentes, imposto) com o saldo de cada mês
+  ("✓ pago", "pagar", "compensar") e pontinhos de alerta. Clicar no mês abre uma **gaveta ao lado** com a
+  apuração eCAC × SOMA, o livro-caixa por conta (abre os lançamentos) e o botão "Abrir o mês".
+- **Demonstrativo** no mesmo formato do eCAC, com a origem de cada número e três visões: eCAC,
+  Cálculo SOMA, Só diferenças.
+- **Alertas do Aslan no ano**: livro-caixa do eCAC ≠ sistema (com o lançamento que falta), imposto em aberto
+  ou pago a menor/maior, notas emitidas × Receita Saúde, excedente de livro-caixa.
+- "Baixar PDF para o cliente".
+
+**De onde vem cada número**
+- Rendimento: notas emitidas (busca) já temos; o oficial (Receita Saúde) vem do demonstrativo do eCAC.
+- Livro-caixa: o do sistema (lançamentos confirmados); o do eCAC vem do demonstrativo.
+- Dependentes: quantidade no cadastro do cliente × R$ 189,59 (ou lida do demonstrativo).
+- Imposto: **cálculo SOMA** com a tabela mensal 2026 (conferido com um demonstrativo real: jan
+  12.518,37 × 27,5% − 908,73 = 2.533,82) e o redutor da Lei 15.270/2025 para rendimento até R$ 7.350;
+  o oficial vem do demonstrativo.
+- Pago: do demonstrativo; depois, opcional, consulta de DARF 0190 pelo Integra Contador (é cobrada).
+
+**Novo no banco**: `carne_leao_apuracoes` (cliente × ano × mês: rendimento, dependentes, livro-caixa,
+dedução considerada, base, imposto devido, pago, saldo, origem ECAC, lido em) e
+`carne_leao_clientes.dependentes`. O Aslan lê o PDF/print do demonstrativo (um por ano, centavos).
+
+---
+
+## 11. CBS/IBS do profissional PF a partir de 2027 (fase (a) construída 11/12/2026)
+
+**O que a lei diz** (LC 214/2025, já resumido em `lib/reforma-tributaria/pessoa-fisica.ts`):
+- art. 21, I, "c": quem presta serviço "de forma profissional" é contribuinte de IBS/CBS, mesmo no CPF;
+- art. 26, IV: **não** é contribuinte o nanoempreendedor (PF com receita < 50% do teto do MEI, ≈ R$ 40.500/ano);
+- art. 130: serviços de saúde do Anexo III com **redução de 60%** (art. 127: 30% para profissões intelectuais);
+- 2027: CBS cheia (PIS/COFINS acabam), IBS 0,1% de teste; apuração assistida da Receita a partir de jan/2027;
+  split payment ainda sem data firme (B2B primeiro). Alíquota oficial da CBS 2027 ainda não publicada
+  (o simulador usa 8,4% como estimativa).
+- Débito = CBS/IBS das notas que o cliente **emite**; crédito = CBS/IBS das notas que ele **recebe** para a
+  atividade (crédito financeiro; fornecedor do Simples dá crédito do que pagou no DAS; PF não contribuinte não dá
+  crédito; despesa pessoal não dá crédito).
+
+**O que o sistema já tem (conferido em 10/12/2026, nov/2026):**
+- Notas **recebidas** pelos PF (`notas_distribuidas`, entrada): 149 de 200 já vêm com o grupo `<IBSCBS>`
+  (`vCBS`, `vIBSUF`, `vIBSMun`, `cClassTrib`), 143 com CBS > 0. **O crédito já dá para ler do XML.**
+- Notas **emitidas** pelos PF (saída): 0 de 200 com o grupo. Em 2027 a nota terá de sair com CNPJ técnico e
+  `cClassTrib`; até lá o débito é estimado (base × alíquota × redução).
+
+**Proposta: o Carnê-Leão vira também a apuração de CBS/IBS do PF**
+1. Cadastro do cliente: "contribuinte de IBS/CBS" (automático pela receita dos últimos 12 meses ≥ R$ 40.500,
+   com opção de marcar nanoempreendedor) e a redução aplicável (60% saúde / 30% / nenhuma), sugerida pelo
+   `cClassTrib` dos serviços.
+2. Lançamento do livro-caixa ganha `cbs_credito` e `ibs_credito`: do XML quando a despesa veio de nota recebida,
+   lido pelo Aslan quando veio de documento (NF-e/NFS-e de 2027 destacam), zero para PF e despesa fora do livro.
+3. **Apuração mensal de CBS/IBS** no mês do cliente: débitos (notas emitidas) − créditos (notas recebidas da
+   atividade) = a recolher ou saldo credor para o mês seguinte. Depois, conferência com a apuração assistida da
+   Receita (mesmo modelo do demonstrativo do eCAC).
+4. Resumo anual e painel ganham as linhas/etapa "CBS".
+5. CBS paga como despesa do livro-caixa: depende de a Receita criar código no plano de contas (hoje só há ISS).
+
+**Fases**: (a) até jan/2027 — créditos do XML, débito estimado, cadastro contribuinte/redução, apuração mensal;
+(b) quando a Receita publicar — conferência com a apuração assistida, guia de pagamento, split payment.
+
+### Implementação (11/12/2026)
+- Migration `20261211090000_fase_dc_carne_leao_anual_cbs.sql`: `carne_leao_apuracoes`, `carne_leao_clientes.dependentes/cbs_situacao/cbs_reducao`, `carne_leao_lancamentos.cbs_credito/ibs_credito`.
+- `lib/carne-leao/anual.ts` (cálculo puro: IRPF com `irpfMensal` do simulador de reforma, excedente de livro-caixa, CBS/IBS, alertas) e `anual-dados.ts` (carregador).
+- Tela `app/carne-leao/[companyId]/ano/[ano]`; "Ver o ano" no mês do cliente e no painel; "Ler demonstrativo do eCAC" (Aslan) e "Imprimir / PDF".
+- Créditos de CBS/IBS: do XML da nota recebida (`creditoDoXml`, rateado pelos lançamentos) e, nos documentos, lidos pelo Aslan (`cbs_destacado`).
+- Testado: imposto SOMA = eCAC em 11 de 11 meses de um demonstrativo real de 2026 (5 dependentes).

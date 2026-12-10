@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Carnê-Leão · resumo anual (protótipo, dados fictícios)</title>
+<style>
+  :root{
+    --bg:#f4f6f9; --fg:#0f1729; --surface:#fff; --muted:#f8fafc; --border:#e2e8f0;
+    --brand:#1d4ed8; --brand-soft:#eff4ff;
+    --rend:#2563eb; --ded:#0f766e; --ded-soft:#e6f4f1; --dep:#5eead4;
+    --imp:#d97706; --imp-soft:#fff7e6; --ok:#15803d; --ok-soft:#ecfdf3; --bad:#dc2626; --bad-soft:#fef2f2;
+    --ia:#7c3aed; --ia-soft:#f3edff; --fora:#c2410c;
+    --mono:ui-monospace,"SF Mono",Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+  button{font:inherit;cursor:pointer}
+  :focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:6px}
+  .num{font-variant-numeric:tabular-nums}
+  .top{position:sticky;top:0;z-index:5;background:#fffffff0;backdrop-filter:blur(6px);border-bottom:1px solid var(--border)}
+  .top .in{max-width:1240px;margin:auto;height:56px;display:flex;align-items:center;gap:14px;padding:0 20px}
+  .logo{font-weight:700;letter-spacing:.04em;color:var(--brand)} .sep{width:1px;height:24px;background:var(--border)}
+  .proto{margin-left:auto;font-size:12px;color:#b45309;background:#fffbeb;border:1px solid #f6dfb5;padding:4px 10px;border-radius:999px}
+  .wrap{max-width:1240px;margin:auto;padding:20px 20px 80px}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:0 1px 2px #0f17290a}
+  .small{font-size:12px;color:#0f172999}
+  .eyebrow{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#0f172980}
+  .btn{border:1px solid var(--border);background:var(--surface);border-radius:9px;padding:6px 12px;font-size:13px;font-weight:500}
+  .btn:hover{background:var(--muted)} .btn.p{background:var(--brand);border-color:var(--brand);color:#fff} .btn.ia{background:var(--ia);border-color:var(--ia);color:#fff}
+  .pill{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px}
+
+  .head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:14px;margin-bottom:16px}
+  h1{font-size:22px;margin:2px 0 0;font-weight:650}
+  .seg{display:inline-flex;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--surface)}
+  .seg button{border:0;background:none;padding:6px 12px;font-size:13px;color:#0f172999}
+  .seg button[aria-pressed=true]{background:var(--brand);color:#fff}
+
+  /* faixa do ano */
+  .kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:16px}
+  .kpi{padding:14px 16px}
+  .kpi b{display:block;font-size:20px;font-weight:650;margin:2px 0}
+  .kpi .bar{height:5px;border-radius:3px;background:var(--muted);margin-top:8px;overflow:hidden}
+  .kpi .bar span{display:block;height:100%}
+
+  /* assinatura: a régua do ano, 12 colunas clicáveis */
+  .ano{padding:18px 18px 12px;margin-bottom:16px}
+  .ano-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+  .leg{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:#0f1729b3}
+  .leg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+  .meses{display:grid;grid-template-columns:repeat(12,1fr);gap:8px;align-items:end}
+  .mes{all:unset;cursor:pointer;display:flex;flex-direction:column;align-items:stretch;gap:6px;border-radius:12px;padding:8px 6px 8px;border:1px solid transparent;transition:background .15s,border-color .15s}
+  .mes:hover{background:var(--muted);border-color:var(--border)}
+  .mes[aria-selected=true]{background:var(--brand-soft);border-color:#c7d6fb}
+  .mes:focus-visible{outline:2px solid var(--brand)}
+  .colunas{height:170px;display:flex;align-items:flex-end;justify-content:center;gap:4px}
+  .c{width:13px;border-radius:4px 4px 2px 2px;position:relative}
+  .c.r{background:linear-gradient(#3b82f6,#1d4ed8)}
+  .c.d{display:flex;flex-direction:column-reverse;overflow:hidden;background:none}
+  .c.d span{display:block;width:100%}
+  .c.i{background:linear-gradient(#fbbf24,#d97706)}
+  .vazio .c{opacity:.18}
+  .mes .rot{text-align:center;font-size:12px;font-weight:600;color:#0f1729cc}
+  .mes .saldo{text-align:center;font-size:10.5px;font-weight:600;border-radius:6px;padding:2px 0}
+  .s-ok{background:var(--ok-soft);color:var(--ok)} .s-pagar{background:var(--imp-soft);color:#b45309} .s-comp{background:#eef2ff;color:#4338ca} .s-nada{color:#0f172966}
+  .marca{height:6px;display:flex;justify-content:center;gap:3px}
+  .marca i{width:6px;height:6px;border-radius:50%}
+
+  /* demonstrativo */
+  .dem{overflow-x:auto;margin-bottom:16px}
+  .dem-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 16px 10px}
+  table{border-collapse:collapse;width:100%;font-size:12.5px;min-width:1050px}
+  th,td{padding:7px 8px;text-align:right;white-space:nowrap}
+  th{font-size:11px;font-weight:600;color:#0f172980;text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--border)}
+  th:first-child,td:first-child{text-align:left;position:sticky;left:0;background:var(--surface);min-width:210px}
+  td{border-top:1px solid #eef2f7}
+  tr.grupo td{background:var(--muted);font-weight:650;font-size:11.5px;color:#0f1729b3;text-transform:uppercase;letter-spacing:.04em}
+  tr.grupo td:first-child{background:var(--muted)}
+  tr.total td{font-weight:650}
+  td.col-sel{background:#f5f8ff}
+  td .fonte{font-size:10px;color:#0f172980;font-weight:500;margin-left:6px}
+  .dif{position:relative}
+  .dif::after{content:"";position:absolute;right:3px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--bad)}
+  .neg{color:#4338ca} .zero{color:#0f17294d}
+  tr.clicavel{cursor:pointer} tr.clicavel:hover td{background:#fafcff}
+
+  /* alertas */
+  .alertas{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .al{padding:12px 14px;display:flex;gap:10px;align-items:flex-start}
+  .al .ic{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;flex:none;font-weight:700}
+  .al.w .ic{background:var(--imp-soft);color:#b45309} .al.e .ic{background:var(--bad-soft);color:var(--bad)} .al.i .ic{background:var(--ia-soft);color:var(--ia)} .al.o .ic{background:var(--ok-soft);color:var(--ok)}
+  .al b{display:block;font-size:13px}
+
+  /* gaveta do mês */
+  .veu{position:fixed;inset:0;background:#0f172940;opacity:0;pointer-events:none;transition:opacity .2s;z-index:20}
+  .veu.on{opacity:1;pointer-events:auto}
+  .gaveta{position:fixed;top:0;right:0;bottom:0;width:min(520px,100%);background:var(--surface);box-shadow:-12px 0 40px #0f172926;transform:translateX(102%);transition:transform .25s ease;z-index:21;display:flex;flex-direction:column}
+  .gaveta.on{transform:none}
+  .g-head{padding:16px 18px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:10px}
+  .g-body{overflow-y:auto;padding:14px 18px 30px;display:flex;flex-direction:column;gap:14px}
+  .conta-mes{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px}
+  .apur{display:grid;grid-template-columns:1fr auto auto;gap:6px 14px;font-size:13px}
+  .apur .h{font-size:11px;color:#0f172980;text-transform:uppercase;letter-spacing:.04em;font-weight:600}
+  .lanc{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;padding:4px 0;border-top:1px dashed #e8edf4}
+  details>summary{cursor:pointer;list-style:none}
+  details>summary::-webkit-details-marker{display:none}
+  .tag-ded{background:var(--ded-soft);color:var(--ded)} .tag-nd{background:#eef1f5;color:#64748b} .tag-fora{background:#fff1e8;color:var(--fora)}
+
+  @media (max-width:980px){.kpis{grid-template-columns:1fr 1fr}.alertas{grid-template-columns:1fr}.meses{grid-template-columns:repeat(6,1fr)}.colunas{height:110px}}
+  @media (prefers-reduced-motion:no-preference){.c{animation:sobe .6s ease-out both}@keyframes sobe{from{transform:scaleY(0);transform-origin:bottom}}}
+</style>
+</head>
+<body>
+<div class="top"><div class="in"><span class="logo">SOMA</span><span class="sep"></span><span style="font-weight:600;color:#0f172999">Carnê-Leão</span><span class="proto">Protótipo · dados fictícios</span></div></div>
+<div class="wrap">
+  <div class="head">
+    <div>
+      <div class="small">‹ Mês do cliente · Fisioterapeuta · 2 dependentes</div>
+      <h1>Dra. Helena Prado · resumo de 2026</h1>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <div class="seg" role="group" aria-label="Ano"><button>2025</button><button aria-pressed="true">2026</button></div>
+      <button class="btn ia">✦ Ler demonstrativo do eCAC</button>
+      <button class="btn">Baixar PDF para o cliente</button>
+    </div>
+  </div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="card ano">
+    <div class="ano-head">
+      <div><strong>O ano mês a mês</strong> <span class="small">· clique num mês para abrir o que tem dentro</span></div>
+      <div class="leg">
+        <span><i style="background:#2563eb"></i>Rendimento</span>
+        <span><i style="background:#0f766e"></i>Livro-caixa</span>
+        <span><i style="background:#5eead4"></i>Dependentes</span>
+        <span><i style="background:#d97706"></i>Imposto devido</span>
+      </div>
+    </div>
+    <div class="meses" id="meses" role="tablist" aria-label="Meses de 2026"></div>
+  </div>
+
+  <div class="card dem">
+    <div class="dem-top">
+      <div><strong>Demonstrativo de apuração</strong> <span class="small">· mesmo formato do eCAC, com a origem de cada número</span></div>
+      <div class="seg" role="group" aria-label="Fonte">
+        <button aria-pressed="true" data-f="ecac">eCAC</button><button data-f="soma">Cálculo SOMA</button><button data-f="dif">Só diferenças</button>
+      </div>
+    </div>
+    <table id="tab"></table>
+    <div class="small" style="padding:10px 16px">● ponto vermelho = eCAC e SOMA não batem nesse mês. Clique na linha "Livro-caixa" ou num mês para ver os lançamentos.</div>
+  </div>
+
+  <div class="alertas" id="alertas"></div>
+</div>
+
+<div class="veu" id="veu"></div>
+<aside class="gaveta" id="gaveta" aria-label="Detalhe do mês"><div class="g-head" id="ghead"></div><div class="g-body" id="gbody"></div></aside>
+
+<script>
+const M=["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"];
+const ML=["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"];
+const DEP=379.18; // 2 dependentes
+// rend (eCAC/Receita Saúde), notas (NFS-e emitidas), livro SOMA, livro eCAC, pago
+const D=[
+ [18640,18640,4912.37,4912.37,2433.10],[15210,15210,3820.10,3820.10,1702.40],[21480,21480,5140.22,5140.22,3021.75],[20100,20100,4890.00,4890.00,2742.11],
+ [23950,23950,6015.44,6015.44,3341.82],[22800,22800,5730.91,5730.91,3090.10],[29400,29400,7204.65,7204.65,4235.60],[17320,18920,3990.12,3990.12,2110.44],
+ [19055,19055,4405.28,4211.28,2420.00],[9830,9830,2140.66,2140.66,0],[8120,9420,1760.40,null,null],[null,null,null,null,null]];
+const LIM=[[2428.80,0,0],[2826.65,.075,182.16],[3751.05,.15,394.16],[4664.68,.225,675.49],[Infinity,.275,908.73]];
+function ir(base,rend){if(base<=0)return 0;let t=0;for(const[l,a,p]of LIM){if(base<=l){t=base*a-p;break}}
+  let red=0; if(rend<=5000)red=Math.min(312.89,t); else if(rend<=7350)red=Math.max(0,978.62-0.133145*rend); return Math.max(0,+(t-red).toFixed(2));}
+const fmt=v=>v==null?"—":v.toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2});
+const brl=v=>v.toLocaleString("pt-BR",{style:"currency",currency:"BRL",maximumFractionDigits:0});
+const DELTA=[0,0,0,0,-682,0,0,256.57,0,null,null,null];
+const meses=D.map(([rend,notas,livroS,livroE],i)=>{
+  if(rend==null)return{i,vazio:true};
+  const livro=livroE??livroS, ded=Math.min(rend,livro+DEP), base=Math.max(0,rend-ded), dev=ir(base,rend);
+  const devS=ir(Math.max(0,rend-Math.min(rend,livroS+DEP)),rend);
+  const pago=DELTA[i]==null?null:+(dev+DELTA[i]).toFixed(2);
+  const saldo=pago==null?dev:+(dev-pago).toFixed(2);
+  return{i,rend,notas,livroS,livroE,livro,ded,base,dev,devS,pago,saldo,difLivro:livroE!=null&&Math.abs(livroE-livroS)>.01,difRend:Math.abs(notas-rend)>.01,semEcac:livroE==null};
+});
+const cheios=meses.filter(m=>!m.vazio);
+const soma=k=>cheios.reduce((s,m)=>s+(m[k]||0),0);
+
+// KPIs
+const tRend=soma("rend"),tLivro=soma("livro"),tDev=soma("dev"),tPago=soma("pago"),aPagar=cheios.filter(m=>m.saldo>0).reduce((s,m)=>s+m.saldo,0);
+document.getElementById("kpis").innerHTML=[
+ ["Rendimento do ano",brl(tRend),`média ${brl(tRend/cheios.length)}/mês · ${brl(soma("notas"))} em notas`,"#2563eb",100],
+ ["Livro-caixa dedutível",brl(tLivro),`${(tLivro/tRend*100).toFixed(0)}% do rendimento`,"#0f766e",tLivro/tRend*100],
+ ["Imposto devido",brl(tDev),`alíquota efetiva ${(tDev/tRend*100).toFixed(1)}%`,"#d97706",tDev/tRend*100*4],
+ ["Pago (DARF 0190)",brl(tPago),`${cheios.filter(m=>m.pago).length} de ${cheios.length} meses`,"#15803d",tPago/tDev*100],
+ ["Em aberto",brl(aPagar),aPagar?"mai, out e nov":"nada em aberto",aPagar?"#dc2626":"#15803d",aPagar/tDev*100*3],
+].map(([t,v,s,c,w])=>`<div class="card kpi"><div class="eyebrow">${t}</div><b class="num" style="color:${c}">${v}</b><div class="small">${s}</div><div class="bar"><span style="width:${Math.min(100,w)}%;background:${c}"></span></div></div>`).join("");
+
+// régua do ano
+const max=Math.max(...cheios.map(m=>m.rend));
+const h=v=>`${(v/max*100).toFixed(1)}%`;
+document.getElementById("meses").innerHTML=meses.map(m=>{
+  if(m.vazio)return `<button class="mes vazio" disabled aria-label="${ML[m.i]}: ainda não chegou"><div class="colunas"><div class="c r" style="height:30%"></div><div class="c d" style="height:20%;background:#0f766e"></div><div class="c i" style="height:8%"></div></div><div class="marca"></div><div class="rot">${M[m.i]}</div><div class="saldo s-nada">—</div></button>`;
+  const s=m.saldo>0.009?`<div class="saldo s-pagar">pagar ${fmt(m.saldo)}</div>`:m.saldo<-0.009?`<div class="saldo s-comp">compensar ${fmt(-m.saldo)}</div>`:`<div class="saldo s-ok">✓ pago</div>`;
+  const marcas=[m.difLivro?'<i style="background:#dc2626" title="livro-caixa eCAC ≠ SOMA"></i>':"",m.difRend?'<i style="background:#2563eb" title="notas ≠ Receita Saúde"></i>':"",m.semEcac?'<i style="background:#7c3aed" title="ainda não lançado no eCAC"></i>':""].join("");
+  return `<button class="mes" role="tab" data-i="${m.i}" aria-label="${ML[m.i]}"><div class="colunas" title="Rendimento ${fmt(m.rend)} · Livro-caixa ${fmt(m.livro)} · Imposto ${fmt(m.dev)}">
+    <div class="c r" style="height:${h(m.rend)}"></div>
+    <div class="c d" style="height:${h(m.livro+DEP)}"><span style="height:${(m.livro/(m.livro+DEP)*100).toFixed(1)}%;background:#0f766e"></span><span style="flex:1;background:#5eead4"></span></div>
+    <div class="c i" style="height:${h(m.dev)}"></div></div>
+    <div class="marca">${marcas}</div><div class="rot">${M[m.i]}</div>${s}</button>`}).join("");
+
+// demonstrativo
+let fonte="ecac", sel=null;
+function linha(nome,fn,{cls="",click=false,fonteTxt=""}={}){
+  return `<tr class="${cls}${click?" clicavel":""}" ${click?'data-l="livro"':""}><td>${nome}${fonteTxt?`<span class="fonte">${fonteTxt}</span>`:""}</td>${meses.map(m=>{if(m.vazio)return`<td class="zero${sel===m.i?" col-sel":""}">—</td>`;const r=fn(m);const v=typeof r==="object"&&r?r.v:r;const dif=typeof r==="object"&&r?.dif;
+   return `<td class="num ${v<0?"neg":""} ${dif?"dif":""} ${sel===m.i?"col-sel":""} ${v===0?"zero":""}">${fmt(v)}</td>`}).join("")}<td class="num" style="font-weight:650">${fmt(cheios.reduce((s,m)=>{const r=fn(m);return s+(typeof r==="object"&&r?r.v:r||0)},0))}</td></tr>`;}
+function tabela(){
+  const so=fonte==="dif";
+  const livroFn=fonte==="soma"?m=>({v:m.livroS,dif:m.difLivro}):m=>({v:m.livro,dif:m.difLivro});
+  const rows=[
+   `<tr><th>2026</th>${M.map((x,i)=>`<th class="${sel===i?"col-sel":""}">${x}</th>`).join("")}<th>Ano</th></tr>`,
+   `<tr class="grupo"><td colspan="14">Rendimentos</td></tr>`,
+   so?"":linha("Trabalho não assalariado",m=>({v:m.rend,dif:m.difRend}),{fonteTxt:"Receita Saúde"}),
+   linha("Notas emitidas (busca)",m=>({v:m.notas,dif:m.difRend}),{fonteTxt:"NFS-e"}),
+   `<tr class="grupo"><td colspan="14">Deduções</td></tr>`,
+   so?"":linha("Dependentes",()=>DEP,{fonteTxt:"2 × 189,59"}),
+   linha("Livro-caixa",livroFn,{click:true,fonteTxt:fonte==="soma"?"SOMA":"eCAC"}),
+   so?"":linha("Dedução considerada",m=>m.ded,{cls:"total"}),
+   `<tr class="grupo"><td colspan="14">Imposto</td></tr>`,
+   so?"":linha("Base de cálculo",m=>m.base),
+   linha("Imposto devido",m=>({v:fonte==="soma"?m.devS:m.dev,dif:Math.abs(m.devS-m.dev)>.01}),{cls:"total"}),
+   so?"":linha("Imposto pago (DARF)",m=>m.pago??0),
+   linha("Saldo a pagar / compensar",m=>m.saldo,{cls:"total"}),
+  ];
+  document.getElementById("tab").innerHTML=rows.join("");
+  document.querySelectorAll("tr.clicavel").forEach(r=>r.onclick=()=>abrir(sel??10));
+}
+document.querySelectorAll(".dem .seg button").forEach(b=>b.onclick=()=>{fonte=b.dataset.f;document.querySelectorAll(".dem .seg button").forEach(x=>x.setAttribute("aria-pressed",x===b));tabela()});
+tabela();
+
+// alertas (o Aslan lendo o ano)
+document.getElementById("alertas").innerHTML=[
+ ["e","!","Livro-caixa diferente em setembro","No eCAC está R$ 4.211,28; aqui R$ 4.405,28. Falta lançar R$ 194,00 (Unimed – plano da secretária, 15/09)."],
+ ["w","$","Imposto em aberto em maio, outubro e novembro","Maio foi pago a menor (R$ 682,00 — DARF com acréscimos); out e nov sem DARF 0190. Agosto foi pago a maior: R$ 256,57 a compensar."],
+ ["i","✦","Notas × Receita Saúde em agosto e novembro","Emitiu R$ 1.600 e R$ 1.300 a mais em notas do que os recibos do Receita Saúde. Algum paciente ficou sem recibo?"],
+ ["o","✓","Livro-caixa abaixo do rendimento em todos os meses","Nenhum excedente para levar ao mês seguinte."],
+].map(([t,ic,ti,tx])=>`<div class="card al ${t}"><div class="ic">${ic}</div><div><b>${ti}</b><span class="small" style="color:#0f1729b3">${tx}</span></div></div>`).join("");
+
+// gaveta
+const CONTAS=[["Aluguel do consultório","P10.01.00002",.47,"ded"],["Material de uso e consumo","P10.01.00030",.16,"ded"],["Contador","P10.01.00022",.1,"ded"],["Energia do consultório","P10.01.00007",.07,"ded"],["Conselho de classe","P10.01.00004",.06,"ded"],["Sistemas/Software","P10.01.00020",.05,"ded"],["Telefone e internet","P10.01.00014",.09,"ded"]];
+function abrir(i){
+  const m=meses[i]; if(!m||m.vazio)return; sel=i;
+  document.querySelectorAll(".mes").forEach(b=>b.setAttribute("aria-selected",b.dataset.i==i)); tabela();
+  document.getElementById("ghead").innerHTML=`<div><div class="eyebrow">Mês</div><h2 style="margin:2px 0 0;font-size:19px">${ML[i]} de 2026</h2><div class="small">${m.semEcac?"ainda não lançado no eCAC":"lançado no eCAC"} · conferido pelo Aslan</div></div><div style="display:flex;gap:8px;align-items:flex-start"><button class="btn p">Abrir o mês</button><button class="btn" id="fechar" aria-label="Fechar">✕</button></div>`;
+  const saldoTxt=m.saldo>0.009?`<span style="color:#b45309;font-weight:650">pagar ${fmt(m.saldo)}</span>`:m.saldo<-.009?`<span style="color:#4338ca;font-weight:650">compensar ${fmt(-m.saldo)}</span>`:`<span style="color:#15803d;font-weight:650">✓ quitado</span>`;
+  document.getElementById("gbody").innerHTML=`
+   <div class="card" style="padding:12px 14px"><div class="apur">
+     <span class="h"></span><span class="h">eCAC</span><span class="h">SOMA</span>
+     <span>Rendimento</span><span class="num">${fmt(m.rend)}</span><span class="num" title="notas emitidas">${fmt(m.notas)}</span>
+     <span>Livro-caixa</span><span class="num">${fmt(m.livroE)}</span><span class="num ${m.difLivro?"dif":""}" style="padding-right:12px">${fmt(m.livroS)}</span>
+     <span>Dependentes</span><span class="num">${fmt(DEP)}</span><span class="num">${fmt(DEP)}</span>
+     <span>Base de cálculo</span><span class="num">${fmt(m.base)}</span><span class="num">${fmt(Math.max(0,m.rend-Math.min(m.rend,m.livroS+DEP)))}</span>
+     <span><b>Imposto devido</b></span><span class="num"><b>${fmt(m.dev)}</b></span><span class="num"><b>${fmt(m.devS)}</b></span>
+     <span>Pago</span><span class="num">${fmt(m.pago??0)}</span><span></span>
+     <span>Saldo</span><span>${saldoTxt}</span><span></span>
+   </div></div>
+   <div><div class="eyebrow" style="margin-bottom:6px">Livro-caixa por conta · ${fmt(m.livroS)}</div>
+   ${CONTAS.map(([n,c,p,t],k)=>`<details class="conta-mes" ${k===0?"open":""}><summary style="display:contents"><span><span class="pill tag-${t}">${n}</span> <span class="small" style="font-family:var(--mono)">${c}</span></span><span class="num" style="font-weight:600">${fmt(m.livroS*p)}</span></summary>
+     <div style="grid-column:1/-1;margin-top:6px">${[["05","Imobiliária Serra · sala 204",1],["",""]].filter(x=>x[1]).map(()=>"").join("")}
+       <div class="lanc"><span>05/${String(i+1).padStart(2,"0")} · ${k===0?"Imobiliária Serra · sala 204":"Fornecedor "+(k+1)}</span><span class="num">${fmt(m.livroS*p*(k===0?1:.6))}</span></div>
+       ${k===0?"":`<div class="lanc"><span>18/${String(i+1).padStart(2,"0")} · Fornecedor ${k+1}B</span><span class="num">${fmt(m.livroS*p*.4)}</span></div>`}
+     </div></details>`).join("")}
+   <div class="conta-mes" style="opacity:.8"><span><span class="pill tag-fora">Fora do livro-caixa</span> <span class="small">não vai ao eCAC</span></span><span class="num">${fmt(186.4)}</span></div>
+   </div>
+   ${m.difLivro?`<div class="card al e"><div class="ic">!</div><div><b>Diferença com o eCAC: ${fmt(m.livroS-m.livroE)}</b><span class="small">Unimed – plano da secretária (15/${String(i+1).padStart(2,"0")}) está no sistema e não no eCAC. Gere o CSV só deste lançamento.</span></div></div>`:""}`;
+  document.getElementById("veu").classList.add("on"); document.getElementById("gaveta").classList.add("on");
+  document.getElementById("fechar").onclick=fechar; document.getElementById("fechar").focus();
+}
+function fechar(){document.getElementById("veu").classList.remove("on");document.getElementById("gaveta").classList.remove("on");sel=null;document.querySelectorAll(".mes").forEach(b=>b.setAttribute("aria-selected",false));tabela();}
+document.getElementById("veu").onclick=fechar;
+document.addEventListener("keydown",e=>{if(e.key==="Escape")fechar()});
+document.querySelectorAll(".mes[data-i]").forEach(b=>b.onclick=()=>abrir(+b.dataset.i));
+</script>
+</body>
+</html>

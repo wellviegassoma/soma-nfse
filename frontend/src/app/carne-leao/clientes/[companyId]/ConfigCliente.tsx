@@ -19,7 +19,7 @@ export function ConfigCliente({
   equipe,
   podeEditar,
 }: {
-  cliente: { id: string; nome: string; participa: boolean; codigoOcupacao: string | null; responsavelId: string | null; observacoes: string | null };
+  cliente: { id: string; nome: string; documento: string | null; participa: boolean; dependentes: number; cbsSituacao: "AUTO" | "CONTRIBUINTE" | "NANOEMPREENDEDOR"; cbsReducao: number; codigoOcupacao: string | null; responsavelId: string | null; observacoes: string | null };
   contas: Conta[];
   depara: { contaId: string; codigo: string | null; origem: string }[];
   equipe: { id: string; nome: string }[];
@@ -33,6 +33,9 @@ export function ConfigCliente({
     ocupacao: cliente.codigoOcupacao ?? "",
     responsavel: cliente.responsavelId ?? "",
     observacoes: cliente.observacoes ?? "",
+    dependentes: String(cliente.dependentes),
+    cbsSituacao: cliente.cbsSituacao,
+    cbsReducao: String(cliente.cbsReducao),
   });
   const exportaveis = useMemo(() => contas.filter((c) => c.lista !== "FORA" && !c.chave.startsWith("duvida")), [contas]);
   const inicial = useMemo(() => {
@@ -55,6 +58,9 @@ export function ConfigCliente({
         codigoOcupacao: form.ocupacao || null,
         responsavelId: form.responsavel || null,
         observacoes: form.observacoes || null,
+        dependentes: Number(form.dependentes) || 0,
+        cbsSituacao: form.cbsSituacao,
+        cbsReducao: Number(form.cbsReducao),
       });
       setMsg("error" in r ? { erro: r.error } : { ok: "Cliente salvo." });
       router.refresh();
@@ -105,7 +111,10 @@ export function ConfigCliente({
             abrir o mês
           </Link>
         </div>
-        <h1 className="text-xl font-semibold">{cliente.nome}</h1>
+        <h1 className="flex flex-wrap items-baseline gap-x-3 text-xl font-semibold">
+          {cliente.nome}
+          {cliente.documento && <span className="text-sm font-normal tabular-nums text-foreground/55">{cliente.documento}</span>}
+        </h1>
       </div>
       {msg && <div className={cn("rounded-lg border px-3 py-2 text-sm", msg.erro ? "border-danger/30 bg-danger-soft text-danger" : "border-border bg-surface")}>{msg.erro ?? msg.ok}</div>}
 
@@ -134,6 +143,26 @@ export function ConfigCliente({
                 {p.nome}
               </option>
             ))}
+          </select>
+        </label>
+        <label className="text-xs">
+          Dependentes (R$ 189,59/mês cada)
+          <input type="number" min={0} max={20} value={form.dependentes} disabled={!podeEditar} onChange={(e) => setForm({ ...form, dependentes: e.target.value })} className={campo} />
+        </label>
+        <label className="text-xs">
+          CBS/IBS (Reforma, a partir de 2027)
+          <select value={form.cbsSituacao} disabled={!podeEditar} onChange={(e) => setForm({ ...form, cbsSituacao: e.target.value as typeof form.cbsSituacao })} className={campo}>
+            <option value="AUTO">Automático pela receita (≥ R$ 40.500/ano = contribuinte)</option>
+            <option value="CONTRIBUINTE">Contribuinte</option>
+            <option value="NANOEMPREENDEDOR">Nanoempreendedor (não paga)</option>
+          </select>
+        </label>
+        <label className="text-xs">
+          Redução da alíquota
+          <select value={form.cbsReducao} disabled={!podeEditar} onChange={(e) => setForm({ ...form, cbsReducao: e.target.value })} className={campo}>
+            <option value="0.6">60% · serviços de saúde (art. 130)</option>
+            <option value="0.3">30% · profissão intelectual (art. 127)</option>
+            <option value="0">Sem redução</option>
           </select>
         </label>
         <label className="text-xs sm:col-span-2">

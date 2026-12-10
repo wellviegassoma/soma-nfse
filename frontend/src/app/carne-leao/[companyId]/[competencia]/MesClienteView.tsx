@@ -287,7 +287,10 @@ export function MesClienteView({ mes, podeEditar }: { mes: MesCliente; podeEdita
               configurar
             </Link>
           </div>
-          <h1 className="text-xl font-semibold">{cliente.nome}</h1>
+          <h1 className="flex flex-wrap items-baseline gap-x-3 text-xl font-semibold">
+            {cliente.nome}
+            {cliente.documento && <span className="text-sm font-normal tabular-nums text-foreground/55">{cliente.documento}</span>}
+          </h1>
           <div className="mt-2 flex flex-wrap items-center gap-1">
             <Link href={`/carne-leao/${cliente.id}/${somarMeses(competencia, -12)}`} className="px-1 text-xs text-foreground/50 hover:text-brand" title="Ano anterior">
               ‹ {Number(competencia.slice(0, 4)) - 1}
@@ -311,8 +314,12 @@ export function MesClienteView({ mes, podeEditar }: { mes: MesCliente; podeEdita
             </Link>
           </div>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href={`/carne-leao/${cliente.id}/ano/${competencia.slice(0, 4)}`} className={btn}>
+            Ver o ano
+          </Link>
         {podeEditar && !historico && (
-          <div className="flex flex-wrap items-center gap-2">
+          <>
             <button type="button" className={btn} disabled={pendente} onClick={() => setManual((v) => !v)}>
               + Lançamento manual
             </button>
@@ -328,8 +335,9 @@ export function MesClienteView({ mes, podeEditar }: { mes: MesCliente; podeEdita
             <button type="button" className={btnP} disabled={pendente || !comp} onClick={gerarCsv}>
               Gerar CSV do eCAC
             </button>
-          </div>
+          </>
         )}
+        </div>
       </div>
 
       {(progresso || msg) && (
@@ -899,6 +907,7 @@ function VisaoDocumento({ arquivo, lancamento, porId }: { arquivo: ArquivoMes | 
             {lancamento.contraparte_documento ? ` · doc ${lancamento.contraparte_documento.length === 14 ? "CNPJ" : "CPF"} ${lancamento.contraparte_documento}` : ""}
             {lancamento.em_nome_de ? ` · em nome de ${lancamento.em_nome_de === "CPF_CLIENTE" ? "CPF do cliente" : lancamento.em_nome_de === "CNPJ_CLIENTE" ? "empresa do cliente" : lancamento.em_nome_de === "TERCEIRO" ? "terceiro" : "não identificado"}` : ""}
             {lancamento.multa ? ` · multa ${brl(lancamento.multa)}` : ""}
+            {lancamento.cbs_credito != null && (lancamento.cbs_credito || lancamento.ibs_credito) ? ` · crédito CBS/IBS ${brl(Number(lancamento.cbs_credito) + Number(lancamento.ibs_credito ?? 0))}` : ""}
             {lancamento.juros ? ` · juros ${brl(lancamento.juros)}` : ""}
           </div>
           {conta && (

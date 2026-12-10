@@ -332,6 +332,10 @@ export function PainelCarneLeao({ painel, podeEditar, podeBuscarNotas }: { paine
               <Link href={`/carne-leao/${l.companyId}/${competencia}`} className="block truncate text-sm font-medium hover:text-brand" title={l.nome}>
                 {l.nome}
               </Link>
+              {l.documento && <div className="truncate text-[11px] tabular-nums text-foreground/55">{l.documento}</div>}
+              <Link href={`/carne-leao/${l.companyId}/ano/${competencia.slice(0, 4)}`} className="text-[11px] text-brand hover:underline">
+                ver o ano
+              </Link>
               <div className="text-[11px] text-foreground/50">
                 {[l.responsavel, l.origem === "HISTORICO" ? "histórico importado" : null].filter(Boolean).join(" · ") || " "}
               </div>

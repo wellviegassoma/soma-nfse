@@ -282,6 +282,8 @@ export async function lerArquivo(db: Db, arquivoId: string, opcoes: { revisao?: 
         situacao,
         sugestao: situacao === "PENDENTE" && conta ? { conta_chave: conta.chave, motivo: l.justificativa } : null,
         regra_id: regra?.id ?? null,
+        cbs_credito: l.cbs_destacado != null && l.cbs_destacado >= 0 ? r2(l.cbs_destacado) : null,
+        ibs_credito: l.ibs_destacado != null && l.ibs_destacado >= 0 ? r2(l.ibs_destacado) : null,
       };
       novos.push(linha);
       existentes.push({ id: `novo-${novos.length}`, data, valor, contraparte_documento, contraparte_nome: l.contraparte_nome, situacao, arquivo_id: arquivoId });
@@ -293,6 +295,11 @@ export async function lerArquivo(db: Db, arquivoId: string, opcoes: { revisao?: 
     for (const [id, n] of usosRegra) {
       const { data: r } = await db.from("carne_leao_regras").select("usos").eq("id", id).single();
       await db.from("carne_leao_regras").update({ usos: Number(r?.usos ?? 0) + n }).eq("id", id);
+    }
+    // Nota recebida da busca: o crédito de CBS/IBS vem do XML (mais confiável que a IA).
+    if (arq.nota_distribuida_id && novos.length) {
+      await db.from("carne_leao_lancamentos").update({ cbs_credito: null, ibs_credito: null }).eq("arquivo_id", arquivoId).neq("situacao", "CONFIRMADO_EQUIPE");
+      await preencherCreditosDeNotas(db, arq.competencia_id);
     }
     const observacao = [leitura.observacao, ...avisos].filter(Boolean).join(" · ") || null;
     await db
@@ -422,6 +429,7 @@ export async function conferirCompetencia(db: Db, competenciaId: string, opcoes:
     .single();
   if (error || !comp) throw new Error(error?.message ?? "Mês não encontrado.");
   const empresa = (Array.isArray(comp.company) ? comp.company[0] : comp.company) as { legal_name: string; trade_name: string | null };
+  await preencherCreditosDeNotas(db, competenciaId);
   const contas = await carregarContas(db);
   const porId = new Map(contas.map((c) => [c.id, c]));
   const porChave = new Map(contas.map((c) => [c.chave, c]));
@@ -682,4 +690,38 @@ export async function importarHistorico(
     await registrarEvento(db, competenciaId, opcoes.userId, "HISTORICO", `${novos.length} lançamento(s) do histórico (${opcoes.arquivo})`);
   }
   return { meses: [...porMes.keys()].sort(), inseridos, repetidos, semConta };
+}
+
+// ------------------------------------------------------------------ CBS/IBS do XML
+
+/** CBS e IBS destacados no XML de uma NFS-e nacional (grupo IBSCBS); null se não houver. */
+export function creditoDoXml(xml: string | null): { cbs: number; ibs: number } | null {
+  if (!xml || !/<IBSCBS>/.test(xml)) return null;
+  const num = (tag: string) => {
+    const m = xml.match(new RegExp(`<${tag}>([\\d.]+)</${tag}>`));
+    return m ? Number(m[1]) : null;
+  };
+  const cbs = num("vCBS");
+  const ibsTot = num("vIBSTot") ?? (num("vIBSUF") ?? 0) + (num("vIBSMun") ?? 0);
+  if (cbs == null) return null;
+  return { cbs: r2(cbs), ibs: r2(ibsTot ?? 0) };
+}
+
+/** Preenche cbs_credito/ibs_credito dos lançamentos vindos de notas recebidas (rateado pelo valor). */
+export async function preencherCreditosDeNotas(db: Db, competenciaId: string): Promise<number> {
+  const { data: arqs } = await db.from("carne_leao_arquivos").select("id, nota_distribuida_id").eq("competencia_id", competenciaId).not("nota_distribuida_id", "is", null);
+  let n = 0;
+  for (const a of arqs ?? []) {
+    const { data: ls } = await db.from("carne_leao_lancamentos").select("id, valor, cbs_credito").eq("arquivo_id", a.id).neq("situacao", "DESCARTADO");
+    if (!ls?.length || ls.every((l) => l.cbs_credito != null)) continue;
+    const { data: nota } = await db.from("notas_distribuidas").select("xml").eq("id", a.nota_distribuida_id).single();
+    const c = creditoDoXml((nota?.xml as string | null) ?? null) ?? { cbs: 0, ibs: 0 };
+    const total = ls.reduce((s, l) => s + Number(l.valor), 0) || 1;
+    for (const l of ls) {
+      const p = Number(l.valor) / total;
+      await db.from("carne_leao_lancamentos").update({ cbs_credito: r2(c.cbs * p), ibs_credito: r2(c.ibs * p) }).eq("id", l.id);
+      n++;
+    }
+  }
+  return n;
 }

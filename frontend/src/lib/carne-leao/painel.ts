@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buscarTudoPaginado } from "@/lib/supabase/paginacao";
+import { formatarDocumentoEmpresa } from "@/lib/formatters";
 import { NOME_ANALISTA, r2, type Alerta, type Conta, type Etapa, type Lista, type Situacao } from "@/lib/carne-leao/comum";
 import { carregarContas, notasEmitidasDoMes } from "@/lib/carne-leao/processar";
 
@@ -14,6 +15,7 @@ export type FiltroPainel = "acao" | "aslan" | "aguardando" | "prontos" | "lancad
 export type LinhaPainel = {
   companyId: string;
   nome: string;
+  documento: string | null;
   ocupacao: string | null;
   responsavel: string | null;
   participa: boolean;
@@ -58,8 +60,8 @@ type CompRow = {
 
 export async function clientesPf(db: Db) {
   const [{ data: empresas, error }, { data: config }] = await Promise.all([
-    db.from("companies").select("id, legal_name, trade_name, cpf, responsavel_contabil_id").eq("person_type", "PF").eq("ativa", true).order("legal_name"),
-    db.from("carne_leao_clientes").select("company_id, participa, codigo_ocupacao, responsavel_id, observacoes"),
+    db.from("companies").select("id, legal_name, trade_name, cpf, cnpj_tecnico, responsavel_contabil_id").eq("person_type", "PF").eq("ativa", true).order("legal_name"),
+    db.from("carne_leao_clientes").select("company_id, participa, codigo_ocupacao, responsavel_id, observacoes, dependentes, cbs_situacao, cbs_reducao"),
   ]);
   if (error) throw new Error(error.message);
   const cfg = new Map((config ?? []).map((c) => [c.company_id as string, c]));
@@ -69,10 +71,16 @@ export async function clientesPf(db: Db) {
       id: e.id as string,
       nome: ((e.trade_name as string | null) || (e.legal_name as string)) ?? "",
       cpf: e.cpf as string | null,
+      cnpjTecnico: (e.cnpj_tecnico as string | null) ?? null,
+      // "CPF 000.000.000-00 · CNPJ técnico AA.AAA.AAA/AAAA-00" (cadastro da empresa)
+      documento: formatarDocumentoEmpresa({ cnpj: null, cpf: e.cpf as string | null, cnpj_tecnico: e.cnpj_tecnico as string | null })?.valor ?? null,
       participa: c ? Boolean(c.participa) : true,
       codigoOcupacao: (c?.codigo_ocupacao as string | null) ?? null,
       responsavelId: ((c?.responsavel_id as string | null) || (e.responsavel_contabil_id as string | null)) ?? null,
       observacoes: (c?.observacoes as string | null) ?? null,
+      dependentes: Number(c?.dependentes ?? 0),
+      cbsSituacao: ((c?.cbs_situacao as string | undefined) ?? "AUTO") as "AUTO" | "CONTRIBUINTE" | "NANOEMPREENDEDOR",
+      cbsReducao: c?.cbs_reducao != null ? Number(c.cbs_reducao) : 0.6,
     };
   });
 }
@@ -202,6 +210,7 @@ export async function montarPainel(db: Db, competencia: string): Promise<Painel>
     return {
       companyId: cli.id,
       nome: cli.nome,
+      documento: cli.documento,
       ocupacao: cli.codigoOcupacao,
       responsavel: cli.responsavelId ? (perfis.get(cli.responsavelId) ?? null) : null,
       participa: true,
@@ -270,10 +279,12 @@ export type LancamentoMes = {
   alertas: Alerta[];
   situacao: Situacao;
   sugestao: { conta_chave: string | null; motivo: string } | null;
+  cbs_credito: number | null;
+  ibs_credito: number | null;
 };
 
 export type MesCliente = {
-  cliente: Awaited<ReturnType<typeof clientesPf>>[number] & { responsavel: string | null; cnpjTecnico: string | null };
+  cliente: Awaited<ReturnType<typeof clientesPf>>[number] & { responsavel: string | null };
   competencia: string;
   comp: (CompRow & { notas_puxadas_em: string | null; aslan_modelo: string | null; aslan_custo_usd: number | null; analisado_em: string | null; analisado_por: string | null }) | null;
   contas: Conta[];
@@ -289,8 +300,7 @@ export async function carregarMesCliente(db: Db, companyId: string, competencia:
   const cli = clientes.find((c) => c.id === companyId);
   if (!cli) return null;
   const ano = competencia.slice(0, 4);
-  const [{ data: empresa }, contas, { data: compsAno }, notas] = await Promise.all([
-    db.from("companies").select("cnpj_tecnico").eq("id", companyId).single(),
+  const [contas, { data: compsAno }, notas] = await Promise.all([
     carregarContas(db),
     db
       .from("carne_leao_competencias")
@@ -312,7 +322,7 @@ export async function carregarMesCliente(db: Db, companyId: string, competencia:
         .order("created_at"),
       db
         .from("carne_leao_lancamentos")
-        .select("id, arquivo_id, data, valor, multa, juros, descricao, contraparte_nome, contraparte_documento, em_nome_de, conta_id, codigo_ecac_historico, origem, confianca, justificativa, alertas, situacao, sugestao")
+        .select("id, arquivo_id, data, valor, multa, juros, descricao, contraparte_nome, contraparte_documento, em_nome_de, conta_id, codigo_ecac_historico, origem, confianca, justificativa, alertas, situacao, sugestao, cbs_credito, ibs_credito")
         .eq("competencia_id", comp.id)
         .order("data")
         .order("created_at"),
@@ -347,7 +357,7 @@ export async function carregarMesCliente(db: Db, companyId: string, competencia:
   });
   const perfis = await nomesPerfis(db, [cli.responsavelId]);
   return {
-    cliente: { ...cli, responsavel: cli.responsavelId ? (perfis.get(cli.responsavelId) ?? null) : null, cnpjTecnico: (empresa?.cnpj_tecnico as string | null) ?? null },
+    cliente: { ...cli, responsavel: cli.responsavelId ? (perfis.get(cli.responsavelId) ?? null) : null },
     competencia,
     comp: comp as MesCliente["comp"],
     contas,

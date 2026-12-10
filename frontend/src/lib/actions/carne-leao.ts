@@ -25,7 +25,7 @@ import {
   registrarEvento,
   tocarCompetencia,
 } from "@/lib/carne-leao/processar";
-import { lerEscrituracao, lerPlanoDoCliente, sugerirDepara } from "@/lib/carne-leao/leitura-core";
+import { lerDemonstrativo, lerEscrituracao, lerPlanoDoCliente, sugerirDepara } from "@/lib/carne-leao/leitura-core";
 
 type Erro = { error: string };
 
@@ -484,16 +484,24 @@ export async function salvarClienteAction(input: {
   codigoOcupacao: string | null;
   responsavelId: string | null;
   observacoes: string | null;
+  dependentes?: number;
+  cbsSituacao?: "AUTO" | "CONTRIBUINTE" | "NANOEMPREENDEDOR";
+  cbsReducao?: number;
 }): Promise<{ ok: true } | Erro> {
   try {
     const { db } = await editor();
     if (input.codigoOcupacao && !/^\d{3}$/.test(input.codigoOcupacao)) return { error: "Código de ocupação tem 3 dígitos." };
+    if (input.dependentes != null && !(Number.isInteger(input.dependentes) && input.dependentes >= 0 && input.dependentes <= 20)) return { error: "Dependentes: de 0 a 20." };
+    if (input.cbsReducao != null && ![0, 0.3, 0.6].includes(input.cbsReducao)) return { error: "Redução inválida." };
     const { error } = await db.from("carne_leao_clientes").upsert({
       company_id: input.companyId,
       participa: input.participa,
       codigo_ocupacao: input.codigoOcupacao || null,
       responsavel_id: input.responsavelId || null,
       observacoes: input.observacoes?.trim() || null,
+      ...(input.dependentes != null ? { dependentes: input.dependentes } : {}),
+      ...(input.cbsSituacao ? { cbs_situacao: input.cbsSituacao } : {}),
+      ...(input.cbsReducao != null ? { cbs_reducao: input.cbsReducao } : {}),
     });
     if (error) return { error: error.message };
     revalidatePath("/carne-leao", "layout");
@@ -652,6 +660,39 @@ export async function importarHistoricoAction(input: {
     const r = await importarHistorico(db, input.companyId, doAno, { userId: user.id, arquivo: input.nome });
     revalidatePath("/carne-leao", "layout");
     return { ok: true, ...r, ignoradas, foraDoAno: linhas.length - doAno.length, observacao, custoUsd };
+  } catch (e) {
+    return { error: msg(e) };
+  }
+}
+
+// ------------------------------------------------------------------ demonstrativo anual
+
+/** Lê o demonstrativo de apuração do eCAC e grava os números oficiais do ano. */
+export async function importarDemonstrativoAction(input: {
+  companyId: string;
+  ano: number;
+  pathname: string;
+  nome: string;
+  mime: string;
+}): Promise<{ ok: true; meses: number[]; custoUsd: number | null; observacao: string | null; avisoCpf: boolean } | Erro> {
+  try {
+    const { user, db } = await editor();
+    if (!pathnameValido(input.pathname)) return { error: "Arquivo inválido." };
+    const { buf, contentType } = await baixarBlob(input.pathname);
+    const { demonstrativo, custoUsd } = await lerDemonstrativo(docImagemOuPdf(input.nome, (input.mime || contentType).toLowerCase(), buf));
+    if (demonstrativo.ano && demonstrativo.ano !== input.ano) return { error: `O demonstrativo é de ${demonstrativo.ano}, não de ${input.ano}.` };
+    const { data: emp } = await db.from("companies").select("cpf").eq("id", input.companyId).single();
+    const cpfLido = (demonstrativo.cpf ?? "").replace(/\D/g, "");
+    const avisoCpf = !!cpfLido && !!emp?.cpf && cpfLido !== emp.cpf;
+    if (avisoCpf) return { error: "O CPF do demonstrativo não é o deste cliente. Confira o arquivo." };
+    const linhas = demonstrativo.meses
+      .filter((m) => m.mes >= 1 && m.mes <= 12 && Object.entries(m).some(([k, v]) => k !== "mes" && v != null && v !== 0))
+      .map((m) => ({ company_id: input.companyId, ano: input.ano, ...m, arquivo_nome: input.nome.slice(0, 200), lido_por: user.id, lido_em: new Date().toISOString() }));
+    if (!linhas.length) return { error: "Não encontrei meses com valores no arquivo." };
+    const { error } = await db.from("carne_leao_apuracoes").upsert(linhas, { onConflict: "company_id,ano,mes" });
+    if (error) return { error: error.message };
+    revalidatePath("/carne-leao", "layout");
+    return { ok: true, meses: linhas.map((l) => l.mes), custoUsd, observacao: demonstrativo.observacao, avisoCpf };
   } catch (e) {
     return { error: msg(e) };
   }

@@ -88,6 +88,7 @@ Regras de leitura:
 - em_nome_de: de quem é o documento/pagamento — CPF_CLIENTE (o cliente PF), CNPJ_CLIENTE (empresa do cliente), TERCEIRO (outra pessoa, ex.: cônjuge), NAO_IDENTIFICADO.
 - Confiança ALTA só quando valor, data e conta estão claros e a classificação não tem dúvida. Na dúvida, MEDIA ou BAIXA.
 - justificativa: UMA frase curta explicando a classificação (quem revisar precisa entender sem perguntar).
+- cbs_destacado / ibs_destacado: valores de CBS e IBS destacados na nota (Reforma Tributária: grupo IBS/CBS, "vCBS", "vIBS"); null quando o documento não destaca (recibo, boleto, Pix).
 - possivel_pessoal: true quando pode ser despesa pessoal e você não tem certeza (acima de R$ ${LIMITE_PESSOAL} isso vai para a equipe).
 
 ${CRITERIO}
@@ -113,6 +114,8 @@ const LancamentoLido = z.object({
   confianca: z.enum(["ALTA", "MEDIA", "BAIXA"]),
   possivel_pessoal: z.boolean(),
   justificativa: z.string(),
+  cbs_destacado: z.number().nullable().describe("CBS destacada no documento para este pagamento (NF-e/NFS-e da Reforma); null se não houver"),
+  ibs_destacado: z.number().nullable().describe("IBS (UF + município) destacado no documento; null se não houver"),
 });
 
 const RespostaLeitura = z.object({
@@ -350,4 +353,42 @@ export async function lerEscrituracao(doc: Exclude<Documento, { tipo: "texto" }>
     maxOutputTokens: 16000,
   });
   return { lancamentos: r.output.lancamentos, observacao: r.output.observacao, custoUsd: custo(MODELO_LEITURA, r.usage as Uso) };
+}
+
+// ------------------------------------------------------------- demonstrativo anual (eCAC)
+
+const MesDemonstrativo = z.object({
+  mes: z.number().int().describe("1 a 12"),
+  rendimento: z.number().nullable().describe("Total de rendimentos do mês"),
+  dependentes: z.number().nullable(),
+  livro_caixa: z.number().nullable(),
+  deducao_considerada: z.number().nullable(),
+  base_calculo: z.number().nullable(),
+  imposto_devido: z.number().nullable(),
+  imposto_pago: z.number().nullable(),
+  saldo: z.number().nullable().describe("Saldo a pagar (positivo) ou a compensar (negativo)"),
+});
+const RespostaDemonstrativo = z.object({
+  ano: z.number().int().nullable(),
+  cpf: z.string().nullable().describe("Só dígitos"),
+  meses: z.array(MesDemonstrativo),
+  observacao: z.string().nullable(),
+});
+export type DemonstrativoIA = z.infer<typeof RespostaDemonstrativo>;
+
+/** Lê o "Demonstrativo de apuração do Carnê-Leão" (eCAC) do ano: um mês por coluna. */
+export async function lerDemonstrativo(doc: Exclude<Documento, { tipo: "texto" }>): Promise<{ demonstrativo: DemonstrativoIA; custoUsd: number | null }> {
+  const arquivo =
+    doc.tipo === "pdf"
+      ? { type: "file" as const, mediaType: "application/pdf", data: doc.dados, filename: doc.nome }
+      : { type: "file" as const, mediaType: doc.mediaType, data: doc.dados };
+  const r = await generateText({
+    model: anthropic(MODELO_LEITURA),
+    output: Output.object({ schema: RespostaDemonstrativo }),
+    instructions:
+      "Você lê o 'Demonstrativo de apuração do Carnê-Leão' do eCAC (Receita Federal): uma tabela com os meses em colunas e as linhas Rendimentos (Trabalho Não Assalariado/Total), Deduções (Dependentes, Livro Caixa, Total, Dedução Considerada), Cálculo do Imposto Devido (Base de Cálculo, Imposto Devido, Imposto Pago, Saldo a pagar/compensar). Devolva UM item por mês que tenha algum valor, com os números exatamente como estão (1.234,56 → 1234.56; negativo continua negativo). Célula vazia = null. Não invente meses sem dados.",
+    messages: [{ role: "user", content: [{ type: "text", text: `Arquivo: ${doc.nome}` }, arquivo] }],
+    maxOutputTokens: 4000,
+  });
+  return { demonstrativo: r.output, custoUsd: custo(MODELO_LEITURA, r.usage as Uso) };
 }

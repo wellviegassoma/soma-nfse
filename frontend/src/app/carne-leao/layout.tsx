@@ -10,8 +10,8 @@ export default async function CarneLeaoLayout({ children }: LayoutProps<"/carne-
   await requireCarneLeaoAccess();
   const [userName, staff] = await Promise.all([getCurrentProfileName(), isSomaStaff()]);
   return (
-    <div className="min-h-dvh bg-background">
-      <header className="sticky top-0 z-10 border-b border-border bg-surface/90 backdrop-blur">
+    <div className="min-h-dvh bg-background print:bg-white">
+      <header className="sticky top-0 z-10 border-b border-border bg-surface/90 backdrop-blur print:hidden">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4">
           <div className="flex items-center gap-4">
             <Logo />
@@ -33,8 +33,10 @@ export default async function CarneLeaoLayout({ children }: LayoutProps<"/carne-
         </div>
       </header>
       <div className="mx-auto max-w-7xl px-4 py-6">
-        <CarneLeaoNav />
-        <div className="pt-6">{children}</div>
+        <div className="print:hidden">
+          <CarneLeaoNav />
+        </div>
+        <div className="pt-6 print:pt-0">{children}</div>
       </div>
     </div>
   );
