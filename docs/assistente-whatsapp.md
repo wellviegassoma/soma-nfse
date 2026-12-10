@@ -76,6 +76,32 @@ na Serpro. Número em `WHATSAPP_ASSISTENTE_DONO` (com ou sem o nono dígito). C�
   `ASSISTENTE_WHATSAPP_INTEGRA`.
 - Só leitura: nada transmite declaração (PGDAS-D pelo WhatsApp ficou de fora).
 
+## Ações do sistema pelo WhatsApp — só o dono (fase 1, 10/12/2026)
+
+Pedido do Wellington: "para o meu número eu possa fazer tudo com ele que o sistema faz". Plano
+em fases (proposto e aceito em 10/12):
+
+1. **Feita:** busca de notas, Análise da empresa em PDF e relatórios da Serena e do Newton
+   (`lib/whatsapp-assistente/acoes-dono.ts`, só para `WHATSAPP_ASSISTENTE_DONO`).
+2. A fazer: consultas pagas que faltam (DARF do Presumido, pagamentos, caixa postal, guia de
+   parcelamento) e ações internas (revisão/aprovação da Serena/Newton, tarefas, receita manual).
+3. A fazer: o que não tem volta (transmitir PGDAS-D/DCTFWeb/MIT, cancelar nota, guia de ISS,
+   mensagem a cliente) — cada uma com palavra de confirmação tratada por código, como o "emitir".
+4. Fora do WhatsApp por decisão: revelar senhas, certificados, usuários/permissões e apagar dados.
+
+| Ferramenta | O que faz |
+|---|---|
+| `sistema_buscarNotas` | Mesma busca do Fechamento (ADN, incremental, competência). Uma empresa ou todas. Roda em segundo plano: `app/api/cron/assistente-busca-notas` processa 20 empresas por chamada e chama a próxima (estado no corpo, sem tabela; CRON_SECRET), manda o andamento a cada lote e o resumo no fim (também gravado na conversa). |
+| `sistema_analiseEmpresa` | PDF da aba Análise — **só os últimos 12 meses** (decisão do Wellington): faturamento e folha mês a mês + comparativo de regimes do simulador (`lib/analise-regime-pdf.tsx`). Aceita pró-labore, salários e crescimento; Excel opcional. |
+| `sistema_relatorioAnalista` | PDF da Serena ou do Newton, o mesmo do botão Exportar. |
+
+Auditoria: `ASSISTENTE_WHATSAPP_ACAO`.
+
+**Custo** (estimativa dada em 10/12: R$ 0,20 a 0,50 por pedido; WhatsApp grátis porque é
+sempre a pessoa que puxa a conversa; ADN grátis). Desde 10/12 tem cache de prompt (ferramentas +
+instruções + histórico, 5 min) e cada resposta grava o custo medido em
+`chat_ia_mensagens.tool_calls.custo` e no `audit_logs` (`lib/whatsapp-assistente/custo.ts`).
+
 ## Como funciona
 
 ```

@@ -12,6 +12,8 @@ import { baixarMidia, enviarTexto, marcarLidaDigitando } from "./meta";
 import { transcreverAudio, transcricaoAtiva } from "./transcrever";
 import { soDigitos, variantesTelefone } from "./telefone";
 import { ehDono, ferramentasIntegra, type ContextoIntegra } from "./integra";
+import { custoDaResposta, type CustoResposta } from "./custo";
+import { ferramentasDono, type ContextoDono } from "./acoes-dono";
 import { VALIDADE_CONFIRMACAO_MS, ehComandoEmitir, emitirPedidoPendente, ferramentaPedirNota, type ContextoNota } from "./nota";
 
 // Assistente da SOMA no WhatsApp (docs/assistente-whatsapp.md).
@@ -91,6 +93,7 @@ function ferramentas(
   competencia: string,
   ctxNota: ContextoNota,
   ctxIntegra: ContextoIntegra | null,
+  ctxDono: ContextoDono | null,
 ): Record<string, Tool> {
   const s = ferramentasSerena(db, profileId, competencia);
   const n = ferramentasNewton(db, competencia);
@@ -111,6 +114,8 @@ function ferramentas(
     pedirNota: ferramentaPedirNota(ctxNota),
     // Pagas (Integra Contador): só existem para o número do dono.
     ...(ctxIntegra ? ferramentasIntegra(ctxIntegra) : {}),
+    // Ações do sistema (busca de notas, análise, relatórios): também só o dono.
+    ...(ctxDono ? ferramentasDono(ctxDono) : {}),
   } as Record<string, Tool>;
 }
 
@@ -132,7 +137,7 @@ O que você faz: CONSULTA o SOMA Gestão pelas ferramentas e monta RASCUNHO de n
 - Nota fiscal: quando pedirem para emitir uma nota, ache a empresa prestadora (buscarEmpresa) e chame pedirNota. Se faltar o valor ou o tomador, pergunte antes. pedirNota só monta o rascunho: o resumo vai automaticamente para a pessoa, que responde "emitir" para a nota sair. NUNCA diga que a nota foi emitida. Para mudar um rascunho, chame pedirNota de novo com o pedido corrigido.
 ${
     dono
-      ? `- Integra Contador (só para esta pessoa, que é o dono): integra_situacaoFiscal, integra_certidao e integra_guiaDas geram o documento e mandam o PDF aqui na conversa. Cada chamada CUSTA dinheiro na Serpro: só use quando ele pedir isso claramente, uma empresa por vez, e nunca "para conferir" por conta própria. Se pedir para várias empresas, faça no máximo 5 e diga quais ficaram para a próxima mensagem. A guia do DAS só sai de competência já declarada.\n`
+      ? `- Ações do sistema (só para o dono): sistema_buscarNotas roda a busca de notas em segundo plano — o andamento e o resumo chegam sozinhos, então só diga que começou; sistema_analiseEmpresa manda o PDF da Análise da empresa (últimos 12 meses); sistema_relatorioAnalista manda o relatório da Serena ou do Newton em PDF. Para o que ainda não tem ferramenta, diga que ainda não está no WhatsApp e indique a tela.\n- Integra Contador (só para esta pessoa, que é o dono): integra_situacaoFiscal, integra_certidao e integra_guiaDas geram o documento e mandam o PDF aqui na conversa. Cada chamada CUSTA dinheiro na Serpro: só use quando ele pedir isso claramente, uma empresa por vez, e nunca "para conferir" por conta própria. Se pedir para várias empresas, faça no máximo 5 e diga quais ficaram para a próxima mensagem. A guia do DAS só sai de competência já declarada.\n`
       : "- Situação fiscal, certidão e guia do DAS pelo Integra Contador são pagas e só estão liberadas para o número do dono: diga isso e indique a tela do sistema.\n"
   }- Você NÃO transmite declaração, NÃO cancela nota, NÃO altera cadastro e NÃO manda mensagem a cliente. Se pedirem, diga que por aqui não dá e indique a tela do sistema${site ? ` (${site})` : ""}.
 
@@ -152,14 +157,21 @@ Histórico da conversa:
 - Nunca escreva a nota interna entre colchetes nas suas respostas.`;
 }
 
-async function registrarAuditoria(db: SupabaseClient, profileId: string, conversaId: string, pergunta: string, ferramentasUsadas: string[]) {
+async function registrarAuditoria(
+  db: SupabaseClient,
+  profileId: string,
+  conversaId: string,
+  pergunta: string,
+  ferramentasUsadas: string[],
+  custo: CustoResposta | null,
+) {
   try {
     await db.from("audit_logs").insert({
       user_id: profileId,
       action: "ASSISTENTE_WHATSAPP_CONSULTA",
       entity: "chat_ia_conversa",
       entity_id: conversaId,
-      new_value: { pergunta: pergunta.slice(0, 2000), ferramentas: ferramentasUsadas },
+      new_value: { pergunta: pergunta.slice(0, 2000), ferramentas: ferramentasUsadas, custo },
       user_agent: "whatsapp-cloud-api",
     });
   } catch {
@@ -336,6 +348,8 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
   const competencia = mesAnteriorBrasilia();
   let resposta: string;
   let usadas: string[] = [];
+  let custo: CustoResposta | null = null;
+  const modelo = process.env.WHATSAPP_ASSISTENTE_MODELO || "claude-sonnet-5-5";
   // Rascunho mostrado na última resposta: se a pessoa corrigir, o novo o substitui.
   const { data: ultimaResposta } = await db
     .from("chat_ia_mensagens")
@@ -346,6 +360,9 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
     .limit(1)
     .maybeSingle();
   const ctxIntegra: ContextoIntegra | null = ehDono(m.de) ? { db, profileId: autorizado.profileId, telefone: m.de, chamadas: 0 } : null;
+  const ctxDono: ContextoDono | null = ctxIntegra
+    ? { db, profileId: autorizado.profileId, telefone: m.de, conversaId, site: SITE_ASSISTENTE }
+    : null;
   const ctxNota: ContextoNota = {
     pedidoAnterior: (ultimaResposta?.tool_calls as { pedidoNota?: string } | null)?.pedidoNota ?? null,
     db,
@@ -358,16 +375,25 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
     criados: [],
   };
   try {
+    // Cache de prompt (10/12/2026): a parte fixa — ferramentas + instruções
+    // — e o histórico até a mensagem anterior ficam em cache por 5 min. Numa
+    // sequência de mensagens, a releitura custa 10% do preço.
+    const comCache = { anthropic: { cacheControl: { type: "ephemeral" as const } } };
+    if (historico.length) {
+      const ultimo = historico[historico.length - 1];
+      historico[historico.length - 1] = { ...ultimo, providerOptions: comCache } as ModelMessage;
+    }
     const resultado = await comDb(db, () =>
       generateText({
-        model: anthropic(process.env.WHATSAPP_ASSISTENTE_MODELO || "claude-sonnet-5-5"),
-        system: sistema(autorizado.nome, competencia, Boolean(ctxIntegra)),
+        model: anthropic(modelo),
+        system: { role: "system", content: sistema(autorizado.nome, competencia, Boolean(ctxIntegra)), providerOptions: comCache },
         messages: [...historico, { role: "user", content: veioDeAudio ? marcaAudio(texto) : texto }],
-        tools: ferramentas(db, autorizado.profileId, competencia, ctxNota, ctxIntegra),
+        tools: ferramentas(db, autorizado.profileId, competencia, ctxNota, ctxIntegra, ctxDono),
         stopWhen: stepCountIs(10),
       }),
     );
     usadas = resultado.steps.flatMap((s) => s.toolCalls.map((t) => t.toolName));
+    custo = custoDaResposta(modelo, resultado.totalUsage);
     resposta = resultado.text.replace(/\[nota interna:[^\]]*\]/gi, "").trim() || "Não consegui montar uma resposta. Pode reformular a pergunta?";
   } catch (e) {
     console.error("[assistente-whatsapp] falha na IA:", e instanceof Error ? e.message : e);
@@ -388,11 +414,12 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
     tool_calls: {
       canal: "whatsapp",
       ...(usadas.length ? { ferramentas: usadas } : {}),
+      ...(custo ? { custo } : {}),
       ...(ultimoPedido ? { pedidoNota: ultimoPedido.pedidoId, podeEmitir: ultimoPedido.podeEmitir } : {}),
     },
   });
   await db.from("chat_ia_conversas").update({ updated_at: new Date().toISOString() }).eq("id", conversaId);
-  await registrarAuditoria(db, autorizado.profileId, conversaId, texto, usadas);
+  await registrarAuditoria(db, autorizado.profileId, conversaId, texto, usadas, custo);
 
   // Áudio: mostra antes o que foi entendido, para a pessoa conferir.
   const eco = veioDeAudio
