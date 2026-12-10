@@ -6,6 +6,10 @@
       "schedule": "0 6 * * *"
     },
     {
+      "path": "/api/cron/busca-notas-fila",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/cron/financeiro-recorrencias",
       "schedule": "0 5 * * *"
     },

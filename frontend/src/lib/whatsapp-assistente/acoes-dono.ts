@@ -11,7 +11,8 @@ import { carregarEsteiraNewton } from "@/lib/newton";
 import { nomeArquivoAnalista, relatorioNewton, relatorioSerena } from "@/lib/analista-export";
 import { gerarPdfAnalista } from "@/lib/analista-export-pdf";
 import { mesAnteriorBrasilia } from "@/lib/competencia";
-import { acumuladoVazio, dispararBusca, rotuloCompetencia } from "./busca-notas";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { criarTrabalho, descreverTrabalho, rotuloCompetencia, trabalhoAtivo, ultimosTrabalhosDoTelefone } from "./busca-notas";
 import { enviarDocumento } from "./meta";
 import { ehDono } from "./integra";
 
@@ -55,7 +56,7 @@ export function ferramentasDono(ctx: ContextoDono) {
   return {
     sistema_buscarNotas: tool({
       description:
-        "Roda a BUSCA DE NOTAS no ADN (o mesmo 'Buscar agora' / 'Buscar todas agora' do Fechamento): traz para o sistema as notas emitidas e recebidas da competência. Sem companyId = todas as empresas ativas. Roda em segundo plano: o andamento e o resumo chegam aqui sozinhos, então responda só que começou. Gratuito. Se a pessoa não disser a competência, use a do fechamento atual.",
+        "Roda a BUSCA DE NOTAS no ADN (o mesmo 'Buscar agora' / 'Buscar todas agora' do Fechamento): traz para o sistema as notas emitidas e recebidas da competência. Sem companyId = todas as empresas ativas. Roda em segundo plano, em lotes de 20 empresas: o andamento e o resumo chegam aqui sozinhos, então responda só que começou. Se já houver uma busca igual rodando, NÃO duplica: devolve o andamento. Se a última busca de todas parou com erro, esta continua de onde parou (use também quando a pessoa pedir para continuar). Gratuito. Se a pessoa não disser a competência, use a do fechamento atual.",
       inputSchema: z.object({
         competencia: z.string().regex(/^\d{4}-\d{2}$/).describe("Competência no formato AAAA-MM (ex.: 2026-12)."),
         companyId: z.string().optional().describe("UUID de UMA empresa (de buscarEmpresa). Omitir para todas."),
@@ -63,26 +64,50 @@ export function ferramentasDono(ctx: ContextoDono) {
       execute: async ({ competencia, companyId }) => {
         const b = barrado();
         if (b) return b;
-        const ok = await dispararBusca(ctx.site, {
+        const admin = createAdminClient();
+        const ativo = await trabalhoAtivo(admin, { origem: "ASSISTENTE", competencia, companyId: companyId ?? null });
+        if (ativo) {
+          return { jaEstavaRodando: true, naoDupliquei: true, andamento: descreverTrabalho(ativo) };
+        }
+        const r = await criarTrabalho(admin, {
+          origem: "ASSISTENTE",
           competencia,
+          companyId: companyId ?? null,
           telefone: ctx.telefone,
           conversaId: ctx.conversaId,
-          companyId: companyId ?? null,
-          offset: 0,
-          iniciadoEm: new Date().toISOString(),
-          acumulado: acumuladoVazio(),
         });
-        await auditar(ctx, "buscar_notas", { competencia, companyId: companyId ?? "todas", iniciou: ok });
-        return ok
-          ? {
-              iniciada: true,
-              competencia: rotuloCompetencia(competencia),
-              escopo: companyId ? "uma empresa" : "todas as empresas ativas",
-              observacao: companyId
-                ? "O resultado chega aqui em alguns minutos."
-                : "Vai chegar o andamento a cada 20 empresas e o resumo no fim (pode levar de 15 a 40 minutos).",
-            }
-          : { erro: "Não consegui iniciar a busca agora. Tente de novo em instantes ou use o botão do Fechamento." };
+        const ok = "trabalho" in r;
+        await auditar(ctx, "buscar_notas", {
+          competencia,
+          companyId: companyId ?? "todas",
+          iniciou: ok,
+          ...(ok ? { trabalhoId: r.trabalho.id, retomou: r.retomado } : { erro: r.erro }),
+        });
+        if (!ok) return { erro: "Não consegui iniciar a busca agora. Tente de novo em instantes ou use o botão do Fechamento." };
+        return {
+          iniciada: true,
+          competencia: rotuloCompetencia(competencia),
+          escopo: companyId ? "uma empresa" : "todas as empresas ativas",
+          ...(r.retomado
+            ? { continuaDeOndeParou: true, empresasJaFeitas: r.trabalho.offset }
+            : {}),
+          observacao: companyId
+            ? "O resultado chega aqui em alguns minutos."
+            : "Vai chegar o andamento a cada 20 empresas e o resumo no fim (cerca de 3 minutos por lote; todas as empresas levam por volta de 45 minutos).",
+        };
+      },
+    }),
+
+    sistema_andamentoBusca: tool({
+      description:
+        "Mostra o ANDAMENTO das buscas de notas pedidas por aqui (a mais recente primeiro): estado (rodando, concluída, parou com erro), empresas processadas de quantas, notas lidas e novas, erros. Use quando perguntarem como está a busca.",
+      inputSchema: z.object({}),
+      execute: async () => {
+        const b = barrado();
+        if (b) return b;
+        const lista = await ultimosTrabalhosDoTelefone(createAdminClient(), ctx.telefone);
+        if (!lista.length) return { nenhumaBusca: true };
+        return { buscas: lista.map(descreverTrabalho) };
       },
     }),
 

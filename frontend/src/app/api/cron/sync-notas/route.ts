@@ -2,6 +2,7 @@ import { NextResponse, after } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { syncAllCompanies } from "@/lib/sync-notas";
 import { autorizarChamadaInterna } from "@/lib/internal-auth";
+import { criarTrabalho, trabalhoAtivo } from "@/lib/whatsapp-assistente/busca-notas";
 
 export const maxDuration = 300;
 
@@ -24,6 +25,19 @@ export async function GET(request: Request) {
   const offset = Number(url.searchParams.get("offset") ?? "0") || 0;
 
   const admin = createAdminClient();
+
+  // Disparo diário (sem offset): vai para a fila busca_notas_trabalhos, que o
+  // cron /api/cron/busca-notas-fila processa lote a lote. O encadeamento por
+  // HTTP abaixo parava no 1º lote em produção (dez/2026) — fica só como
+  // reserva se a tabela da fila não existir.
+  if (!url.searchParams.has("offset")) {
+    const ativo = await trabalhoAtivo(admin, { origem: "CRON" });
+    if (ativo) return NextResponse.json({ fila: true, jaRodando: ativo.id });
+    const r = await criarTrabalho(admin, { origem: "CRON", forcarDesdeZero: true });
+    if ("trabalho" in r) return NextResponse.json({ fila: true, trabalho: r.trabalho.id });
+    console.error("[sync-notas] fila indisponível, usando o encadeamento antigo:", r.erro);
+  }
+
   const { resultados, totalEmpresas, temMais, proximoOffset } = await syncAllCompanies(
     admin,
     undefined,

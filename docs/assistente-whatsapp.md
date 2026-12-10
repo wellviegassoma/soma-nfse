@@ -91,7 +91,10 @@ em fases (proposto e aceito em 10/12):
 
 | Ferramenta | O que faz |
 |---|---|
-| `sistema_buscarNotas` | Mesma busca do Fechamento (ADN, incremental, competência). Uma empresa ou todas. Roda em segundo plano: `app/api/cron/assistente-busca-notas` processa 20 empresas por chamada e chama a próxima (estado no corpo, sem tabela; CRON_SECRET), manda o andamento a cada lote e o resumo no fim (também gravado na conversa). |
+| `sistema_buscarNotas` | Mesma busca do Fechamento (ADN, incremental, competência). Uma empresa ou todas. Cria um trabalho na fila `busca_notas_trabalhos` (migration fase_cy); o cron `/api/cron/busca-notas-fila`, a cada minuto, faz um lote de 20 empresas, manda o andamento e, no fim, o resumo (também gravado na conversa). Não duplica busca igual em andamento; se a última de todas parou com erro (< 24h), continua do offset onde parou. |
+| `sistema_andamentoBusca` | Andamento das últimas buscas pedidas por este telefone (estado, empresas feitas/total, notas, erros). |
+
+**Por que fila (10/12/2026):** o encadeamento antigo (cada lote fazia `fetch` para a própria rota dentro do `after()`) parou no 5º lote na primeira busca real — a chamada nem chegou à Vercel — e o cron diário `sync-notas` só fazia o 1º lote desde o começo de dezembro. Agora o cron diário só enfileira um trabalho `CRON` (desde o NSU zero) e o mesmo processador cuida dele. Lote travado (função morta no meio) é retomado do mesmo offset depois de 6 min; 3 falhas seguidas → `ERRO` com aviso.
 | `sistema_analiseEmpresa` | PDF da aba Análise — **só os últimos 12 meses** (decisão do Wellington): faturamento e folha mês a mês + comparativo de regimes do simulador (`lib/analise-regime-pdf.tsx`). Aceita pró-labore, salários e crescimento; Excel opcional. |
 | `sistema_relatorioAnalista` | PDF da Serena ou do Newton, o mesmo do botão Exportar. |
 
