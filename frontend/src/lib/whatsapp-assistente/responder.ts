@@ -10,6 +10,8 @@ import { ferramentasNewton } from "@/lib/newton-chat";
 import { mesAnteriorBrasilia } from "@/lib/competencia";
 import { baixarMidia, enviarTexto, marcarLidaDigitando } from "./meta";
 import { transcreverAudio, transcricaoAtiva } from "./transcrever";
+import { soDigitos, variantesTelefone } from "./telefone";
+import { ehDono, ferramentasIntegra, type ContextoIntegra } from "./integra";
 import { VALIDADE_CONFIRMACAO_MS, ehComandoEmitir, emitirPedidoPendente, ferramentaPedirNota, type ContextoNota } from "./nota";
 
 // Assistente da SOMA no WhatsApp (docs/assistente-whatsapp.md).
@@ -23,21 +25,6 @@ const HISTORICO = 16;
 
 type Autorizado = { profileId: string; nome: string; email: string };
 
-function soDigitos(s: string) {
-  return s.replace(/\D/g, "");
-}
-
-/**
- * Celular brasileiro chega da Meta às vezes sem o nono dígito (5524 8xxx-xxxx
- * em vez de 5524 98xxx-xxxx). Considera as duas formas o mesmo número.
- */
-export function variantesTelefone(numero: string): string[] {
-  const d = soDigitos(numero);
-  const v = new Set([d]);
-  if (d.startsWith("55") && d.length === 13 && d[4] === "9") v.add(d.slice(0, 4) + d.slice(5));
-  if (d.startsWith("55") && d.length === 12) v.add(d.slice(0, 4) + "9" + d.slice(4));
-  return [...v];
-}
 
 /** WHATSAPP_ASSISTENTE_AUTORIZADOS="5524999998888:email@soma.com,5524...:outro@soma.com" */
 function emailAutorizado(numero: string): string | null {
@@ -98,7 +85,13 @@ async function jaProcessada(db: SupabaseClient, wamid: string): Promise<boolean>
   return Boolean(data?.length);
 }
 
-function ferramentas(db: SupabaseClient, profileId: string, competencia: string, ctxNota: ContextoNota): Record<string, Tool> {
+function ferramentas(
+  db: SupabaseClient,
+  profileId: string,
+  competencia: string,
+  ctxNota: ContextoNota,
+  ctxIntegra: ContextoIntegra | null,
+): Record<string, Tool> {
   const s = ferramentasSerena(db, profileId, competencia);
   const n = ferramentasNewton(db, competencia);
   // Só as de leitura. Fora de propósito: conferirPrefeitura e auditarComIa
@@ -116,6 +109,8 @@ function ferramentas(db: SupabaseClient, profileId: string, competencia: string,
     presumido_faturamentoPorMes: n.faturamentoPorMes,
     presumido_notasDaEmpresa: n.notasDaEmpresa,
     pedirNota: ferramentaPedirNota(ctxNota),
+    // Pagas (Integra Contador): só existem para o número do dono.
+    ...(ctxIntegra ? ferramentasIntegra(ctxIntegra) : {}),
   } as Record<string, Tool>;
 }
 
@@ -123,7 +118,7 @@ function ferramentas(db: SupabaseClient, profileId: string, competencia: string,
 // (05/12/2026); o assistente usa o domínio próprio, com variável para trocar.
 const SITE_ASSISTENTE = process.env.WHATSAPP_ASSISTENTE_SITE_URL || "https://nfse.somaintegrada.com.br";
 
-function sistema(nome: string, competencia: string) {
+function sistema(nome: string, competencia: string, dono: boolean) {
   const site = SITE_ASSISTENTE;
   return `Você é o Assistente da SOMA Contabilidade (Petrópolis), falando pelo WhatsApp com ${nome || "alguém da equipe"}, da equipe interna da SOMA. Nunca fala com cliente.
 
@@ -135,7 +130,11 @@ O que você faz: CONSULTA o SOMA Gestão pelas ferramentas e monta RASCUNHO de n
 - Para "quantas empresas", use contarEmpresas (número exato). listarEmpresas devolve no máximo 100 linhas: nunca conte por ela.
 - Responda sempre com base no retorno das ferramentas. Nunca invente número, data, empresa ou situação. Se nenhuma ferramenta cobre, diga isso.
 - Nota fiscal: quando pedirem para emitir uma nota, ache a empresa prestadora (buscarEmpresa) e chame pedirNota. Se faltar o valor ou o tomador, pergunte antes. pedirNota só monta o rascunho: o resumo vai automaticamente para a pessoa, que responde "emitir" para a nota sair. NUNCA diga que a nota foi emitida. Para mudar um rascunho, chame pedirNota de novo com o pedido corrigido.
-- Você NÃO transmite declaração, NÃO gera guia, NÃO cancela nota, NÃO altera cadastro e NÃO manda mensagem a cliente. Se pedirem, diga que por aqui não dá e indique a tela do sistema${site ? ` (${site})` : ""}.
+${
+    dono
+      ? `- Integra Contador (só para esta pessoa, que é o dono): integra_situacaoFiscal, integra_certidao e integra_guiaDas geram o documento e mandam o PDF aqui na conversa. Cada chamada CUSTA dinheiro na Serpro: só use quando ele pedir isso claramente, uma empresa por vez, e nunca "para conferir" por conta própria. Se pedir para várias empresas, faça no máximo 5 e diga quais ficaram para a próxima mensagem. A guia do DAS só sai de competência já declarada.\n`
+      : "- Situação fiscal, certidão e guia do DAS pelo Integra Contador são pagas e só estão liberadas para o número do dono: diga isso e indique a tela do sistema.\n"
+  }- Você NÃO transmite declaração, NÃO cancela nota, NÃO altera cadastro e NÃO manda mensagem a cliente. Se pedirem, diga que por aqui não dá e indique a tela do sistema${site ? ` (${site})` : ""}.
 
 Formato (é WhatsApp, no celular):
 - Curto e direto. Português do Brasil. Valores em R$.
@@ -346,6 +345,7 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
+  const ctxIntegra: ContextoIntegra | null = ehDono(m.de) ? { db, profileId: autorizado.profileId, telefone: m.de, chamadas: 0 } : null;
   const ctxNota: ContextoNota = {
     pedidoAnterior: (ultimaResposta?.tool_calls as { pedidoNota?: string } | null)?.pedidoNota ?? null,
     db,
@@ -361,9 +361,9 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
     const resultado = await comDb(db, () =>
       generateText({
         model: anthropic(process.env.WHATSAPP_ASSISTENTE_MODELO || "claude-sonnet-5-5"),
-        system: sistema(autorizado.nome, competencia),
+        system: sistema(autorizado.nome, competencia, Boolean(ctxIntegra)),
         messages: [...historico, { role: "user", content: veioDeAudio ? marcaAudio(texto) : texto }],
-        tools: ferramentas(db, autorizado.profileId, competencia, ctxNota),
+        tools: ferramentas(db, autorizado.profileId, competencia, ctxNota, ctxIntegra),
         stopWhen: stepCountIs(10),
       }),
     );

@@ -57,6 +57,25 @@ Migration `fase_cx_pedido_nota_assistente_whatsapp` (aplicar à mão no SQL Edit
 origem `WHATSAPP_ASSISTENTE` e a fonte `ASSISTENTE`. Sem ela, `pedirNota` responde que não
 conseguiu registrar o pedido; o resto do assistente segue normal.
 
+## Ações pagas do Integra Contador — só o dono (09/12/2026)
+
+Pedido do Wellington: "somente o meu número" pode mandar o assistente fazer o que custa dinheiro
+na Serpro. Número em `WHATSAPP_ASSISTENTE_DONO` (com ou sem o nono dígito). Código em
+`lib/whatsapp-assistente/integra.ts`:
+
+| Ferramenta | O que faz | Serviço |
+|---|---|---|
+| `integra_situacaoFiscal` | PDF da Situação Fiscal (SITFIS) na conversa | `GET /contribuintes/{cnpj}/situacao-fiscal` |
+| `integra_certidao` | PDF da certidão federal, ou o motivo de não emitir | `GET /contribuintes/{cnpj}/cnd?gerar_pdf=true` |
+| `integra_guiaDas` | PDF da guia do DAS de competência **já declarada** (decidido: manda para ele, não ao cliente) | `GET /contribuintes/{cnpj}/simples/pgdas-d/das/{AAAAMM}` |
+
+- Para outro número as ferramentas nem são oferecidas ao modelo; e cada uma confere o número de
+  novo antes de chamar a Serpro.
+- Custo: o serviço integra-contador guarda 24 h (repetir no mesmo dia não paga); no máximo 5
+  chamadas pagas por mensagem; o modelo só chama quando pedirem. Auditoria:
+  `ASSISTENTE_WHATSAPP_INTEGRA`.
+- Só leitura: nada transmite declaração (PGDAS-D pelo WhatsApp ficou de fora).
+
 ## Como funciona
 
 ```
