@@ -8,7 +8,12 @@ import {
   receitaComManual,
 } from "@/lib/faturamento";
 import { buscarFolhaMensal, totalFolhaComEncargos } from "@/lib/folha";
-import { incluirReceitaCaixa, montarDeclaracaoPgdasD, removerPeriodoDesnecessario } from "@/lib/pgdas-declaracao";
+import {
+  incluirFolhaPedida,
+  incluirReceitaCaixa,
+  montarDeclaracaoPgdasD,
+  removerPeriodoDesnecessario,
+} from "@/lib/pgdas-declaracao";
 import {
   COLUNAS_EMPRESA_SIMPLES,
   buscarExtrasConferencia,
@@ -166,7 +171,10 @@ export async function POST(
     body = await response.json().catch(() => null);
     if (response.ok || tentativa >= 12) break;
     const mensagem = String(body?.detail ?? "");
-    const corrigido = removerPeriodoDesnecessario(dadosEnviados, mensagem) ?? incluirReceitaCaixa(dadosEnviados, mensagem);
+    const corrigido =
+      removerPeriodoDesnecessario(dadosEnviados, mensagem) ??
+      incluirReceitaCaixa(dadosEnviados, mensagem) ??
+      incluirFolhaPedida(dadosEnviados, mensagem, (mes) => folhaPorMesMapa.get(mes));
     if (!corrigido) break;
     dadosEnviados = corrigido;
   }

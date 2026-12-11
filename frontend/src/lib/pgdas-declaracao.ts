@@ -38,6 +38,11 @@ export function folhaObrigatoriaParaTodos(competencia: string): boolean {
   return PAS_FOLHA_OBRIGATORIA_TODOS.has(Number(competencia.replace("-", "")));
 }
 
+// Tudo que vai pra Serpro sai em centavos: somar notas em ponto flutuante
+// deixa resíduo (8570.210000000001) e a soma das atividades deixa de bater
+// com a receita do PA — MSG_ISN_021, IMA Radiologia 092, 11/2026.
+const centavos = (v: number) => Math.round(v * 100) / 100;
+
 type ReceitaAnterior = { pa: number; valorInterno: number; valorExterno: number };
 type FolhaSalario = { pa: number; valor: number };
 
@@ -73,6 +78,38 @@ export function removerPeriodoDesnecessario(
   return copia as Record<string, unknown>;
 }
 
+// A Serpro pede folha de mês que o sistema não mandou (MSG_ISN_029 "Existe
+// atividade com folha de salário obrigatória. Informar o(s) período(s):
+// 11/2026"). Nos PA 11 e 12/2026 ela passou a exigir a folha do PRÓPRIO mês
+// de apuração, que até 10/2026 recusava como "período desnecessário" (IMA
+// Radiologia 092, 11/12/2026). Em vez de fixar a janela, reenvia com os meses
+// pedidos — só com folha cadastrada (zero vale; ausente nunca vira zero).
+export function incluirFolhaPedida(
+  dados: Record<string, unknown>,
+  mensagemSerpro: string,
+  folhaPorMes: (mes: string) => number | undefined,
+): Record<string, unknown> | null {
+  if (!/MSG_ISN_029|folha de sal[aá]rio obrigat[oó]ria/i.test(mensagemSerpro)) return null;
+  const trecho = mensagemSerpro.split(/per[ií]odo\(?s?\)?:/i)[1] ?? "";
+  const pedidos = Array.from(trecho.matchAll(/(\d{2})\/(\d{4})/g)).map((m) => ({
+    mes: `${m[2]}-${m[1]}`,
+    pa: Number(m[2]) * 100 + Number(m[1]),
+  }));
+  if (pedidos.length === 0) return null;
+  const copia = structuredClone(dados) as { declaracao?: { folhasSalario?: FolhaSalario[] } };
+  const decl = copia.declaracao;
+  if (!decl) return null;
+  const lista = [...(decl.folhasSalario ?? [])];
+  for (const { mes, pa } of pedidos) {
+    if (lista.some((f) => f.pa === pa)) return null; // já foi e mesmo assim recusou
+    const valor = folhaPorMes(mes);
+    if (valor === undefined) return null; // falta a folha: o erro da Serpro aparece pro usuário
+    lista.push({ pa, valor: centavos(valor) });
+  }
+  decl.folhasSalario = lista.sort((x, y) => y.pa - x.pa);
+  return copia as Record<string, unknown>;
+}
+
 // Empresa optante pelo regime de CAIXA no Simples: a Serpro exige
 // receitaPaCaixaInterno/Externo mesmo que zero (MSG_ISN_037, JH MED, 11/2026).
 // O sistema não sabe de antemão o regime (é opção feita no PGDAS-D) nem tem o
@@ -97,11 +134,6 @@ export function incluirReceitaCaixa(
   decl.receitaPaCaixaExterno = decl.receitaPaCompetenciaExterno ?? 0;
   return copia as Record<string, unknown>;
 }
-
-// Tudo que vai pra Serpro sai em centavos: somar notas em ponto flutuante
-// deixa resíduo (8570.210000000001) e a soma das atividades deixa de bater
-// com a receita do PA — MSG_ISN_021, IMA Radiologia 092, 11/2026.
-const centavos = (v: number) => Math.round(v * 100) / 100;
 
 export type DeclaracaoPgdasResultado =
   | { dados: null; bloqueios: string[] }
