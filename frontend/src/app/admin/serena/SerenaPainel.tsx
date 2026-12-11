@@ -475,7 +475,7 @@ export function SerenaPainel({
           </button>
           <span className="text-xs text-foreground/50">5.</span>
           <div className="[&_button]:!h-8 [&_button]:!text-xs">
-            <EnviarSimplesLoteButton competencia={competencia} empresas={g.transmitir} />
+            <EnviarSimplesLoteButton competencia={competencia} empresas={g.transmitir} escolher />
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">

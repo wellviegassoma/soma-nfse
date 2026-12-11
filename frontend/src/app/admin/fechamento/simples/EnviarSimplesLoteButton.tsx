@@ -20,9 +20,30 @@ type Resumo = { sucessos: number; jaDeclaradas: string[]; falhas: { nome: string
 // às cegas arriscava declarar duas vezes. Quem falhar aparece na lista com
 // o motivo; a rota recusa (409) uma segunda declaração original da mesma
 // competência e também barra quem não passou na conferência.
-export function EnviarSimplesLoteButton({ competencia, empresas }: { competencia: string; empresas: Empresa[] }) {
+// `escolher`: na confirmação mostra a lista com caixas de marcar (todas
+// marcadas) e transmite só as marcadas — pedido do Wellington (11/12/2026)
+// para a Serena, que antes só tinha "todas ou nenhuma". O Fechamento do
+// Simples já escolhe as empresas antes (SimplesLoteComSelecao) e não usa.
+export function EnviarSimplesLoteButton({
+  competencia,
+  empresas: todas,
+  escolher = false,
+}: {
+  competencia: string;
+  empresas: Empresa[];
+  escolher?: boolean;
+}) {
   const router = useRouter();
   const [confirmando, setConfirmando] = useState(false);
+  const [desmarcadas, setDesmarcadas] = useState<Set<string>>(new Set());
+  const empresas = escolher ? todas.filter((e) => !desmarcadas.has(e.id)) : todas;
+  const alternar = (id: string) =>
+    setDesmarcadas((atual) => {
+      const novo = new Set(atual);
+      if (novo.has(id)) novo.delete(id);
+      else novo.add(id);
+      return novo;
+    });
   const [rodando, setRodando] = useState(false);
   const [indice, setIndice] = useState(0);
   const [empresaAtual, setEmpresaAtual] = useState<string | null>(null);
@@ -73,10 +94,13 @@ export function EnviarSimplesLoteButton({ competencia, empresas }: { competencia
           type="button"
           variant="danger"
           loading={rodando}
-          onClick={() => setConfirmando(true)}
-          disabled={empresas.length === 0}
+          onClick={() => {
+            setDesmarcadas(new Set());
+            setConfirmando(true);
+          }}
+          disabled={todas.length === 0}
         >
-          Declarar e transmitir todas ({empresas.length})
+          {escolher ? `Declarar e transmitir… (${todas.length})` : `Declarar e transmitir todas (${todas.length})`}
         </Button>
       )}
 
@@ -88,9 +112,42 @@ export function EnviarSimplesLoteButton({ competencia, empresas }: { competencia
               <strong>{empresas.length} empresa(s)</strong> pra competência {competencia} — direto,
               sem simulação prévia por empresa, efeito legal real. Confirma?
             </span>
+            {escolher && (
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center gap-3 text-xs">
+                  <span className="text-foreground/60">
+                    {empresas.length} de {todas.length} marcada(s)
+                  </span>
+                  <button type="button" className="underline" disabled={rodando} onClick={() => setDesmarcadas(new Set())}>
+                    marcar todas
+                  </button>
+                  <button
+                    type="button"
+                    className="underline"
+                    disabled={rodando}
+                    onClick={() => setDesmarcadas(new Set(todas.map((e) => e.id)))}
+                  >
+                    desmarcar todas
+                  </button>
+                </div>
+                <div className="max-h-64 overflow-auto rounded border border-border bg-surface px-3 py-2">
+                  {todas.map((e) => (
+                    <label key={e.id} className="flex cursor-pointer items-center gap-2 py-0.5 text-sm text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={!desmarcadas.has(e.id)}
+                        disabled={rodando}
+                        onChange={() => alternar(e.id)}
+                      />
+                      {e.nome}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="flex gap-2">
-              <Button variant="danger" loading={rodando} onClick={rodar}>
-                Sim, transmitir todas
+              <Button variant="danger" loading={rodando} onClick={rodar} disabled={empresas.length === 0}>
+                {escolher ? `Sim, transmitir ${empresas.length} marcada(s)` : "Sim, transmitir todas"}
               </Button>
               <Button variant="ghost" onClick={() => setConfirmando(false)}>
                 Cancelar
