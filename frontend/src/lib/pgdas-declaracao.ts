@@ -98,6 +98,11 @@ export function incluirReceitaCaixa(
   return copia as Record<string, unknown>;
 }
 
+// Tudo que vai pra Serpro sai em centavos: somar notas em ponto flutuante
+// deixa resíduo (8570.210000000001) e a soma das atividades deixa de bater
+// com a receita do PA — MSG_ISN_021, IMA Radiologia 092, 11/2026.
+const centavos = (v: number) => Math.round(v * 100) / 100;
+
 export type DeclaracaoPgdasResultado =
   | { dados: null; bloqueios: string[] }
   | { dados: Record<string, unknown>; bloqueios: [] };
@@ -163,10 +168,13 @@ export function montarDeclaracaoPgdasD(params: {
     valorPorIdAtividade.set(idAtividade, (valorPorIdAtividade.get(idAtividade) ?? 0) + nota.valor);
   }
 
-  const receitaTotal = notasDoMes.reduce((acc, n) => acc + n.valor, 0);
+  for (const [id, valor] of valorPorIdAtividade) valorPorIdAtividade.set(id, centavos(valor));
+  // Receita do PA = soma das atividades já arredondadas, pra bater centavo
+  // a centavo com `atividades[]` (MSG_ISN_021).
+  const receitaTotal = centavos(Array.from(valorPorIdAtividade.values()).reduce((acc, v) => acc + v, 0));
   // Mercado externo = notas de exportação de serviço (tribISSQN 3).
   const receitaExterna = (m: string) =>
-    notas.filter((n) => !n.cancelada && n.exportacao && n.competencia === m).reduce((acc, n) => acc + n.valor, 0);
+    centavos(notas.filter((n) => !n.cancelada && n.exportacao && n.competencia === m).reduce((acc, n) => acc + n.valor, 0));
   const receitaExternaMes = receitaExterna(competencia);
 
   // mais recente primeiro, sem incluir o mês atual; só meses desde a abertura
@@ -174,8 +182,9 @@ export function montarDeclaracaoPgdasD(params: {
   const meses12 = competenciasRbt12(competencia).filter((m) => !inicioAtividade || m >= inicioAtividade);
   const receitasBrutasAnteriores = meses12.map((m) => {
     const [a, mm] = m.split("-").map(Number);
-    const externo = Math.min(receitaExterna(m), receitaPorMes(m));
-    return { pa: a * 100 + mm, valorInterno: receitaPorMes(m) - externo, valorExterno: externo };
+    const total = centavos(receitaPorMes(m));
+    const externo = Math.min(receitaExterna(m), total);
+    return { pa: a * 100 + mm, valorInterno: centavos(total - externo), valorExterno: externo };
   });
 
   // Folha só vai quando o mês tem receita de atividade sujeita ao Fator R.
@@ -196,7 +205,7 @@ export function montarDeclaracaoPgdasD(params: {
         .map((m) => {
           const [a, mm] = m.split("-").map(Number);
           const valor = folhaPorMes(m);
-          return valor === undefined ? null : { pa: a * 100 + mm, valor };
+          return valor === undefined ? null : { pa: a * 100 + mm, valor: centavos(valor) };
         })
         .filter((f): f is { pa: number; valor: number } => f !== null)
     : [];
@@ -242,7 +251,7 @@ export function montarDeclaracaoPgdasD(params: {
       indicadorComparacao: false,
       declaracao: {
         tipoDeclaracao,
-        receitaPaCompetenciaInterno: receitaTotal - receitaExternaMes,
+        receitaPaCompetenciaInterno: centavos(receitaTotal - receitaExternaMes),
         receitaPaCompetenciaExterno: receitaExternaMes,
         receitasBrutasAnteriores,
         ...(folhasSalario.length > 0 ? { folhasSalario } : {}),
