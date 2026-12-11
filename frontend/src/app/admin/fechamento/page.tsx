@@ -90,7 +90,7 @@ export default async function AdminFechamentoIndexPage(props: PageProps<"/admin/
       // sozinho, sem alguém precisar clicar em "Buscar todas agora".
       supabase
         .from("notas_distribuidas")
-        .select("numero, competencia, data_emissao, valor_servico, tomador_nome, prestador_nome, companies(legal_name, trade_name, codigo_cliente)", { count: "exact" })
+        .select("numero, competencia, data_emissao, valor_servico, direcao, tomador_nome, prestador_nome, companies(legal_name, trade_name, codigo_cliente)", { count: "exact" })
         .eq("bate_competencia", false)
         .eq("cancelada", false)
         .order("created_at", { ascending: false })
@@ -265,11 +265,12 @@ export default async function AdminFechamentoIndexPage(props: PageProps<"/admin/
               <thead className="sticky top-0 bg-warning-soft">
                 <tr className="text-xs text-foreground/50">
                   <th className="pr-4 py-1 font-medium">Empresa</th>
+                  <th className="pr-4 py-1 font-medium">Tipo</th>
                   <th className="pr-4 py-1 font-medium">Nota</th>
                   <th className="pr-4 py-1 font-medium">Emitida em</th>
                   <th className="pr-4 py-1 font-medium">Competência informada</th>
                   <th className="pr-4 py-1 font-medium">Valor</th>
-                  <th className="pr-4 py-1 font-medium">Tomador/Prestador</th>
+                  <th className="pr-4 py-1 font-medium">Cliente/Fornecedor</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
@@ -281,6 +282,17 @@ export default async function AdminFechamentoIndexPage(props: PageProps<"/admin/
                         {empresa?.codigo_cliente && `#${empresa.codigo_cliente} `}
                         {empresa?.trade_name || empresa?.legal_name || "—"}
                       </td>
+                      <td className="pr-4 py-1.5">
+                        {n.direcao === "saida" ? (
+                          <span className="rounded bg-brand/10 px-1.5 py-0.5 text-xs font-medium text-brand">Saída</span>
+                        ) : n.direcao === "entrada" ? (
+                          <span className="rounded bg-foreground/10 px-1.5 py-0.5 text-xs font-medium text-foreground/70">
+                            Entrada
+                          </span>
+                        ) : (
+                          <span className="text-xs text-foreground/45">—</span>
+                        )}
+                      </td>
                       <td className="pr-4 py-1.5">{n.numero ?? "—"}</td>
                       <td className="pr-4 py-1.5">
                         {n.data_emissao ? new Date(n.data_emissao).toLocaleDateString("pt-BR") : "—"}
@@ -289,7 +301,14 @@ export default async function AdminFechamentoIndexPage(props: PageProps<"/admin/
                       <td className="pr-4 py-1.5">
                         {n.valor_servico != null ? formatarMoeda(n.valor_servico) : "—"}
                       </td>
-                      <td className="pr-4 py-1.5">{n.tomador_nome || n.prestador_nome || "—"}</td>
+                      {/* A outra parte da nota: na saída o tomador, na entrada o prestador. */}
+                      <td className="pr-4 py-1.5">
+                        {n.direcao === "entrada"
+                          ? n.prestador_nome || "—"
+                          : n.direcao === "saida"
+                            ? n.tomador_nome || <span className="text-foreground/45">sem tomador</span>
+                            : n.tomador_nome || n.prestador_nome || "—"}
+                      </td>
                     </tr>
                   );
                 })}
