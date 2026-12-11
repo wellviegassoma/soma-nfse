@@ -67,6 +67,7 @@ na Serpro. Número em `WHATSAPP_ASSISTENTE_DONO` (com ou sem o nono dígito). C�
 |---|---|---|
 | `integra_situacaoFiscal` | PDF da Situação Fiscal (SITFIS) na conversa | `GET /contribuintes/{cnpj}/situacao-fiscal` |
 | `integra_certidao` | PDF da certidão federal, ou o motivo de não emitir | `GET /contribuintes/{cnpj}/cnd?gerar_pdf=true` |
+| `integra_pgdas` | Consulta a última declaração do PGDAS-D da competência (11/12/2026, pedido "PG10"): PDFs da declaração e do recibo (e MAED, se houver) + número | `GET /contribuintes/{cnpj}/simples/pgdas-d/recibo/{AAAAMM}` (CONSULTIMADECREC14) |
 | `integra_guiaDas` | PDF da guia do DAS de competência **já declarada** (decidido: manda para ele, não ao cliente) | `GET /contribuintes/{cnpj}/simples/pgdas-d/das/{AAAAMM}` |
 
 - Para outro número as ferramentas nem são oferecidas ao modelo; e cada uma confere o número de

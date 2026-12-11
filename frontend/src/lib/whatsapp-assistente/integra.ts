@@ -156,6 +156,65 @@ export function ferramentasIntegra(ctx: ContextoIntegra) {
       },
     }),
 
+    integra_pgdas: tool({
+      description: `Consulta o PGDAS-D de uma competência: a última declaração transmitida (por aqui, por outro sistema ou pelo PGDAS-D Web). Manda na conversa o PDF da declaração e o do recibo (e a notificação/DARF de MAED, se houver) e devolve o número da declaração. Só consulta: não declara nem retifica nada. Se não houver declaração, diga que a competência não foi declarada. ${AVISO_CUSTO}`,
+      inputSchema: z.object({
+        companyId: z.string().describe("UUID da empresa (de buscarEmpresa)."),
+        competencia: z.string().regex(/^\d{6}$/).describe("Período de apuração no formato AAAAMM (ex.: 202611)."),
+      }),
+      execute: async ({ companyId, competencia }) => {
+        const barrado = barrar(ctx);
+        if (barrado) return { erro: barrado };
+        const empresa = await empresaComCnpj(ctx.db, companyId);
+        if ("erro" in empresa) return empresa;
+        const r = await chamarIntegra(`/contribuintes/${empresa.cnpj}/simples/pgdas-d/recibo/${competencia}`, 60_000);
+        if (!r.ok) {
+          await auditar(ctx, `pgdas ${competencia}`, companyId, `erro: ${r.erro}`);
+          return { erro: r.erro };
+        }
+        const dados = dadosDe(r.corpo);
+        type Arquivo = { nomeArquivo?: string; pdf?: string };
+        const d = (Array.isArray(dados) ? dados[0] : dados) as {
+          numeroDeclaracao?: string;
+          recibo?: Arquivo;
+          declaracao?: Arquivo;
+          maed?: { pdfNotificacao?: string; pdfDarf?: string };
+        } | null;
+        const mesAno = `${competencia.slice(4)}-${competencia.slice(0, 4)}`;
+        if (!d?.numeroDeclaracao) {
+          await auditar(ctx, `pgdas ${competencia}`, companyId, "sem declaração");
+          return { declarada: false, competencia: mesAno, observacao: "Nenhuma declaração transmitida encontrada para essa competência." };
+        }
+        const nome = empresa.trade_name || empresa.legal_name;
+        const prefixo = prefixoArquivoEmpresa(empresa);
+        const enviados: string[] = [];
+        if (d.declaracao?.pdf) {
+          await mandarPdf(ctx, d.declaracao.pdf, `${prefixo} - Declaração PGDAS-D ${mesAno}.pdf`, `Declaração PGDAS-D ${mesAno} — ${nome}`);
+          enviados.push("declaração");
+        }
+        if (d.recibo?.pdf) {
+          await mandarPdf(ctx, d.recibo.pdf, `${prefixo} - Recibo PGDAS-D ${mesAno}.pdf`, `Recibo PGDAS-D ${mesAno} — ${nome}`);
+          enviados.push("recibo");
+        }
+        if (d.maed?.pdfNotificacao) {
+          await mandarPdf(ctx, d.maed.pdfNotificacao, `${prefixo} - Notificação MAED ${mesAno}.pdf`, `Notificação MAED ${mesAno} — ${nome}`);
+          enviados.push("notificação MAED");
+        }
+        if (d.maed?.pdfDarf) {
+          await mandarPdf(ctx, d.maed.pdfDarf, `${prefixo} - DARF MAED ${mesAno}.pdf`, `DARF da multa MAED ${mesAno} — ${nome}`);
+          enviados.push("DARF MAED");
+        }
+        await auditar(ctx, `pgdas ${competencia}`, companyId, `declaração ${d.numeroDeclaracao}; enviados: ${enviados.join(", ") || "nenhum pdf"}`);
+        return {
+          declarada: true,
+          numeroDeclaracao: d.numeroDeclaracao,
+          pdfsEnviadosNaConversa: enviados,
+          teveMaed: Boolean(d.maed?.pdfNotificacao || d.maed?.pdfDarf),
+          observacao: "Diga o número da declaração e quais PDFs foram enviados; você não leu o conteúdo dos PDFs.",
+        };
+      },
+    }),
+
     integra_guiaDas: tool({
       description: `Gera a guia do DAS (Simples Nacional) de uma competência JÁ DECLARADA no PGDAS-D e manda o PDF na conversa. Não declara nada. ${AVISO_CUSTO}`,
       inputSchema: z.object({
