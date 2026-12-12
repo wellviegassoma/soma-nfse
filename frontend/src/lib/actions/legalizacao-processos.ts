@@ -509,7 +509,7 @@ export async function concluirFase(
     const [{ data: doc }, { data: substituida }] = await Promise.all([
       supabase
         .from("legalizacao_documentos")
-        .select("created_at")
+        .select("created_at, origem, data_emissao")
         .eq("company_id", processo.company_id)
         .eq("tipo_id", processo.licenca_tipo_id)
         .maybeSingle(),
@@ -522,7 +522,13 @@ export async function concluirFase(
         .limit(1)
         .maybeSingle(),
     ]);
-    const anexada = Boolean(substituida) || Boolean(doc && doc.created_at >= processo.created_at);
+    // CNES vindo do DataSUS não tem arquivo: renovado = cadastro atualizado
+    // no CNES (data_emissao = última atualização) depois de o processo abrir.
+    const atualizadaNoDatasus = Boolean(
+      doc?.origem === "DATASUS" && doc.data_emissao && doc.data_emissao >= processo.created_at.slice(0, 10),
+    );
+    const anexada =
+      Boolean(substituida) || Boolean(doc && doc.created_at >= processo.created_at) || atualizadaNoDatasus;
     if (!anexada) {
       return {
         error: "Anexe a licença nova em Gerenciar documentos da empresa antes de concluir esta fase.",

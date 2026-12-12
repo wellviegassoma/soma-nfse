@@ -406,7 +406,7 @@ export const listarDocumentosDaEmpresa = tool({
     type Conta = { id: string; banco: string; extratos_mensais: { id: string; competencia: string; nome_arquivo: string | null }[] | null };
 
     const documentos = [
-      ...((legalizacao ?? []) as unknown as LegalizacaoDoc[]).map((d) => ({
+      ...((legalizacao ?? []) as unknown as LegalizacaoDoc[]).filter((d) => d.nome_arquivo).map((d) => ({
         modulo: "legalizacao" as const,
         documentoId: d.id,
         descricao: d.legalizacao_tipos_documento?.nome ?? "Documento de legalização",

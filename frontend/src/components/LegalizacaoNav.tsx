@@ -7,6 +7,7 @@ import { cn } from "@/lib/cn";
 const TABS = [
   { href: "/legalizacao", label: "Visão geral", exact: true },
   { href: "/legalizacao/licencas", label: "Alvarás e licenças" },
+  { href: "/legalizacao/cnes", label: "CNES" },
   { href: "/legalizacao/renovacoes", label: "Renovações" },
   { href: "/legalizacao/processos", label: "Processos" },
   { href: "/legalizacao/sei", label: "SEI" },

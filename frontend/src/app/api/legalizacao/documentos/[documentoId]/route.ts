@@ -31,6 +31,11 @@ export async function GET(
     return NextResponse.json({ error: "Documento não encontrado." }, { status: 404 });
   }
 
+  // Licença CNES preenchida pela rotina do DataSUS não tem arquivo.
+  if (!documento.blob_pathname) {
+    return NextResponse.json({ error: "Esta licença não tem arquivo anexado." }, { status: 404 });
+  }
+
   const blob = await get(documento.blob_pathname, { access: "private" });
   if (!blob || blob.statusCode !== 200) {
     return NextResponse.json({ error: "Arquivo não encontrado no Blob." }, { status: 404 });

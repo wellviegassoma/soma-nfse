@@ -111,7 +111,9 @@ export async function salvarDocumentoLegalizacao(
       newValue: dados,
     });
   } else {
-    if (existente && existente.blob_pathname !== arquivoNovo.blobPathname) {
+    // Licença sem arquivo (CNES preenchido pelo DataSUS) não vai pro
+    // histórico: o histórico guarda versões de arquivo.
+    if (existente?.blob_pathname && existente.blob_pathname !== arquivoNovo.blobPathname) {
       const { error: errHist } = await supabase.from("legalizacao_documentos_historico").insert({
         company_id: companyId,
         tipo_id: tipoId,
@@ -138,6 +140,7 @@ export async function salvarDocumentoLegalizacao(
         blob_pathname: arquivoNovo.blobPathname,
         nome_arquivo: arquivoNovo.nomeArquivo,
         uploaded_by: user.id,
+        origem: "MANUAL",
       },
       { onConflict: "company_id,tipo_id" },
     );
@@ -325,6 +328,7 @@ export async function alternarTipoAplicavel(companyId: string, tipoId: string, a
   revalidatePath(`/legalizacao/empresas/${companyId}`);
   revalidatePath(`/legalizacao/empresas/${companyId}/gerenciar`);
   revalidatePath("/legalizacao");
+  revalidatePath("/legalizacao/cnes");
 }
 
 // Define, de uma vez só, o conjunto completo de empresas em que esse tipo

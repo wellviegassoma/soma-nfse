@@ -202,7 +202,7 @@ export default async function LegalizacaoEmpresaPage(
                     <div className="text-sm font-semibold text-foreground">{tipo.nome}</div>
                     {documento?.data_vencimento && (
                       <div className="text-xs text-foreground/50">
-                        Vence em {new Date(documento.data_vencimento).toLocaleDateString("pt-BR")}
+                        Vence em {documento.data_vencimento.split("-").reverse().join("/")}
                       </div>
                     )}
                   </div>
@@ -215,7 +215,7 @@ export default async function LegalizacaoEmpresaPage(
                     >
                       {status.label}
                     </span>
-                    {documento && (
+                    {documento?.nome_arquivo && (
                       <a
                         href={`/api/legalizacao/documentos/${documento.id}`}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted"

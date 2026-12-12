@@ -38,7 +38,7 @@ export default async function LegalizacaoGerenciarPage(
         .order("nome", { ascending: true }),
       supabase
         .from("legalizacao_documentos")
-        .select("id, tipo_id, numero, orgao, data_emissao, data_vencimento, nome_arquivo")
+        .select("id, tipo_id, numero, orgao, data_emissao, data_vencimento, nome_arquivo, origem")
         .eq("company_id", companyId),
       supabase
         .from("legalizacao_tipos_empresas_excecao")
@@ -133,12 +133,18 @@ export default async function LegalizacaoGerenciarPage(
                 <div className="flex flex-col gap-3 px-5 py-4">
                   {documento && (
                     <div className="flex flex-wrap items-center gap-3">
-                      <a
-                        href={`/api/legalizacao/documentos/${documento.id}`}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted"
-                      >
-                        ↓ {documento.nome_arquivo}
-                      </a>
+                      {documento.nome_arquivo ? (
+                        <a
+                          href={`/api/legalizacao/documentos/${documento.id}`}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted"
+                        >
+                          ↓ {documento.nome_arquivo}
+                        </a>
+                      ) : (
+                        <span className="text-xs text-foreground/50">
+                          Sem arquivo{documento.origem === "DATASUS" ? " · preenchida pela consulta ao DataSUS" : ""}
+                        </span>
+                      )}
                       <DeleteLegalizacaoDocumentoButton
                         documentoId={documento.id}
                         companyId={companyId}
@@ -150,7 +156,10 @@ export default async function LegalizacaoGerenciarPage(
                       {[
                         documento.numero && `Nº ${documento.numero}`,
                         documento.orgao,
-                        documento.data_emissao && `emitida em ${dataBr(documento.data_emissao)}`,
+                        documento.data_emissao &&
+                          (documento.origem === "DATASUS"
+                            ? `última atualização no CNES em ${dataBr(documento.data_emissao)}`
+                            : `emitida em ${dataBr(documento.data_emissao)}`),
                       ]
                         .filter(Boolean)
                         .join(" · ")}
