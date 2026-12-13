@@ -32,6 +32,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Optional
 
+from leiaute import LEIAUTE_102, leiaute_do_ambiente
+
 
 class ErroDadosDPS(Exception):
     pass
@@ -192,7 +194,9 @@ class DadosTributacao:
     # pro regime normal (Lucro Presumido/Real) desde out/2026; Simples só em
     # 2027. A DPS leva só a classificação: o Sefin calcula base, alíquotas e
     # valores. Quando ibscbs_cst/cclasstrib vêm vazios, o grupo não é enviado
-    # e a DPS continua no leiaute 1.00, como antes.
+    # e a DPS continua no leiaute 1.00, como antes. Na 1.02 (NT 009, hoje
+    # obrigatória na produção restrita) a versão é sempre 1.02, com ou sem o
+    # grupo — ver leiaute.py e docs/nfse-leiaute-1.02.md.
     ibscbs_cst: Optional[str] = None  # CST (3 dígitos) — ex.: "200"
     ibscbs_cclasstrib: Optional[str] = None  # cClassTrib (6 dígitos) — ex.: "200029"
     ibscbs_cind_op: Optional[str] = None  # cIndOp (6 dígitos) — ex.: "030101"
@@ -257,6 +261,9 @@ class DadosDPS:
     tributacao: DadosTributacao
     ambiente_producao: bool = True  # False = homologação/produção restrita
     tipo_emissao: int = 1  # 1 = Normal (visto nos exemplos)
+    # Leiaute da DPS: None = o do ambiente (leiaute.leiaute_do_ambiente);
+    # "1.02" = NT 009; "1.01" = antigo (1.00 sem IBS/CBS, 1.01 com).
+    leiaute: Optional[str] = None
 
 
 def _somente_digitos(texto: str) -> str:
@@ -444,6 +451,9 @@ def gerar_xml_dps(dados: DadosDPS) -> tuple[str, str]:
     dh_emi = dados.data_emissao.strftime("%Y-%m-%dT%H:%M:%S-03:00")
     d_compet = dados.data_competencia.strftime("%Y-%m-%d")
 
+    leiaute = dados.leiaute or leiaute_do_ambiente(dados.ambiente_producao)
+    v102 = leiaute == LEIAUTE_102
+
     trib_rtc = dados.tributacao
     tem_ibscbs = bool(trib_rtc.ibscbs_cst and trib_rtc.ibscbs_cclasstrib and trib_rtc.ibscbs_cind_op)
     if tem_ibscbs:
@@ -456,7 +466,17 @@ def gerar_xml_dps(dados: DadosDPS) -> tuple[str, str]:
                 "e o cClassTrib começa com o CST."
             )
         # finNFSe 0 = nota regular; indDest 0 = destinatário é o próprio tomador.
+        # Na 1.02 (NT 009, itens 2.11 e 2.16) finNFSe e indDest saem do
+        # grupo e vão para <infDPS>, e CST/cClassTrib sobem para
+        # <trib> (o <gIBSCBS> fica só para cCredPres/gTribRegular/gDif).
         ibscbs_xml = (
+            "<IBSCBS>"
+            f"<cIndOp>{cindop}</cIndOp>"
+            "<valores><trib>"
+            f"<CST>{cst}</CST><cClassTrib>{cclass}</cClassTrib>"
+            "</trib></valores>"
+            "</IBSCBS>"
+        ) if v102 else (
             "<IBSCBS>"
             "<finNFSe>0</finNFSe>"
             f"<cIndOp>{cindop}</cIndOp>"
@@ -468,7 +488,15 @@ def gerar_xml_dps(dados: DadosDPS) -> tuple[str, str]:
         )
     else:
         ibscbs_xml = ""
-    versao_dps = "1.01" if tem_ibscbs else "1.00"
+    versao_dps = LEIAUTE_102 if v102 else ("1.01" if tem_ibscbs else "1.00")
+    # 1.02: finNFSe (obrigatório) vem logo depois de tpEmit/cMotivoEmisTI;
+    # indDest (obrigatório) depois de <toma>, antes de <interm>.
+    fin_nfse_xml = "<finNFSe>0</finNFSe>" if v102 else ""
+    ind_dest_xml = "<indDest>0</indDest>" if v102 else ""
+    desc_serv_xml = f"<xDescServ>{_escapar(dados.servico.descricao)}</xDescServ>"
+    nbs_xml = f"<cNBS>{_escapar(dados.servico.codigo_nbs)}</cNBS>" if dados.servico.codigo_nbs else ""
+    # 1.02 (TCCServ): xDescServ passou para depois de cNBS/cIntContrib.
+    cserv_resto_xml = (nbs_xml + desc_serv_xml) if v102 else (desc_serv_xml + nbs_xml)
 
     xml_dps = (
         '<?xml version="1.0" encoding="utf-8"?>'
@@ -481,6 +509,7 @@ def gerar_xml_dps(dados: DadosDPS) -> tuple[str, str]:
         f"<nDPS>{dados.numero_dps}</nDPS>"
         f"<dCompet>{d_compet}</dCompet>"
         f"<tpEmit>{dados.tipo_emissao}</tpEmit>"
+        f"{fin_nfse_xml}"
         f"<cLocEmi>{_somente_digitos(dados.codigo_municipio_emissor).zfill(7)}</cLocEmi>"
         "<prest>"
         + (f"<CPF>{cnpj_prestador}</CPF>" if len(cnpj_prestador) == 11 else f"<CNPJ>{cnpj_prestador}</CNPJ>")
@@ -504,14 +533,14 @@ def gerar_xml_dps(dados: DadosDPS) -> tuple[str, str]:
         f"{fone_tomador_xml}"
         f"{email_tomador_xml}"
         "</toma>"
+        f"{ind_dest_xml}"
         "<serv>"
         f"<locPrest><cLocPrestacao>{codigo_municipio_prestacao}</cLocPrestacao></locPrest>"
         "<cServ>"
         f"<cTribNac>{_codigo_trib_nac(dados.servico.codigo_tributacao_nacional)}</cTribNac>"
         f"{ctrib_mun_xml}"
-        f"<xDescServ>{_escapar(dados.servico.descricao)}</xDescServ>"
-        + (f"<cNBS>{_escapar(dados.servico.codigo_nbs)}</cNBS>" if dados.servico.codigo_nbs else "")
-        + "</cServ>"
+        f"{cserv_resto_xml}"
+        "</cServ>"
         "</serv>"
         "<valores>"
         f"<vServPrest><vServ>{dados.servico.valor_servico:.2f}</vServ></vServPrest>"

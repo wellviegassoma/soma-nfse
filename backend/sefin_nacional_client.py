@@ -31,11 +31,11 @@ from typing import Callable, Optional
 
 import requests
 from certificado import criar_sessao_mtls
+from leiaute import url_sefin
 
-AMBIENTES = {
-    "producao": "https://sefin.nfse.gov.br/SefinNacional",
-    "producao_restrita": "https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional",
-}
+# A URL de produção depende do leiaute (NT 009: /SefinNacional = v1.01,
+# /v2 = v1.02) — ver leiaute.url_sefin.
+AMBIENTES = ("producao", "producao_restrita")
 
 # Nomes de campo candidatos para o XML compactado no corpo do POST /nfse —
 # tentamos nessa ordem até um ser aceito (ver enviar_dps). Ajuste esta
@@ -67,7 +67,7 @@ class ClienteSefinNacional:
         """
         if ambiente not in AMBIENTES:
             raise ValueError(f"Ambiente inválido: {ambiente}. Use um de {list(AMBIENTES)}")
-        self.base_url = AMBIENTES[ambiente]
+        self.base_url = url_sefin(ambiente)
         self.timeout = timeout
         self.intervalo_entre_requisicoes = intervalo_entre_requisicoes
         self.max_tentativas_erro_temporario = max_tentativas_erro_temporario

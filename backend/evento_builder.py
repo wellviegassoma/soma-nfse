@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 
+from leiaute import leiaute_do_ambiente
+
 
 class ErroDadosEvento(Exception):
     pass
@@ -32,6 +34,16 @@ class ErroDadosEvento(Exception):
 
 def _somente_digitos(texto: str) -> str:
     return re.sub(r"\D", "", texto or "")
+
+
+# NT 009 v1.02 (item 2.17): as 9 últimas posições antes do DV passam a ser
+# série da DPS (5) + código ALFANUMÉRICO aleatório (4) — e o CNPJ pode ser
+# alfanumérico. Por isso a chave não pode mais passar por _somente_digitos.
+_PADRAO_CHAVE_NFSE = re.compile(r"[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]")
+
+
+def normalizar_chave_nfse(chave: str) -> str:
+    return re.sub(r"[^0-9A-Za-z]", "", chave or "").upper()
 
 
 def _escapar(texto: str) -> str:
@@ -49,12 +61,13 @@ def _escapar(texto: str) -> str:
 
 @dataclass
 class DadosCancelamento:
-    chave_nfse: str  # chNFSe — 50 dígitos
+    chave_nfse: str  # chNFSe — 50 posições (alfanumérica desde a NT 009 v1.02)
     autor_documento: str  # CNPJ ou CPF do autor do evento (prestador, tomador ou intermediário)
     motivo_codigo: str  # cMotivo — "1", "2" ou "9"
     motivo_descricao: str  # xMotivo — texto livre explicando o motivo (15 a 255 caracteres)
     data_evento: datetime
     ambiente_producao: bool = True
+    leiaute: Optional[str] = None  # None = o do ambiente (leiaute.leiaute_do_ambiente)
 
 
 CMOTIVO_VALIDOS = {"1", "2", "9"}
@@ -73,9 +86,9 @@ def gerar_xml_evento_cancelamento(dados: DadosCancelamento) -> tuple[str, str]:
     de cancelamento (e101101). Retorna (xml, id_do_elemento_a_assinar) —
     o Id é do elemento <infPedReg>, mesmo padrão usado para assinar
     <infDPS> na emissão (ver xml_signer.assinar_elemento)."""
-    chave = _somente_digitos(dados.chave_nfse)
-    if len(chave) != 50:
-        raise ErroDadosEvento(f"Chave de acesso da NFS-e inválida (esperado 50 dígitos, veio {len(chave)}).")
+    chave = normalizar_chave_nfse(dados.chave_nfse)
+    if not _PADRAO_CHAVE_NFSE.fullmatch(chave):
+        raise ErroDadosEvento(f"Chave de acesso da NFS-e inválida (esperado 50 posições, veio {len(chave)}).")
 
     if dados.motivo_codigo not in CMOTIVO_VALIDOS:
         raise ErroDadosEvento(
@@ -95,11 +108,12 @@ def gerar_xml_evento_cancelamento(dados: DadosCancelamento) -> tuple[str, str]:
 
     id_pedido = montar_id_pedido_registro_evento(chave)
     tp_amb = "1" if dados.ambiente_producao else "2"
+    versao = dados.leiaute or leiaute_do_ambiente(dados.ambiente_producao)
     dh_evento = dados.data_evento.strftime("%Y-%m-%dT%H:%M:%S-03:00")
 
     xml_evento = (
         '<?xml version="1.0" encoding="utf-8"?>'
-        '<pedRegEvento versao="1.01" xmlns="http://www.sped.fazenda.gov.br/nfse">'
+        f'<pedRegEvento versao="{versao}" xmlns="http://www.sped.fazenda.gov.br/nfse">'
         f'<infPedReg Id="{id_pedido}">'
         f"<tpAmb>{tp_amb}</tpAmb>"
         "<verAplic>BuscadorNFSe_1.0</verAplic>"
