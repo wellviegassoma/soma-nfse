@@ -50,10 +50,15 @@ export default async function SimuladorEmpresaPage(props: PageProps<"/admin/refo
     .map((b) => resumoMembro(b, ANO_GRUPO))
     .sort((a, b) => (a.codigo ?? "").localeCompare(b.codigo ?? "", "pt-BR", { numeric: true }));
   // Lista leve de clientes para a busca do grupo (nome ou código).
-  const { data: listaClientes } = await supabase
-    .from("companies")
-    .select("id, codigo_cliente, trade_name, legal_name")
-    .eq("ativa", true);
+  const [{ data: listaClientes }, { data: membrosOutros }] = await Promise.all([
+    supabase.from("companies").select("id, codigo_cliente, trade_name, legal_name").eq("ativa", true),
+    supabase.from("reforma_grupo_membros").select("company_id, grupo:reforma_grupos(nome)"),
+  ]);
+  // Quem já está em algum grupo de decisão (para marcar em cinza na busca).
+  const grupoDe = new Map<string, string>();
+  for (const m of (membrosOutros ?? []) as { company_id: string; grupo: { nome: string } | { nome: string }[] | null }[]) {
+    grupoDe.set(m.company_id, (Array.isArray(m.grupo) ? m.grupo[0]?.nome : m.grupo?.nome) ?? "outro grupo");
+  }
   const clientesBusca = (listaClientes ?? [])
     .filter((c) => c.id !== base.id && !base.grupo?.membros.includes(c.id as string))
     .map((c) => ({
@@ -61,6 +66,7 @@ export default async function SimuladorEmpresaPage(props: PageProps<"/admin/refo
       codigo: (c.codigo_cliente as string | null) ?? null,
       nome: ((c.trade_name as string | null) || (c.legal_name as string)) ?? "",
       razao: (c.legal_name as string) ?? "",
+      grupo: grupoDe.get(c.id as string) ?? null,
     }));
   const linkExtra = `?custos=${opcoesBase.custosCreditaveisPct * 100}&b2b=${opcoesBase.percentualB2b * 100}`;
   const comunicado = montarComunicado(base);

@@ -14,7 +14,8 @@ import {
 import { ROTULO_STATUS, type StatusAnalise } from "@/lib/reforma-tributaria/analise";
 import type { MembroGrupo, TotalGrupo } from "@/lib/reforma-tributaria/grupo";
 
-type ClienteBusca = { id: string; codigo: string | null; nome: string; razao: string };
+// `grupo`: nome do grupo de decisão em que o cliente já está (null = nenhum).
+type ClienteBusca = { id: string; codigo: string | null; nome: string; razao: string; grupo: string | null };
 
 const normalizar = (s: string) =>
   s
@@ -58,6 +59,8 @@ export function GrupoDecisao({
           normalizar(c.nome).includes(q) ||
           normalizar(c.razao).includes(q),
       )
+      // Livres primeiro; quem já está em outro grupo vem depois, em cinza.
+      .sort((a, b) => Number(a.grupo != null) - Number(b.grupo != null))
       .slice(0, 8);
   }, [busca, clientes, escolhidos]);
   const [msg, setMsg] = useState<{ ok?: string; error?: string } | null>(null);
@@ -116,7 +119,7 @@ export function GrupoDecisao({
                 className="h-9 w-full min-w-[260px] rounded-lg border border-border bg-surface px-3 text-sm text-foreground outline-none focus:border-brand focus:ring-4 focus:ring-brand/15"
               />
               {aberta && sugestoes.length > 0 && (
-                <ul className="absolute left-0 right-0 top-10 z-20 max-h-72 overflow-auto rounded-lg border border-border bg-surface py-1 shadow-lg">
+                <ul className="absolute left-0 top-10 z-20 max-h-80 w-[460px] max-w-[90vw] overflow-y-auto overflow-x-hidden rounded-lg border border-border bg-surface py-1 shadow-lg">
                   {sugestoes.map((c) => (
                     <li key={c.id}>
                       <button
@@ -126,10 +129,21 @@ export function GrupoDecisao({
                           setEscolhidos((s) => [...s, c]);
                           setBusca("");
                         }}
-                        className="flex w-full items-baseline gap-2 px-3 py-1.5 text-left text-sm hover:bg-surface-muted"
+                        title={c.grupo ? `Já está no grupo ${c.grupo} — vincular junta os dois grupos` : undefined}
+                        className={cn(
+                          "flex w-full items-baseline gap-2 px-3 py-1.5 text-left text-sm hover:bg-surface-muted",
+                          c.grupo && "bg-surface-muted/60",
+                        )}
                       >
                         <span className="w-10 shrink-0 text-xs text-foreground/45">{c.codigo ? `#${c.codigo}` : "—"}</span>
-                        <span className="text-foreground">{c.nome}</span>
+                        <span className={c.grupo ? "text-foreground/40" : "text-foreground"}>
+                          {c.nome}
+                          {c.grupo && (
+                            <span className="ml-1.5 inline-block rounded bg-foreground/10 px-1.5 py-0.5 text-[10px] font-medium text-foreground/55">
+                              já no grupo {c.grupo}
+                            </span>
+                          )}
+                        </span>
                       </button>
                     </li>
                   ))}
@@ -155,6 +169,13 @@ export function GrupoDecisao({
               {pendente ? "Salvando…" : escolhidos.length > 1 ? `Vincular (${escolhidos.length})` : "Vincular"}
             </button>
           </div>
+          {escolhidos.some((c) => c.grupo) && (
+            <p className="text-xs font-medium text-warning">
+              Atenção: {escolhidos.filter((c) => c.grupo).map((c) => c.nome).join(", ")} já{" "}
+              {escolhidos.filter((c) => c.grupo).length > 1 ? "estão" : "está"} em outro grupo — vincular junta os grupos
+              num só.
+            </p>
+          )}
           {escolhidos.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {escolhidos.map((c) => (
