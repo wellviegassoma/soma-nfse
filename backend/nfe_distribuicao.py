@@ -351,7 +351,13 @@ def distribuir(
             novo_ult = int(_txt(ret, "ultNSU") or ult_nsu)
             max_nsu = int(_txt(ret, "maxNSU") or max_nsu)
             if cstat == "656":
-                return ResultadoDistribuicao(cstat, motivo, ult_nsu, max_nsu, chamadas, docs, False, True)
+                # No bloqueio a SEFAZ devolve em ultNSU o último NSU que ela já
+                # entregou a este CNPJ ("Deve ser utilizado o ultNSU nas
+                # solicitações subsequentes"): seguir dali, senão o bloqueio se
+                # repete para sempre ao recomeçar de um NSU antigo (14/12/2026).
+                return ResultadoDistribuicao(
+                    cstat, motivo, max(ult_nsu, novo_ult), max_nsu, chamadas, docs, False, True
+                )
             if cstat not in ("137", "138"):
                 raise ErroNFe(f"SEFAZ cStat {cstat}: {motivo}")
             for dz in ret.iter(f"{{{NS_NFE}}}docZip"):

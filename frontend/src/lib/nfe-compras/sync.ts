@@ -440,7 +440,8 @@ export async function sincronizarEmpresaNFe(
 
     await salvarEstado({
       ult_nsu: r.ult_nsu,
-      max_nsu: r.max_nsu,
+      // No bloqueio (656) a SEFAZ devolve maxNSU zerado: mantém o último conhecido.
+      max_nsu: r.consumo_indevido && !r.max_nsu ? (estado?.max_nsu ?? null) : r.max_nsu,
       proxima_consulta_em: proxima,
       ultima_consulta_em: new Date().toISOString(),
       ultimo_status: status,
