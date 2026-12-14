@@ -106,6 +106,7 @@ export function receitaLivroCaixaAnual(lc: LivroCaixa): ReceitaLivroCaixa {
 export const CAMPOS_ENTRADA_SALVOS = [
   "receitaAnual",
   "receitaHospitalarAnual",
+  "percentualHospitalar",
   "salariosAnual",
   "proLaboreAnual",
   "fgtsAnual",

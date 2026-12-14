@@ -90,6 +90,8 @@ export default async function SimuladorEmpresaPage(props: PageProps<"/admin/refo
           textoCliente={textoCliente}
           mesesLivroCaixa={[...competenciasRbt12(mesCorrenteBrasilia())].reverse()}
           folhaInformada={base.folhaInformada}
+          equiparacaoCadastro={base.equiparacaoCadastro}
+          naturezaSemEquiparacao={base.naturezaSemEquiparacao}
         />
       )}
     </div>

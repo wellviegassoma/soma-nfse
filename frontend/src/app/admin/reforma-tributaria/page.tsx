@@ -24,6 +24,7 @@ import {
   NOME_REGIME,
   melhorCenario,
   regimeAtualSimulado,
+  percentualHospitalarDe,
   simularTodos,
 } from "@/lib/reforma-tributaria/motor";
 import { ALIQUOTAS_REFERENCIA, ANOS_SIMULACAO, FONTES_OFICIAIS, type AnoSimulacao } from "@/lib/reforma-tributaria/parametros";
@@ -123,6 +124,13 @@ function ordemAcao(r: StatusReuniao | null): number {
   return r === "INFORMADO" ? 0 : r === "AGENDADA" ? 2 : 1;
 }
 
+// % da receita com equiparação hospitalar (marcado na análise ou pelas notas).
+function pctHospitalar(b: BaseEmpresaReforma): number {
+  return b.pessoaFisica
+    ? entradaPessoaFisica(b.entradaSistema, b.analise).percentualHospitalar
+    : percentualHospitalarDe(b.entrada);
+}
+
 const FILTROS_ACAO: string[] = ["acao-troca", "acao-marcar", "acao-agendada"];
 
 function reuniaoDaLinha(b: BaseEmpresaReforma, status: StatusAnalise) {
@@ -155,7 +163,7 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
   const custos = lerPercentual(sp.custos, CUSTOS_CREDITAVEIS_PADRAO);
   const b2b = lerPercentual(sp.b2b, B2B_PADRAO);
   const filtro =
-    sp.filtro === "troca" || sp.filtro === "sem-receita" || sp.filtro === "reunioes" || sp.filtro === "acoes" || sp.filtro === "enviar" || FILTROS_ACAO.includes(String(sp.filtro))
+    sp.filtro === "troca" || sp.filtro === "sem-receita" || sp.filtro === "reunioes" || sp.filtro === "acoes" || sp.filtro === "enviar" || sp.filtro === "hospitalar" || FILTROS_ACAO.includes(String(sp.filtro))
       ? sp.filtro
       : "todas";
 
@@ -241,7 +249,9 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                   ? comAcao.filter((l) => l.reuniao === "AGENDADA")
             : filtro === "enviar"
               ? faltaEnviar
-              : linhas;
+              : filtro === "hospitalar"
+                ? linhas.filter((l) => pctHospitalar(l.b) > 0 || l.b.equiparacaoCadastro)
+                : linhas;
   const comparaveis = linhas.filter((l) => l.atualHoje && l.atualNoAno);
   const totalHoje = comparaveis.reduce((a, l) => a + l.atualHoje!.total, 0);
   const totalAno = comparaveis.reduce((a, l) => a + l.atualNoAno!.total, 0);
@@ -350,6 +360,7 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                 <option value="acao-agendada">↳ Reunião agendada</option>
                 <option value="enviar">Só falta enviar a análise ao cliente</option>
                 <option value="reunioes">Só reuniões em aberto</option>
+                <option value="hospitalar">Só com equiparação hospitalar</option>
               </Select>
             </Field>
           </div>
@@ -492,6 +503,21 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                     )}
                     {l.b.codigoCliente ? <span className="text-foreground/45">#{l.b.codigoCliente} </span> : null}
                     {l.b.nome}
+                    {pctHospitalar(l.b) > 0 ? (
+                      <span
+                        title="Equiparação hospitalar no Presumido (presunção 8% IRPJ / 12% CSLL)"
+                        className="ml-2 inline-flex rounded bg-violet-100 px-1.5 py-0.5 align-middle text-[11px] font-semibold text-violet-800"
+                      >
+                        Equip. hosp. {(pctHospitalar(l.b) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%
+                      </span>
+                    ) : l.b.equiparacaoCadastro ? (
+                      <span
+                        title="Marcada com equiparação no cadastro, mas sem % informado — abra o simulador"
+                        className="ml-2 inline-flex rounded border border-violet-300 px-1.5 py-0.5 align-middle text-[11px] font-semibold text-violet-700"
+                      >
+                        Equip. hosp. sem %
+                      </span>
+                    ) : null}
                   </div>
                   <div className="text-xs text-foreground/50">
                     {l.semReceita ? (

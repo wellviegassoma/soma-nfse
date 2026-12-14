@@ -52,6 +52,11 @@ export type EntradaSimulacao = {
   receitaAnual: number;
   // Parte da receita com equiparação hospitalar (presunção 8%/12% no LP).
   receitaHospitalarAnual: number;
+  // Equiparação hospitalar como % da receita (fração 0..1), marcada pelo
+  // contador para qualquer empresa (inclusive do Simples, para simular a
+  // saída para o Presumido). Quando informada, vale no lugar de
+  // receitaHospitalarAnual e acompanha a receita (inclusive livro caixa).
+  percentualHospitalar?: number;
   salariosAnual: number;
   proLaboreAnual: number;
   fgtsAnual: number;
@@ -240,6 +245,20 @@ export function simularSimplesHibrido(e: EntradaSimulacao, ano: AnoSimulacao): C
   return fechar("SIMPLES_HIBRIDO", e, componentes, reg.debito, avisos, elegibilidadeSimples(e));
 }
 
+/** Receita com equiparação hospitalar: % marcado pelo contador ou valor das notas marcadas. */
+export function receitaHospitalar(e: EntradaSimulacao): number {
+  const bruto =
+    e.percentualHospitalar != null
+      ? e.receitaAnual * Math.min(Math.max(e.percentualHospitalar, 0), 1)
+      : e.receitaHospitalarAnual;
+  return Math.min(Math.max(bruto, 0), e.receitaAnual);
+}
+
+/** % da receita com equiparação hospitalar (0..1). */
+export function percentualHospitalarDe(e: EntradaSimulacao): number {
+  return e.receitaAnual > 0 ? receitaHospitalar(e) / e.receitaAnual : (e.percentualHospitalar ?? 0);
+}
+
 // LC 224/2025: presunção do Lucro Presumido +10% sobre a parcela da receita
 // bruta anual que passar de R$ 5 milhões (a partir de 2026).
 const LIMITE_ACRESCIMO_PRESUNCAO = 5_000_000;
@@ -252,7 +271,7 @@ function basePresumida(receita: number, presuncao: number) {
 }
 
 export function simularLucroPresumido(e: EntradaSimulacao, ano: AnoSimulacao): Cenario {
-  const hosp = Math.min(Math.max(e.receitaHospitalarAnual, 0), e.receitaAnual);
+  const hosp = receitaHospitalar(e);
   const geral = e.receitaAnual - hosp;
   // Proporção da receita acima de R$ 5 mi aplicada às duas fatias.
   const fatorGeral = e.receitaAnual > 0 ? geral / e.receitaAnual : 0;
@@ -279,7 +298,12 @@ export function simularLucroPresumido(e: EntradaSimulacao, ano: AnoSimulacao): C
     { rotulo: "INSS patronal sobre folha", valor: cpp },
   ];
   const avisos: string[] = [];
-  if (hosp > 0) avisos.push("Equiparação hospitalar aplicada na fatia marcada (presunção 8%/12%)");
+  if (hosp > 0) {
+    const p = (hosp / e.receitaAnual) * 100;
+    avisos.push(
+      `Equiparação hospitalar em ${p.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}% da receita: presunção 8% (IRPJ) / 12% (CSLL); o restante, 32%`,
+    );
+  }
   if (e.receitaAnual > LIMITE_ACRESCIMO_PRESUNCAO) avisos.push("Receita > R$ 5 mi: presunção +10% no excedente (LC 224/2025)");
   if (cpp > 0) avisos.push("INSS patronal estimado com RAT 2% e Terceiros 5,8% — conferir FAP/CNAE");
   const eleg =

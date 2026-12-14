@@ -23,6 +23,7 @@ const entradaSchema = z
   .object({
     receitaAnual: dinheiro,
     receitaHospitalarAnual: dinheiro,
+    percentualHospitalar: fracao,
     salariosAnual: dinheiro,
     proLaboreAnual: dinheiro,
     fgtsAnual: dinheiro,
@@ -45,6 +46,7 @@ const entradaSchema = z
         sujeitoFatorR: z.boolean(),
         aliquotaIssPj: fracao,
         custoManterPjAnual: dinheiro,
+        percentualHospitalar: fracao,
       })
       .partial(),
   })

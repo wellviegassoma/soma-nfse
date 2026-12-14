@@ -7,6 +7,7 @@ import { formatarDocumentoEmpresa } from "@/lib/formatters";
 import { competenciasRbt12, resolverRbt12 } from "@/lib/faturamento";
 import { buscarAtividade } from "@/lib/simples-nacional-atividades";
 import { sugerirAtividade } from "@/lib/lc116-sugestao-atividade";
+import { NATUREZAS_SEM_EQUIPARACAO } from "@/lib/equiparacao";
 import { REDUCAO_POR_CCLASSTRIB } from "@/lib/reforma-tributaria/parametros";
 import type { EntradaSimulacao } from "@/lib/reforma-tributaria/motor";
 import {
@@ -42,6 +43,10 @@ export type BaseEmpresaReforma = {
   // De onde veio o Anexo III × V do Simples: cadastro (cliente do Simples),
   // atividade dos serviços, ou presumido sujeito ao Fator R (conservador).
   origemAnexo: "cadastro" | "servicos" | "presumido";
+  // Empresa marcada com equiparação hospitalar no cadastro.
+  equiparacaoCadastro: boolean;
+  // Natureza jurídica que não pode usar a equiparação (sociedade simples) — nome, ou null.
+  naturezaSemEquiparacao: string | null;
   // Análise salva pelo contador (null = não analisada).
   analise: AnaliseReforma | null;
   // Dados do sistema, sem a análise salva (botão "voltar aos dados do sistema").
@@ -81,7 +86,7 @@ export async function carregarBasesReforma(
   let companiesQuery = supabase
     .from("companies")
     .select(
-      "id, legal_name, trade_name, codigo_cliente, cnpj, cpf, cnpj_tecnico, person_type, data_abertura, tax_regime, sujeito_fator_r, iss_aliquota_padrao, iss_tipo, iss_valor_fixo_profissional, iss_quantidade_profissionais",
+      "id, legal_name, trade_name, codigo_cliente, cnpj, cpf, cnpj_tecnico, person_type, data_abertura, tax_regime, sujeito_fator_r, iss_aliquota_padrao, iss_tipo, iss_valor_fixo_profissional, iss_quantidade_profissionais, equiparacao_hospitalar",
     )
     .eq("ativa", true)
     .order("legal_name", { ascending: true });
@@ -165,6 +170,16 @@ export async function carregarBasesReforma(
   }
   // Uma linha por empresa/mês: já passou de 1000 — paginado.
   const agregado = await buscarAgregadoNotasDistribuidas(supabase, chavesDps);
+
+  // Natureza jurídica conhecida (Newton) — sociedade simples não pode ter equiparação.
+  let naturezaQ = supabase.from("newton_equiparacao_empresa").select("company_id, natureza_juridica");
+  if (opcoes.companyId) naturezaQ = naturezaQ.eq("company_id", opcoes.companyId);
+  const { data: naturezas } = await naturezaQ;
+  const naturezaPorEmpresa = new Map<string, string>();
+  for (const n of (naturezas ?? []) as { company_id: string; natureza_juridica: string | null }[]) {
+    const cod = (n.natureza_juridica ?? "").replace(/\D/g, "").slice(0, 4);
+    if (NATUREZAS_SEM_EQUIPARACAO[cod]) naturezaPorEmpresa.set(n.company_id, `${cod} — ${NATUREZAS_SEM_EQUIPARACAO[cod]}`);
+  }
 
   const receita = new Map<string, Map<string, number>>();
   const hospitalar = new Map<string, Map<string, number>>();
@@ -309,6 +324,8 @@ export async function carregarBasesReforma(
       folhaInformada: Boolean(folha),
       cClassTrib,
       origemAnexo,
+      equiparacaoCadastro: Boolean(c.equiparacao_hospitalar),
+      naturezaSemEquiparacao: naturezaPorEmpresa.get(c.id) ?? null,
       analise,
       entradaSistema,
       entrada: aplicarAnalise(entradaSistema, analise),

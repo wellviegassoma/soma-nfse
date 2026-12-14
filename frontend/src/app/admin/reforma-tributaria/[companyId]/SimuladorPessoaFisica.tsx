@@ -29,7 +29,7 @@ import type { RegimeSimulado } from "@/lib/reforma-tributaria/motor";
 import { PainelAnalise } from "./PainelAnalise";
 
 type CampoDinheiro = "receitaAnual" | "despesasAnual" | "issAutonomoAnual" | "custoManterPjAnual";
-type CampoPct = "custosCreditaveisPct" | "percentualB2b" | "aliquotaIssPj";
+type CampoPct = "custosCreditaveisPct" | "percentualB2b" | "aliquotaIssPj" | "percentualHospitalar";
 
 const moeda = (v: number) => formatarMoeda(v);
 
@@ -141,6 +141,13 @@ export function SimuladorPessoaFisica({
           </Field>
           <Field label="Custo de manter a PJ (R$/ano)" htmlFor="pf-custo" hint="Contabilidade, taxas, certificado">
             <Input id="pf-custo" type="number" step="500" {...dinheiro("custoManterPjAnual")} />
+          </Field>
+          <Field
+            label="Na PJ: equiparação hospitalar (%)"
+            htmlFor="pf-hosp"
+            hint="% da receita — só no Presumido (presunção 8% IRPJ / 12% CSLL); exige sociedade empresária"
+          >
+            <Input id="pf-hosp" type="number" step="5" {...pct("percentualHospitalar")} />
           </Field>
         </div>
       </Card>

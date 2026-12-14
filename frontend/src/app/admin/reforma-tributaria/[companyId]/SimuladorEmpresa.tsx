@@ -14,6 +14,7 @@ import {
   consolidarLivroCaixa,
   fatorR,
   melhorCenario,
+  percentualHospitalarDe,
   regimeAtualSimulado,
   simularTodos,
   type Cenario,
@@ -27,7 +28,7 @@ import {
 } from "@/lib/reforma-tributaria/parametros";
 import type { TaxRegime } from "@/lib/types";
 
-type CampoNumero = "receitaAnual" | "receitaHospitalarAnual" | "salariosAnual" | "proLaboreAnual" | "fgtsAnual";
+type CampoNumero = "receitaAnual" | "salariosAnual" | "proLaboreAnual" | "fgtsAnual";
 type CampoPct = "aliquotaIss" | "custosCreditaveisPct" | "percentualB2b";
 
 export function SimuladorEmpresa({
@@ -39,6 +40,8 @@ export function SimuladorEmpresa({
   textoCliente,
   mesesLivroCaixa,
   folhaInformada,
+  equiparacaoCadastro,
+  naturezaSemEquiparacao,
 }: {
   companyId: string;
   taxRegime: TaxRegime | null;
@@ -48,6 +51,8 @@ export function SimuladorEmpresa({
   textoCliente: string | null;
   mesesLivroCaixa: string[]; // "YYYY-MM", mais antigo primeiro
   folhaInformada: boolean;
+  equiparacaoCadastro: boolean;
+  naturezaSemEquiparacao: string | null;
 }) {
   const [base, setE] = useState<EntradaSimulacao>(inicial);
   const [ano, setAno] = useState<AnoSimulacao>(2027);
@@ -99,9 +104,13 @@ export function SimuladorEmpresa({
           <Field label="Receita anual (R$)" htmlFor="receita">
             <Input id="receita" type="number" step="1000" {...num("receitaAnual")} />
           </Field>
-          <Field label="Receita c/ equiparação hospitalar" htmlFor="hosp" hint="Só afeta o Presumido">
-            <Input id="hosp" type="number" step="1000" {...num("receitaHospitalarAnual")} />
-          </Field>
+          <CampoEquiparacao
+            base={base}
+            sistema={sistema}
+            setE={setE}
+            equiparacaoCadastro={equiparacaoCadastro}
+            naturezaSemEquiparacao={naturezaSemEquiparacao}
+          />
           <Field label="Salários (R$/ano)" htmlFor="sal" hint={folhaInformada ? undefined : "Sem folha no sistema"}>
             <Input id="sal" type="number" step="1000" {...num("salariosAnual")} />
           </Field>
@@ -268,6 +277,7 @@ export function SimuladorEmpresa({
           entrada: {
             receitaAnual: base.receitaAnual,
             receitaHospitalarAnual: base.receitaHospitalarAnual,
+            percentualHospitalar: base.percentualHospitalar,
             salariosAnual: base.salariosAnual,
             proLaboreAnual: base.proLaboreAnual,
             fgtsAnual: base.fgtsAnual,
@@ -537,5 +547,75 @@ function Checklist2027({ regimeAtual }: { regimeAtual: ReturnType<typeof regimeA
         orientar o cliente.
       </p>
     </Card>
+  );
+}
+
+// Equiparação hospitalar (Lei 9.249/95 art. 15 §1º III "a"): marcação + % da
+// receita, para qualquer empresa — inclusive do Simples, para simular a saída
+// para o Presumido com presunção 8% (IRPJ) / 12% (CSLL) na fatia equiparada.
+function CampoEquiparacao({
+  base,
+  sistema,
+  setE,
+  equiparacaoCadastro,
+  naturezaSemEquiparacao,
+}: {
+  base: EntradaSimulacao;
+  sistema: EntradaSimulacao;
+  setE: React.Dispatch<React.SetStateAction<EntradaSimulacao>>;
+  equiparacaoCadastro: boolean;
+  naturezaSemEquiparacao: string | null;
+}) {
+  const pctAtual = percentualHospitalarDe(base);
+  const pctNotas = percentualHospitalarDe({ ...sistema, percentualHospitalar: undefined });
+  const ligado = pctAtual > 0;
+  const fmt = (v: number) => `${(v * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`;
+  const hint = naturezaSemEquiparacao
+    ? undefined
+    : pctNotas > 0
+      ? `Notas marcadas: ${fmt(pctNotas)} · só afeta o Presumido`
+      : equiparacaoCadastro
+        ? "Marcada no cadastro, sem notas marcadas — informe o % · só afeta o Presumido"
+        : "Só afeta o Presumido (presunção 8% IRPJ / 12% CSLL)";
+  return (
+    <Field label="Equiparação hospitalar" htmlFor="hosp" hint={hint}>
+      <div className="flex items-center gap-2">
+        <label className="flex h-10 shrink-0 cursor-pointer items-center gap-1.5 text-sm text-foreground">
+          <input
+            type="checkbox"
+            checked={ligado}
+            onChange={(ev) =>
+              setE((s) => ({ ...s, percentualHospitalar: ev.target.checked ? pctNotas || 1 : 0 }))
+            }
+            className="h-4 w-4 accent-brand"
+          />
+          Tem
+        </label>
+        <div className="relative flex-1">
+          <Input
+            id="hosp"
+            type="number"
+            step="5"
+            min={0}
+            max={100}
+            disabled={!ligado}
+            value={Math.round(pctAtual * 1000) / 10}
+            onChange={(ev) =>
+              setE((s) => ({
+                ...s,
+                percentualHospitalar: Math.min(Math.max(Number(ev.target.value) || 0, 0), 100) / 100,
+              }))
+            }
+            className="pr-8"
+          />
+          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-foreground/50">%</span>
+        </div>
+      </div>
+      {naturezaSemEquiparacao && (
+        <p className="mt-1 text-xs font-medium text-danger">
+          Natureza {naturezaSemEquiparacao}: a equiparação exige sociedade empresária — precisa transformar antes.
+        </p>
+      )}
+    </Field>
   );
 }

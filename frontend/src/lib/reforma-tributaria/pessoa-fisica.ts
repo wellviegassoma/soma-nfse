@@ -110,6 +110,8 @@ export type EntradaPessoaFisica = {
   sujeitoFatorR: boolean; // atividade sujeita ao Fator R no Simples (medicina etc.)
   aliquotaIssPj: number; // ISS da PJ fora do Simples (fração)
   custoManterPjAnual: number; // honorários contábeis, taxas, certificado…
+  // Na PJ do Presumido: % da receita com equiparação hospitalar (fração).
+  percentualHospitalar: number;
 };
 
 export type OpcaoId = "PF" | RegimeSimulado;
@@ -173,6 +175,7 @@ function comoEntradaPj(e: EntradaPessoaFisica, proLaboreAnual: number): EntradaS
   return {
     receitaAnual: e.receitaAnual,
     receitaHospitalarAnual: 0,
+    percentualHospitalar: e.percentualHospitalar,
     salariosAnual: 0,
     proLaboreAnual,
     fgtsAnual: 0,
@@ -302,6 +305,7 @@ export const ENTRADA_PF_PADRAO: Omit<EntradaPessoaFisica, "receitaAnual" | "redu
   percentualB2b: 0,
   aliquotaIssPj: 0.05,
   custoManterPjAnual: 0,
+  percentualHospitalar: 0,
 };
 
 export const CAMPOS_PF_SALVOS = [
@@ -315,4 +319,5 @@ export const CAMPOS_PF_SALVOS = [
   "sujeitoFatorR",
   "aliquotaIssPj",
   "custoManterPjAnual",
+  "percentualHospitalar",
 ] as const satisfies readonly (keyof EntradaPessoaFisica)[];
