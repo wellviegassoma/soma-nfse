@@ -284,3 +284,37 @@ export async function marcarComunicadoEnviado(companyId: string, enviado: boolea
   revalidatePath(`${CAMINHO}/${p.data}`);
   return { ok: enviado ? "Marcado como enviado ao cliente." : "Envio desmarcado." };
 }
+
+/**
+ * Parecer / observação livre do contador sobre o cliente (botão "Parecer" da
+ * carteira). Grava só `observacao` — não mexe no status nem nos dados da
+ * análise; sem análise ainda, cria a linha como "não analisado".
+ */
+export async function salvarParecerReforma(companyId: string, texto: string): Promise<ReformaAcaoState> {
+  await requireSomaStaff();
+  const p = z
+    .object({ companyId: uuidLike, texto: z.string().max(4000) })
+    .safeParse({ companyId, texto });
+  if (!p.success) return { error: "Parecer inválido (máximo de 4.000 caracteres)." };
+  const observacao = p.data.texto.trim() || null;
+
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("reforma_analises")
+    .upsert(
+      { company_id: p.data.companyId, observacao, updated_at: new Date().toISOString() },
+      { onConflict: "company_id" },
+    );
+  if (error) return { error: msgErroTabela(error) };
+
+  await logAudit({
+    companyId: p.data.companyId,
+    action: "reforma.parecer",
+    entity: "reforma_analises",
+    entityId: p.data.companyId,
+    newValue: { observacao },
+  });
+  revalidatePath(CAMINHO);
+  revalidatePath(`${CAMINHO}/${p.data.companyId}`);
+  return { ok: "Parecer salvo." };
+}

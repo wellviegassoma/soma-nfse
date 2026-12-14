@@ -39,6 +39,7 @@ import {
 } from "@/lib/reforma-tributaria/analise";
 import { StatusAnaliseSelect } from "./StatusAnaliseSelect";
 import { EnviadoClienteBotao } from "./EnviadoClienteBotao";
+import { ParecerBotao } from "./ParecerBotao";
 
 export const metadata = { title: "Reforma Tributária — Painel SOMA" };
 
@@ -661,12 +662,15 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                   )}
                 </td>
                 <td className="px-4 py-3 text-right">
-                  <Link
-                    href={`/admin/reforma-tributaria/${l.b.id}?custos=${custos * 100}&b2b=${b2b * 100}`}
-                    className="text-sm font-medium text-brand hover:underline"
-                  >
-                    Simular
-                  </Link>
+                  <div className="flex flex-col items-end gap-1.5">
+                    <Link
+                      href={`/admin/reforma-tributaria/${l.b.id}?custos=${custos * 100}&b2b=${b2b * 100}`}
+                      className="text-sm font-medium text-brand hover:underline"
+                    >
+                      Simular
+                    </Link>
+                    <ParecerBotao companyId={l.b.id} nome={l.b.nome} observacao={l.b.analise?.observacao ?? null} />
+                  </div>
                 </td>
               </tr>
               </Fragment>
