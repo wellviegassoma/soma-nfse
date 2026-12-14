@@ -308,9 +308,19 @@ async function darCiencias(admin: Db, companyId: string, cnpj: string, pfxBase64
     .limit(MAX_CIENCIAS_POR_EXECUCAO);
   if (!pendentes?.length) return { enviadas: 0, erros: 0 };
 
-  const { resultados } = await chamarBackend<{
-    resultados: { chave: string; cstat: string; motivo: string | null; ok: boolean }[];
-  }>("/nfe/ciencia", { certificado: { pfx_base64: pfxBase64, senha }, cnpj, chaves: pendentes.map((p) => p.chave) });
+  // Falha da ciência não derruba a consulta: as notas ficam com o erro (e a
+  // rotina tenta de novo até MAX_TENTATIVAS_CIENCIA), o NSU avança normalmente.
+  let resultados: { chave: string; cstat: string; motivo: string | null; ok: boolean }[] = [];
+  let falhaGeral: string | null = null;
+  try {
+    ({ resultados } = await chamarBackend<{ resultados: typeof resultados }>("/nfe/ciencia", {
+      certificado: { pfx_base64: pfxBase64, senha },
+      cnpj,
+      chaves: pendentes.map((p) => p.chave),
+    }));
+  } catch (e) {
+    falhaGeral = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+  }
 
   let enviadas = 0;
   let erros = 0;
@@ -329,7 +339,7 @@ async function darCiencias(admin: Db, companyId: string, cnpj: string, pfxBase64
         .from("nfe_compras")
         .update({
           ciencia_estado: "ERRO",
-          ciencia_erro: r ? `${r.cstat}: ${r.motivo ?? ""}` : "sem resposta da SEFAZ para esta chave",
+          ciencia_erro: falhaGeral ?? (r ? `${r.cstat}: ${r.motivo ?? ""}` : "sem resposta da SEFAZ para esta chave"),
           ciencia_tentativas: (p.ciencia_tentativas ?? 0) + 1,
         })
         .eq("id", p.id);
@@ -424,7 +434,9 @@ export async function sincronizarEmpresaNFe(
           : emMs(INTERVALO_EM_DIA_MS);
     const mensagem = r.consumo_indevido
       ? `SEFAZ pediu para aguardar 1 hora: ${r.motivo || "consumo indevido"}`
-      : `${r.motivo}${r.chegou_ao_fim ? "" : " · ainda há documentos na fila"}`;
+      : `${r.motivo}${r.chegou_ao_fim ? "" : " · ainda há documentos na fila"}${
+          ciencias.erros ? ` · ciência falhou em ${ciencias.erros} nota(s)` : ""
+        }`;
 
     await salvarEstado({
       ult_nsu: r.ult_nsu,
@@ -462,14 +474,20 @@ export async function sincronizarEmpresaNFe(
       proximaConsultaEm: proxima,
     };
   } catch (e) {
-    const mensagem = e instanceof Error ? e.message : String(e);
+    const bruta = e instanceof Error ? e.message : String(e);
+    // 593/472: o certificado cadastrado é de outra empresa/pessoa — não adianta
+    // insistir; só volta a tentar no dia seguinte (ou quando trocarem o certificado).
+    const certificadoDeOutro = /cStat (593|472)\b/.test(bruta);
+    const mensagem = certificadoDeOutro
+      ? `O certificado cadastrado é de outro ${/472/.test(bruta) ? "CPF" : "CNPJ"}, não desta empresa (SEFAZ: ${bruta.replace(/^.*Rejeicao:\s*/i, "")})`
+      : bruta;
     const falhas = Number(estado?.falhas_seguidas ?? 0) + 1;
     await salvarEstado({
       ultimo_status: "ERRO",
       ultima_mensagem: mensagem.slice(0, 1000),
       ultima_consulta_em: new Date().toISOString(),
       falhas_seguidas: falhas,
-      proxima_consulta_em: emMs(Math.min(6 * HORA, falhas * 30 * 60_000)),
+      proxima_consulta_em: emMs(certificadoDeOutro ? 24 * HORA : Math.min(6 * HORA, falhas * 30 * 60_000)),
       em_execucao_desde: null,
     });
     await fecharExecucao({ ok: false, status: "ERRO", mensagem: mensagem.slice(0, 1000) });

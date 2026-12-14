@@ -25,6 +25,7 @@ import gzip
 import re
 import ssl
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -63,12 +64,24 @@ class ErroNFe(Exception):
 # ---------------------------------------------------------------------------
 
 
+# Raiz "ISRG Root YR" (Let's Encrypt, hierarquia de 2025), baixada de
+# https://letsencrypt.org/certs/gen-y/root-yr.pem — SHA-256
+# E5:7B:7E:6F:15:0C:41:91:02:E8:D5:C0:55:72:9F:F9:67:B9:D1:A8:29:BF:00:CE:C8:9C:A6:04:EB:F4:A8:6F.
+# O servidor de eventos da SEFAZ (www.nfe.fazenda.gov.br) usa essa cadeia e
+# ela ainda não está no certifi do servidor: sem ela, a Ciência falhava com
+# CERTIFICATE_VERIFY_FAILED (14/12/2026). É SOMADA às raízes de sempre; a
+# verificação do servidor continua ligada.
+RAIZ_EXTRA = Path(__file__).parent / "assets" / "ca" / "isrg-root-yr.pem"
+
+
 class _AdaptadorTLS12(HTTPAdapter):
     """TLS 1.2 no máximo (mesmo motivo de certificado._AdaptadorTLS12).
     A verificação do certificado do servidor continua ligada."""
 
     def init_poolmanager(self, *args, **kwargs):
         ctx = ssl.create_default_context()
+        if RAIZ_EXTRA.exists():
+            ctx.load_verify_locations(cafile=str(RAIZ_EXTRA))
         ctx.maximum_version = ssl.TLSVersion.TLSv1_2
         kwargs["ssl_context"] = ctx
         return super().init_poolmanager(*args, **kwargs)
