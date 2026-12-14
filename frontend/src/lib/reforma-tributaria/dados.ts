@@ -13,7 +13,10 @@ import type { EntradaSimulacao } from "@/lib/reforma-tributaria/motor";
 import {
   aplicarAnalise,
   ehRegimeSimulado,
+  analiseConcluida,
   ehStatusReuniao,
+  opcoesReuniao,
+  temReuniao,
   type AnaliseReforma,
   type StatusAnalise,
 } from "@/lib/reforma-tributaria/analise";
@@ -155,9 +158,14 @@ export async function carregarBasesReforma(
       mudancaPara: a.status === "COM_MUDANCA" && ehRegimeSimulado(a.regime_recomendado) ? a.regime_recomendado : null,
       analisadoPor: (perfil as { full_name?: string | null } | null)?.full_name ?? null,
       analisadoEm: a.analisado_em,
-      reuniao: a.status === "COM_MUDANCA" && ehStatusReuniao(a.reuniao_status) ? a.reuniao_status : null,
-      reuniaoData: a.status === "COM_MUDANCA" ? (a.reuniao_data ?? null) : null,
-      comunicadoEnviadoEm: a.status !== "PENDENTE" ? (a.comunicado_enviado_em ?? null) : null,
+      reuniao:
+        temReuniao(a.status as StatusAnalise) &&
+        ehStatusReuniao(a.reuniao_status) &&
+        opcoesReuniao(a.status as StatusAnalise).includes(a.reuniao_status)
+          ? a.reuniao_status
+          : null,
+      reuniaoData: temReuniao(a.status as StatusAnalise) ? (a.reuniao_data ?? null) : null,
+      comunicadoEnviadoEm: analiseConcluida(a.status as StatusAnalise) ? (a.comunicado_enviado_em ?? null) : null,
     });
   }
 

@@ -32,8 +32,10 @@ import { hojeBrasilia } from "@/lib/competencia";
 import {
   PRAZO_TROCA_REGIME,
   ROTULO_REUNIAO,
+  analiseConcluida,
   entradaPessoaFisica,
   precisaAcao,
+  temReuniao,
   type StatusAnalise,
   type StatusReuniao,
 } from "@/lib/reforma-tributaria/analise";
@@ -92,14 +94,16 @@ function linhaPessoaFisica(b: BaseEmpresaReforma, ano: AnoSimulacao) {
 }
 
 // Grupos da carteira, nesta ordem:
+//   decidir   — ainda não se sabe se muda: reunião com o cliente para decidir (roxo, topo)
 //   acao      — mudança decidida e ainda não feita: a marcar, agendada ou informado (laranja, prazo)
 //   enviar    — análise salva, mas a imagem + texto ainda não foi enviada ao cliente
 //   analisar  — ainda não analisado
 //   concluido — enviado ao cliente e sem mudança / mudança feita
-type Grupo = "acao" | "enviar" | "analisar" | "concluido";
-const ORDEM_GRUPO: Grupo[] = ["acao", "enviar", "analisar", "concluido"];
+type Grupo = "decidir" | "acao" | "enviar" | "analisar" | "concluido";
+const ORDEM_GRUPO: Grupo[] = ["decidir", "acao", "enviar", "analisar", "concluido"];
 
 const TITULO_GRUPO: Record<Grupo, { titulo: string; cor: string }> = {
+  decidir: { titulo: "Decidir com o cliente — reunião para definir se muda", cor: "bg-violet-700 text-white" },
   acao: { titulo: "Precisam de ação — prazo 31/12/2026", cor: "bg-orange-600 text-white" },
   enviar: { titulo: "Analisados — falta enviar a análise ao cliente", cor: "bg-sky-600 text-white" },
   analisar: { titulo: "Ainda não analisados", cor: "bg-surface-muted text-foreground/70" },
@@ -107,6 +111,7 @@ const TITULO_GRUPO: Record<Grupo, { titulo: string; cor: string }> = {
 };
 
 function grupoDaLinha(l: { status: StatusAnalise; reuniao: StatusReuniao | null; enviadoEm: string | null }): Grupo {
+  if (l.status === "DECIDIR_REUNIAO") return "decidir";
   if (precisaAcao(l.status, l.reuniao)) return "acao";
   if (l.status === "PENDENTE") return "analisar";
   if (!l.enviadoEm) return "enviar";
@@ -133,12 +138,13 @@ function pctHospitalar(b: BaseEmpresaReforma): number {
 }
 
 const FILTROS_ACAO: string[] = ["acao-troca", "acao-marcar", "acao-agendada"];
+const FILTROS_DECIDIR: string[] = ["decidir", "decidir-marcar", "decidir-agendada"];
 
 function reuniaoDaLinha(b: BaseEmpresaReforma, status: StatusAnalise) {
   return {
-    reuniao: status === "COM_MUDANCA" ? (b.analise?.reuniao ?? null) : null,
-    reuniaoData: status === "COM_MUDANCA" ? (b.analise?.reuniaoData ?? null) : null,
-    enviadoEm: status !== "PENDENTE" ? (b.analise?.comunicadoEnviadoEm ?? null) : null,
+    reuniao: temReuniao(status) ? (b.analise?.reuniao ?? null) : null,
+    reuniaoData: temReuniao(status) ? (b.analise?.reuniaoData ?? null) : null,
+    enviadoEm: analiseConcluida(status) ? (b.analise?.comunicadoEnviadoEm ?? null) : null,
   };
 }
 
@@ -164,7 +170,7 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
   const custos = lerPercentual(sp.custos, CUSTOS_CREDITAVEIS_PADRAO);
   const b2b = lerPercentual(sp.b2b, B2B_PADRAO);
   const filtro =
-    sp.filtro === "troca" || sp.filtro === "sem-receita" || sp.filtro === "reunioes" || sp.filtro === "acoes" || sp.filtro === "enviar" || sp.filtro === "hospitalar" || FILTROS_ACAO.includes(String(sp.filtro))
+    sp.filtro === "troca" || sp.filtro === "sem-receita" || sp.filtro === "reunioes" || sp.filtro === "acoes" || sp.filtro === "enviar" || sp.filtro === "hospitalar" || FILTROS_ACAO.includes(String(sp.filtro)) || FILTROS_DECIDIR.includes(String(sp.filtro))
       ? sp.filtro
       : "todas";
 
@@ -229,7 +235,11 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
   const contaReuniao = (r: StatusReuniao) => comMudanca.filter((l) => (l.reuniao ?? "A_MARCAR") === r).length;
   const reunioesEmAberto = comMudanca.filter((l) => l.reuniao !== "RESOLVIDO");
   const comAcao = linhas.filter((l) => precisaAcao(l.status, l.reuniao));
-  const faltaEnviar = linhas.filter((l) => l.status !== "PENDENTE" && !l.enviadoEm);
+  const faltaEnviar = linhas.filter((l) => analiseConcluida(l.status) && !l.enviadoEm);
+  // Reunião para decidir se muda (grupo roxo do topo).
+  const aDecidir = linhas.filter((l) => l.status === "DECIDIR_REUNIAO");
+  const decidirAgendada = aDecidir.filter((l) => l.reuniao === "AGENDADA");
+  const decidirMarcar = aDecidir.filter((l) => l.reuniao !== "AGENDADA");
   const enviados = linhas.filter((l) => l.enviadoEm).length;
   const diasPrazo = diasAte(PRAZO_TROCA_REGIME);
 
@@ -248,6 +258,12 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                 ? comAcao.filter((l) => (l.reuniao ?? "A_MARCAR") === "A_MARCAR")
                 : filtro === "acao-agendada"
                   ? comAcao.filter((l) => l.reuniao === "AGENDADA")
+            : filtro === "decidir"
+              ? aDecidir
+              : filtro === "decidir-marcar"
+                ? decidirMarcar
+                : filtro === "decidir-agendada"
+                  ? decidirAgendada
             : filtro === "enviar"
               ? faltaEnviar
               : filtro === "hospitalar"
@@ -270,6 +286,52 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
           Base: últimos 12 meses de notas e folha do sistema.
         </p>
       </div>
+
+      {aDecidir.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl border-2 border-violet-700 bg-violet-50 px-5 py-4">
+          <div className="flex items-baseline gap-3">
+            <span className="text-4xl font-bold text-violet-700">{aDecidir.length}</span>
+            <div>
+              <div className="text-base font-bold text-violet-900">
+                {aDecidir.length === 1 ? "cliente para decidir em reunião" : "clientes para decidir em reunião"}
+              </div>
+              <div className="text-sm text-violet-900/80">ainda não se sabe se muda — precisa conversar com o cliente</div>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                ["decidir-marcar", "Marcar reunião", decidirMarcar.length],
+                ["decidir-agendada", "Reunião agendada", decidirAgendada.length],
+              ] as const
+            ).map(([f, rotulo, n]) => (
+              <Link
+                key={f}
+                href={`/admin/reforma-tributaria?ano=${ano}&custos=${custos * 100}&b2b=${b2b * 100}&filtro=${f}`}
+                className={cn(
+                  "inline-flex items-center gap-2 rounded-full border-2 px-3 py-1.5 text-sm font-semibold",
+                  filtro === f
+                    ? "border-violet-700 bg-violet-700 text-white"
+                    : "border-violet-600 bg-white text-violet-800 hover:bg-violet-100",
+                )}
+              >
+                <span className="text-lg leading-none">{n}</span> {rotulo}
+              </Link>
+            ))}
+          </div>
+          {filtro !== "decidir" && (
+            <Link
+              href={`/admin/reforma-tributaria?ano=${ano}&custos=${custos * 100}&b2b=${b2b * 100}&filtro=decidir`}
+              className="ml-auto inline-flex h-10 items-center rounded-lg bg-violet-700 px-4 text-sm font-semibold text-white hover:bg-violet-800"
+            >
+              Ver só esses clientes
+            </Link>
+          )}
+          <p className="w-full text-xs text-violet-900/70">
+            Depois da reunião, mude o status para &quot;sem mudança&quot; ou &quot;com mudança&quot; — aí ele sai daqui.
+          </p>
+        </div>
+      )}
 
       {comAcao.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl border-2 border-orange-600 bg-orange-100 px-5 py-4">
@@ -355,6 +417,9 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                 <option value="todas">Todos os clientes</option>
                 <option value="troca">Só com troca recomendada</option>
                 <option value="sem-receita">Só sem receita no sistema</option>
+                <option value="decidir">Só a decidir em reunião (roxo)</option>
+                <option value="decidir-marcar">↳ Decidir — reunião a marcar</option>
+                <option value="decidir-agendada">↳ Decidir — reunião agendada</option>
                 <option value="acoes">Só com ação pendente (laranja)</option>
                 <option value="acao-troca">↳ Cliente informado — fazer a troca</option>
                 <option value="acao-marcar">↳ Reunião a marcar</option>
@@ -413,6 +478,8 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
             <span className="text-success">{linhas.filter((l) => l.status === "SEM_MUDANCA").length} sem mudança</span>
             {" · "}
             <span className="text-warning">{linhas.filter((l) => l.status === "COM_MUDANCA").length} com mudança</span>
+            {" · "}
+            <span className="font-semibold text-violet-700">{aDecidir.length} a decidir em reunião</span>
             {" · "}
             <span className="text-foreground/50">{linhas.filter((l) => l.status === "PENDENTE").length} a analisar</span>
           </div>
@@ -479,6 +546,8 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                   // falta fazer a troca): laranja forte, barra grossa — tem prazo.
                   precisaAcao(l.status, l.reuniao) &&
                     "bg-orange-100 shadow-[inset_8px_0_0_var(--color-orange-600)]",
+                  // Reunião para decidir se muda: roxo, barra grossa.
+                  l.status === "DECIDIR_REUNIAO" && "bg-violet-50 shadow-[inset_8px_0_0_var(--color-violet-700)]",
                   // Mudança já feita com o cliente: sai do amarelo (nada pendente).
                   l.status === "COM_MUDANCA" &&
                     l.reuniao === "RESOLVIDO" &&
@@ -497,7 +566,12 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                         {l.reuniao === "INFORMADO" ? "FAZER A TROCA" : l.reuniao === "AGENDADA" ? "REUNIÃO AGENDADA" : "MARCAR REUNIÃO"}
                       </span>
                     )}
-                    {l.status !== "PENDENTE" && !l.enviadoEm && (
+                    {l.status === "DECIDIR_REUNIAO" && (
+                      <span className="mr-2 inline-flex rounded bg-violet-700 px-1.5 py-0.5 align-middle text-[11px] font-bold tracking-wide text-white">
+                        {l.reuniao === "AGENDADA" ? "DECIDIR: REUNIÃO AGENDADA" : "DECIDIR: MARCAR REUNIÃO"}
+                      </span>
+                    )}
+                    {analiseConcluida(l.status) && !l.enviadoEm && (
                       <span className="mr-2 inline-flex rounded bg-sky-600 px-1.5 py-0.5 align-middle text-[11px] font-bold tracking-wide text-white">
                         ENVIAR AO CLIENTE
                       </span>
@@ -557,7 +631,28 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                   <ValorCenario c={l.atualNoAno} base={l.atualHoje} />
                 </td>
                 <td className="px-4 py-3">
-                  {l.status === "COM_MUDANCA" ? (
+                  {l.status === "DECIDIR_REUNIAO" ? (
+                    <div>
+                      <span className="inline-flex rounded-full border border-violet-500 bg-violet-100 px-2.5 py-0.5 text-xs font-semibold text-violet-900">
+                        A decidir com o cliente
+                      </span>
+                      <div className="mt-1 text-xs font-bold text-violet-700">
+                        {l.reuniao === "AGENDADA" ? "Reunião agendada" : "Reunião a marcar"}
+                      </div>
+                      {(l.melhor || l.melhorPf) && (
+                        <div className="mt-1 text-xs text-foreground/50">
+                          simulação:{" "}
+                          {l.melhorPf
+                            ? l.melhorPf === "PF"
+                              ? "continuar PF"
+                              : `abrir PJ → ${NOME_REGIME[l.melhorPf]}`
+                            : l.recomendarTroca && l.melhor
+                              ? `trocar → ${NOME_REGIME[l.melhor.regime]}`
+                              : "manter"}
+                        </div>
+                      )}
+                    </div>
+                  ) : l.status === "COM_MUDANCA" ? (
                     <div>
                       <span className="inline-flex rounded-full border border-yellow-500 bg-yellow-200 px-2.5 py-0.5 text-xs font-semibold text-yellow-900">
                         {l.mudancaPara
@@ -655,7 +750,7 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                           : null
                     }
                   />
-                  {l.status !== "PENDENTE" && (
+                  {analiseConcluida(l.status) && (
                     <div className="mt-1.5">
                       <EnviadoClienteBotao companyId={l.b.id} enviadoEm={l.enviadoEm} />
                     </div>

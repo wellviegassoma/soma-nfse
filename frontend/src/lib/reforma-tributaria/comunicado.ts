@@ -4,7 +4,7 @@
 // mudança / com mudança + destino), nunca só do cálculo automático.
 
 import { NOME_REGIME, regimeAtualSimulado, simularTodos, type RegimeSimulado } from "@/lib/reforma-tributaria/motor";
-import { entradaPessoaFisica } from "@/lib/reforma-tributaria/analise";
+import { analiseConcluida, entradaPessoaFisica } from "@/lib/reforma-tributaria/analise";
 import { simularPessoaFisica } from "@/lib/reforma-tributaria/pessoa-fisica";
 import type { BaseEmpresaReforma } from "@/lib/reforma-tributaria/dados";
 import { ALIQUOTAS_REFERENCIA, type AnoSimulacao } from "@/lib/reforma-tributaria/parametros";
@@ -44,7 +44,7 @@ const NOME_PF = "Continuar como pessoa física";
 /** Null quando a análise ainda não foi salva (não há o que comunicar). */
 export function montarComunicado(b: BaseEmpresaReforma): Comunicado | null {
   const a = b.analise;
-  if (!a || a.status === "PENDENTE") return null;
+  if (!a || !analiseConcluida(a.status)) return null;
   const ano = ANO_COMUNICADO;
   const base = {
     nome: b.nome,

@@ -17,8 +17,9 @@ import { ComunicarCliente } from "./ComunicarCliente";
 import {
   ROTULO_REUNIAO,
   ROTULO_STATUS,
-  STATUS_REUNIAO,
   opcoesMudanca,
+  opcoesReuniao,
+  temReuniao,
   type StatusReuniao,
   type AnaliseReforma,
   type StatusAnalise,
@@ -80,7 +81,7 @@ export function PainelAnalise({
         ...montarDados(),
         mudancaPara: status === "COM_MUDANCA" ? mudancaPara : null,
         anoReferencia: ano,
-        reuniao: status === "COM_MUDANCA" ? reuniao : null,
+        reuniao: temReuniao(status) ? (opcoesReuniao(status).includes(reuniao) ? reuniao : "A_MARCAR") : null,
         reuniaoData: null,
       });
       setMsg(r ?? null);
@@ -94,6 +95,7 @@ export function PainelAnalise({
         "p-6",
         status === "SEM_MUDANCA" && "border-success/40 bg-success-soft",
         status === "COM_MUDANCA" && "border-yellow-400 bg-yellow-100",
+        status === "DECIDIR_REUNIAO" && "border-violet-400 bg-violet-50",
       )}
     >
       <h2 className="text-sm font-semibold text-foreground">Minha análise</h2>
@@ -148,18 +150,22 @@ export function PainelAnalise({
               </Select>
             </Field>
           )}
-          {status === "COM_MUDANCA" && (
+          {temReuniao(status) && (
             <Field
-              label="Reunião com o cliente"
+              label={status === "DECIDIR_REUNIAO" ? "Reunião para decidir com o cliente" : "Reunião com o cliente"}
               htmlFor="reuniao"
-              hint="Decidido aqui ≠ comunicado ao cliente ≠ mudança feita"
+              hint={
+                status === "DECIDIR_REUNIAO"
+                  ? "Depois da reunião, mude o status para sem mudança ou com mudança"
+                  : "Decidido aqui ≠ comunicado ao cliente ≠ mudança feita"
+              }
             >
               <Select
                 id="reuniao"
-                value={reuniao}
+                value={opcoesReuniao(status).includes(reuniao) ? reuniao : "A_MARCAR"}
                 onChange={(ev) => setReuniao(ev.target.value as StatusReuniao)}
               >
-                {STATUS_REUNIAO.map((r) => (
+                {opcoesReuniao(status).map((r) => (
                   <option key={r} value={r}>
                     {ROTULO_REUNIAO[r]}
                   </option>

@@ -16,13 +16,26 @@ export function opcoesMudanca(regimeAtual: RegimeSimulado | null): RegimeSimulad
   return REGIMES_SIMULADOS.filter((r) => r !== regimeAtual);
 }
 
-export type StatusAnalise = "PENDENTE" | "SEM_MUDANCA" | "COM_MUDANCA";
+// DECIDIR_REUNIAO: ainda não se sabe se muda — precisa de reunião com o
+// cliente para decidir (depois vira SEM_MUDANCA ou COM_MUDANCA).
+export type StatusAnalise = "PENDENTE" | "DECIDIR_REUNIAO" | "SEM_MUDANCA" | "COM_MUDANCA";
 
 export const ROTULO_STATUS: Record<StatusAnalise, string> = {
   PENDENTE: "Não analisado",
+  DECIDIR_REUNIAO: "A decidir em reunião com o cliente",
   SEM_MUDANCA: "Analisado — sem mudança",
   COM_MUDANCA: "Analisado — com mudança (reunião)",
 };
+
+// Status que têm andamento de reunião com o cliente.
+export function temReuniao(status: StatusAnalise): boolean {
+  return status === "COM_MUDANCA" || status === "DECIDIR_REUNIAO";
+}
+
+// Análise concluída (decidido se muda ou não) — só então há o que enviar ao cliente.
+export function analiseConcluida(status: StatusAnalise): boolean {
+  return status === "SEM_MUDANCA" || status === "COM_MUDANCA";
+}
 
 export type LivroCaixa = {
   tem: boolean;
@@ -59,6 +72,12 @@ export const ROTULO_REUNIAO: Record<StatusReuniao, string> = {
 };
 
 export const STATUS_REUNIAO: StatusReuniao[] = ["A_MARCAR", "AGENDADA", "INFORMADO", "RESOLVIDO"];
+
+// Reunião para decidir: só marcar / agendada. Feita a reunião, o contador
+// muda o status para "sem mudança" ou "com mudança".
+export function opcoesReuniao(status: StatusAnalise): StatusReuniao[] {
+  return status === "DECIDIR_REUNIAO" ? ["A_MARCAR", "AGENDADA"] : STATUS_REUNIAO;
+}
 
 // Precisa de ação do escritório: a mudança já foi decidida e ainda não foi
 // feita — reunião a marcar, reunião agendada (tem que acontecer) ou cliente

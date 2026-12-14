@@ -8,8 +8,9 @@ import { NOME_REGIME, type RegimeSimulado } from "@/lib/reforma-tributaria/motor
 import {
   ROTULO_REUNIAO,
   ROTULO_STATUS,
-  STATUS_REUNIAO,
   opcoesMudanca,
+  opcoesReuniao,
+  temReuniao,
   type StatusAnalise,
   type StatusReuniao,
 } from "@/lib/reforma-tributaria/analise";
@@ -24,6 +25,12 @@ export const COR_REUNIAO: Record<StatusReuniao, string> = {
   AGENDADA: "border-orange-600 bg-orange-50 text-orange-800 focus:ring-orange-400/40",
   INFORMADO: "border-orange-600 bg-orange-600 text-white focus:ring-orange-400/40",
   RESOLVIDO: "border-success/50 bg-surface text-success focus:ring-success/20",
+};
+
+// Reunião para DECIDIR se muda: roxo (grupo do topo da carteira).
+export const COR_REUNIAO_DECIDIR: Record<"A_MARCAR" | "AGENDADA", string> = {
+  A_MARCAR: "border-violet-700 bg-violet-700 text-white focus:ring-violet-400/40",
+  AGENDADA: "border-violet-700 bg-violet-50 text-violet-900 focus:ring-violet-400/40",
 };
 
 // Seletores da coluna "Análise" da carteira: status, para qual regime e — com
@@ -96,6 +103,7 @@ export function StatusAnaliseSelect({
           "h-9 w-full rounded-lg border bg-surface px-2 text-xs font-medium outline-none focus:ring-2 focus:ring-brand/20",
           valor === "SEM_MUDANCA" && "border-success/50 text-success",
           valor === "COM_MUDANCA" && "border-yellow-500 text-yellow-800",
+          valor === "DECIDIR_REUNIAO" && "border-violet-600 font-semibold text-violet-800",
           valor === "PENDENTE" && "border-border text-foreground/70",
         )}
       >
@@ -125,7 +133,7 @@ export function StatusAnaliseSelect({
           ))}
         </select>
       )}
-      {valor === "COM_MUDANCA" && (
+      {temReuniao(valor) && (
         <>
           <select
             aria-label="Reunião com o cliente"
@@ -135,10 +143,12 @@ export function StatusAnaliseSelect({
             className={cn(
               // Sem bg-surface aqui: ele ganhava do laranja e o texto branco sumia.
               "h-9 w-full rounded-lg border px-2 text-xs font-semibold outline-none focus:ring-2",
-              COR_REUNIAO[reuniaoAtual ?? "A_MARCAR"],
+              valor === "DECIDIR_REUNIAO"
+                ? COR_REUNIAO_DECIDIR[reuniaoAtual === "AGENDADA" ? "AGENDADA" : "A_MARCAR"]
+                : COR_REUNIAO[reuniaoAtual ?? "A_MARCAR"],
             )}
           >
-            {STATUS_REUNIAO.map((r) => (
+            {opcoesReuniao(valor).map((r) => (
               <option className={OPCAO} key={r} value={r}>
                 {ROTULO_REUNIAO[r]}
               </option>

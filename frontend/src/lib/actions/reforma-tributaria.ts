@@ -12,7 +12,7 @@ const CAMINHO = "/admin/reforma-tributaria";
 
 export type ReformaAcaoState = { error?: string; ok?: string } | undefined;
 
-const status = z.enum(["PENDENTE", "SEM_MUDANCA", "COM_MUDANCA"]);
+const status = z.enum(["PENDENTE", "DECIDIR_REUNIAO", "SEM_MUDANCA", "COM_MUDANCA"]);
 const regime = z.enum(["SIMPLES", "SIMPLES_HIBRIDO", "LUCRO_PRESUMIDO"]);
 const dinheiro = z.number().finite().min(0).max(1e10);
 const fracao = z.number().finite().min(0).max(1);
@@ -71,7 +71,9 @@ const analiseSchema = z.object({
 export type SalvarAnaliseInput = z.infer<typeof analiseSchema>;
 
 const msgErroTabela = (e: { message?: string; code?: string }) =>
-  e.code === "42703" || /reuniao_/.test(e.message ?? "")
+  e.code === "23514" || /status_check/.test(e.message ?? "")
+    ? "O status 'a decidir em reunião' ainda não existe no banco — aplique a migration fase_df_reforma_decidir_reuniao."
+    : e.code === "42703" || /reuniao_/.test(e.message ?? "")
     ? "As colunas da reunião ainda não existem no banco — aplique a migration fase_cs_reforma_reuniao."
     : e.code === "42P01" || /reforma_analises/.test(e.message ?? "")
       ? "A tabela de análises ainda não existe no banco — aplique a migration fase_bt_reforma_analises."
@@ -84,14 +86,17 @@ const msgErroTabela = (e: { message?: string; code?: string }) =>
  */
 function camposReuniao(
   status: string,
-  novo: string | null | undefined,
+  novoInformado: string | null | undefined,
   data: string | null | undefined,
   userId: string,
 ): Record<string, unknown> {
-  if (status !== "COM_MUDANCA") {
+  let novo = novoInformado;
+  if (status !== "COM_MUDANCA" && status !== "DECIDIR_REUNIAO") {
     return { reuniao_status: null, reuniao_data: null };
   }
   if (novo === undefined) return {};
+  // Reunião para decidir só vai até "agendada".
+  if (status === "DECIDIR_REUNIAO" && novo !== null && novo !== "A_MARCAR" && novo !== "AGENDADA") novo = null;
   return {
     reuniao_status: novo,
     reuniao_data: data ?? null,
@@ -222,14 +227,21 @@ export async function marcarReuniaoReforma(
   if (!p.success) return { error: "Status da reunião inválido." };
 
   const supabase = await createClient();
-  const { data: linhas, error } = await supabase
+  const { data: atual } = await supabase
     .from("reforma_analises")
-    .update(camposReuniao("COM_MUDANCA", p.data.reuniao, p.data.data, user.id))
+    .select("status")
     .eq("company_id", p.data.companyId)
-    .eq("status", "COM_MUDANCA")
-    .select("company_id");
+    .maybeSingle();
+  const st = atual?.status as string | undefined;
+  if (st !== "COM_MUDANCA" && st !== "DECIDIR_REUNIAO") {
+    return { error: "Marque a análise como 'com mudança' ou 'a decidir em reunião' antes de registrar a reunião." };
+  }
+  const { error } = await supabase
+    .from("reforma_analises")
+    .update(camposReuniao(st, p.data.reuniao, p.data.data, user.id))
+    .eq("company_id", p.data.companyId)
+    .eq("status", st);
   if (error) return { error: msgErroTabela(error) };
-  if (!linhas?.length) return { error: "Marque a análise como 'com mudança' antes de registrar a reunião." };
 
   await logAudit({
     companyId: p.data.companyId,
@@ -262,7 +274,7 @@ export async function marcarComunicadoEnviado(companyId: string, enviado: boolea
         : { comunicado_enviado_em: null, comunicado_enviado_por: null },
     )
     .eq("company_id", p.data)
-    .neq("status", "PENDENTE")
+    .in("status", ["SEM_MUDANCA", "COM_MUDANCA"])
     .select("company_id");
   if (error) {
     return {
@@ -272,7 +284,7 @@ export async function marcarComunicadoEnviado(companyId: string, enviado: boolea
           : `Não foi possível salvar: ${error.message}`,
     };
   }
-  if (!linhas?.length) return { error: "Salve a análise antes de marcar como enviada." };
+  if (!linhas?.length) return { error: "Conclua a análise (com ou sem mudança) antes de marcar como enviada." };
 
   await logAudit({
     companyId: p.data,
