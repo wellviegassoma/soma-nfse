@@ -217,3 +217,21 @@ class DiagnosticoPetropolisRequest(BaseModel):
     senha_md5: Optional[str] = None
     pagina: str = "iss-levantamento_debitos.php"
     params: Optional[dict[str, str]] = None
+
+
+class NFeDistribuicaoRequest(BaseModel):
+    """Distribuição DF-e da NF-e (compras): a partir do último NSU lido."""
+
+    certificado: CertificadoIn
+    cnpj: str
+    uf: str = "RJ"
+    ult_nsu: int = 0
+    max_chamadas: int = 20
+
+
+class NFeCienciaRequest(BaseModel):
+    """Ciência da Operação (210210) para uma lista de chaves de NF-e."""
+
+    certificado: CertificadoIn
+    cnpj: str
+    chaves: list[str]

@@ -10,6 +10,10 @@ import { BuscarAgoraButton } from "./BuscarAgoraButton";
 import { BuscarHistoricoButton } from "./BuscarHistoricoButton";
 import { EquiparacaoHospitalarToggle } from "./EquiparacaoHospitalarToggle";
 import { buscarTudoPaginado } from "@/lib/supabase/paginacao";
+import { carregarComprasDoMes, totaisCompras } from "@/lib/nfe-compras/dados";
+import { ListaComprasNFe } from "@/components/nfe-compras/ListaComprasNFe";
+import { BuscarComprasButton } from "@/components/nfe-compras/BuscarComprasButton";
+import { temPermissao } from "@/lib/auth";
 
 export const metadata = { title: "Fechamento — Painel SOMA" };
 export const maxDuration = 300;
@@ -98,6 +102,18 @@ export default async function AdminFechamentoPage(
   ]);
 
   const linhas = (notas ?? []) as NotaRow[];
+
+  // Compras de mercadoria (NF-e): tabelas próprias, nunca somadas às NFS-e.
+  const [compras, { data: syncNFe }, podeEditarCompras] = await Promise.all([
+    carregarComprasDoMes(supabase, competencia, companyId).catch(() => []),
+    supabase
+      .from("nfe_sync_empresas")
+      .select("ultima_consulta_em, ultimo_status, ultima_mensagem")
+      .eq("company_id", companyId)
+      .maybeSingle(),
+    temPermissao("fechamento.executar"),
+  ]);
+  const totCompras = totaisCompras(compras);
 
   // Tomador/prestador pessoa física: a sincronização só grava CNPJ, o CPF
   // fica só no XML — lê dele pras notas sem documento.
@@ -265,7 +281,7 @@ export default async function AdminFechamentoPage(
 
       <Card className="overflow-hidden">
         <div className="border-b border-border px-5 py-3 text-sm font-semibold text-foreground/70">
-          Notas de saída — {formatCompetencia(competencia)}
+          Notas de saída · serviços prestados (NFS-e) — {formatCompetencia(competencia)}
         </div>
         {saidaAtivas.length === 0 ? (
           <div className="p-6 text-center text-sm text-foreground/50">Nenhuma nota ativa.</div>
@@ -309,7 +325,7 @@ export default async function AdminFechamentoPage(
 
       <Card className="overflow-hidden">
         <div className="border-b border-border px-5 py-3 text-sm font-semibold text-foreground/70">
-          Notas de entrada — {formatCompetencia(competencia)}
+          Notas de entrada · serviços tomados (NFS-e) — {formatCompetencia(competencia)}
         </div>
         {entradaAtivas.length === 0 ? (
           <div className="p-6 text-center text-sm text-foreground/50">Nenhuma nota ativa.</div>
@@ -338,6 +354,49 @@ export default async function AdminFechamentoPage(
           </div>
         )}
       </Card>
+
+      <section id="compras-nfe" className="overflow-hidden rounded-xl border-2 border-violet-300 bg-surface dark:border-violet-400/40">
+        <div className="flex flex-wrap items-start justify-between gap-4 bg-violet-50 px-5 py-4 dark:bg-violet-500/10">
+          <div>
+            <h2 className="text-sm font-semibold text-violet-900 dark:text-violet-100">
+              Compras de mercadoria (NF-e) — {formatCompetencia(competencia)}
+            </h2>
+            <p className="mt-0.5 text-xs text-violet-900/70 dark:text-violet-100/70">
+              Notas de produto emitidas para a empresa, direto da SEFAZ. Não entram no faturamento nem nas notas de serviço.
+              {syncNFe?.ultima_consulta_em
+                ? ` Última busca: ${formatarDataHora(syncNFe.ultima_consulta_em)}${syncNFe.ultimo_status && syncNFe.ultimo_status !== "OK" ? ` (${syncNFe.ultima_mensagem ?? syncNFe.ultimo_status})` : ""}.`
+                : " Ainda não buscada."}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-xs">
+              <span>
+                <strong>{totCompras.quantidade}</strong> compra(s) · {formatMoney(totCompras.total)}
+              </span>
+              <span className="font-semibold text-violet-800 dark:text-violet-200">
+                Imobilizado: {totCompras.imobilizado.quantidade} · {formatMoney(totCompras.imobilizado.total)}
+              </span>
+              {totCompras.verificar.quantidade > 0 && (
+                <span className="font-semibold text-amber-700 dark:text-amber-300">
+                  Verificar: {totCompras.verificar.quantidade} · {formatMoney(totCompras.verificar.total)}
+                </span>
+              )}
+              {totCompras.aguardandoXml > 0 && (
+                <span className="text-foreground/60">{totCompras.aguardandoXml} aguardando XML completo</span>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-col items-end gap-2">
+            {podeEditarCompras && <BuscarComprasButton companyId={companyId} />}
+            <a href="/admin/fechamento/nfe-compras?aba=buscas" className="text-xs text-brand hover:underline">
+              Situação das buscas
+            </a>
+          </div>
+        </div>
+        {compras.length === 0 ? (
+          <div className="p-6 text-center text-sm text-foreground/50">Nenhuma compra NF-e nesta competência.</div>
+        ) : (
+          <ListaComprasNFe notas={compras} podeEditar={podeEditarCompras} />
+        )}
+      </section>
     </div>
   );
 }

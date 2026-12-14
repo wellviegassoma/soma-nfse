@@ -32,6 +32,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import JSONResponse, Response
 
 import danfse
+import nfe_distribuicao as nfe_distribuicao_mod
 import emissor
 import relatorio
 from auth import exigir_token_interno
@@ -50,6 +51,8 @@ from schemas import (
     EmitirNotaRequest,
     EmitirNotaResponse,
     GuiaIssPetropolisRequest,
+    NFeCienciaRequest,
+    NFeDistribuicaoRequest,
     DiagnosticoPetropolisRequest,
     NotaEncontradaOut,
     ParametrosServicoRequest,
@@ -364,3 +367,35 @@ def consolidar_e_emitir_guia_petropolis(req: GuiaIssPetropolisRequest):
         raise HTTPException(status_code=422, detail=str(e))
 
     return _resposta_guia_pdf(pdf_bytes, resumo)
+
+
+# ---------------------------------------------------------------------------
+# NF-e de compra (modelo 55) — Distribuição DF-e + Ciência da Operação
+# ---------------------------------------------------------------------------
+
+
+@app.post("/nfe/distribuicao", dependencies=[Depends(exigir_token_interno)])
+def nfe_distribuicao(req: NFeDistribuicaoRequest):
+    pfx_bytes = base64.b64decode(req.certificado.pfx_base64)
+    try:
+        with certificado_temporario(pfx_bytes) as caminho_pfx:
+            r = nfe_distribuicao_mod.distribuir(
+                caminho_pfx, req.certificado.senha, req.cnpj, req.uf, req.ult_nsu, req.max_chamadas,
+            )
+    except Exception as e:
+        raise HTTPException(status_code=422, detail=f"{type(e).__name__}: {e}")
+    return vars(r)
+
+
+@app.post("/nfe/ciencia", dependencies=[Depends(exigir_token_interno)])
+def nfe_ciencia(req: NFeCienciaRequest):
+    chaves = [c for c in (req.chaves or []) if len(c) == 44 and c.isdigit()]
+    if not chaves:
+        return {"resultados": []}
+    pfx_bytes = base64.b64decode(req.certificado.pfx_base64)
+    try:
+        with certificado_temporario(pfx_bytes) as caminho_pfx:
+            resultados = nfe_distribuicao_mod.dar_ciencia(caminho_pfx, req.certificado.senha, req.cnpj, chaves)
+    except Exception as e:
+        raise HTTPException(status_code=422, detail=f"{type(e).__name__}: {e}")
+    return {"resultados": resultados}

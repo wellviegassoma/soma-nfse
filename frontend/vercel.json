@@ -10,6 +10,10 @@
       "schedule": "* * * * *"
     },
     {
+      "path": "/api/cron/nfe-compras",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/cron/financeiro-recorrencias",
       "schedule": "0 5 * * *"
     },

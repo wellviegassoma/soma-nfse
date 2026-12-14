@@ -55,6 +55,15 @@ const GRUPOS_CENTRAIS: {
       { nome: "Importar folha", detalhe: "Folha do mês para o Fator R e encargos", href: "/admin/fechamento/folha", semCompetencia: true },
     ],
   },
+  {
+    titulo: "Compras de mercadoria",
+    descricao: "NF-e recebidas pelos clientes, direto da SEFAZ",
+    cor: "bg-violet-500",
+    centrais: [
+      { nome: "Compras NF-e", detalhe: "Imobilizado, consumo e o que verificar", href: "/admin/fechamento/nfe-compras" },
+      { nome: "Buscas na SEFAZ", detalhe: "Situação da busca de cada empresa", href: "/admin/fechamento/nfe-compras?aba=buscas", semCompetencia: true },
+    ],
+  },
 ];
 
 const STATUS_LABEL: Record<string, { label: string; className: string }> = {
