@@ -14,12 +14,16 @@ import {
   type StatusReuniao,
 } from "@/lib/reforma-tributaria/analise";
 
+// As opções da lista herdam a cor do texto do seletor: com o seletor laranja
+// (texto branco), a lista aberta ficava branco no branco. Cor própria nelas.
+const OPCAO = "bg-surface font-normal text-foreground";
+
 // Tudo antes de "Resolvido" depende de ação do escritório: laranja.
 export const COR_REUNIAO: Record<StatusReuniao, string> = {
   A_MARCAR: "border-orange-600 bg-orange-600 text-white focus:ring-orange-400/40",
   AGENDADA: "border-orange-600 bg-orange-50 text-orange-800 focus:ring-orange-400/40",
   INFORMADO: "border-orange-600 bg-orange-600 text-white focus:ring-orange-400/40",
-  RESOLVIDO: "border-success/50 text-success focus:ring-success/20",
+  RESOLVIDO: "border-success/50 bg-surface text-success focus:ring-success/20",
 };
 
 // Seletores da coluna "Análise" da carteira: status, para qual regime e — com
@@ -96,7 +100,7 @@ export function StatusAnaliseSelect({
         )}
       >
         {(Object.keys(ROTULO_STATUS) as StatusAnalise[]).map((s) => (
-          <option key={s} value={s}>
+          <option className={OPCAO} key={s} value={s}>
             {ROTULO_STATUS[s]}
           </option>
         ))}
@@ -113,9 +117,9 @@ export function StatusAnaliseSelect({
           }}
           className="h-9 w-full rounded-lg border border-yellow-500 bg-surface px-2 text-xs font-semibold text-yellow-900 outline-none focus:ring-2 focus:ring-yellow-400/40"
         >
-          <option value="">Mudar para: a definir</option>
+          <option className={OPCAO} value="">Mudar para: a definir</option>
           {opcoesMudanca(regimeAtual).map((r) => (
-            <option key={r} value={r}>
+            <option className={OPCAO} key={r} value={r}>
               Mudar para: {NOME_REGIME[r]}
             </option>
           ))}
@@ -129,12 +133,13 @@ export function StatusAnaliseSelect({
             disabled={pendente}
             onChange={(ev) => gravarReuniao(ev.target.value as StatusReuniao)}
             className={cn(
-              "h-9 w-full rounded-lg border bg-surface px-2 text-xs font-semibold outline-none focus:ring-2",
+              // Sem bg-surface aqui: ele ganhava do laranja e o texto branco sumia.
+              "h-9 w-full rounded-lg border px-2 text-xs font-semibold outline-none focus:ring-2",
               COR_REUNIAO[reuniaoAtual ?? "A_MARCAR"],
             )}
           >
             {STATUS_REUNIAO.map((r) => (
-              <option key={r} value={r}>
+              <option className={OPCAO} key={r} value={r}>
                 {ROTULO_REUNIAO[r]}
               </option>
             ))}
