@@ -135,6 +135,34 @@ export function incluirReceitaCaixa(
   return copia as Record<string, unknown>;
 }
 
+// A Serpro exige TODOS os estabelecimentos ativos do CNPJ-base, mesmo sem
+// receita (MSG_ISN_018 "Um ou mais nis existentes no Cadastro CNPJ não foram
+// enviados no campo Estabelecimento: 52638883000244", FVS 185, 12/2026). As
+// filiais cadastradas aqui já vão na montagem; esta é a rede para filial que
+// não está no sistema: reenvia com os CNPJs apontados, sem atividade (receita
+// zero). Só aceita CNPJ da mesma raiz e que ainda não foi.
+export function incluirEstabelecimentosPedidos(
+  dados: Record<string, unknown>,
+  mensagemSerpro: string,
+): Record<string, unknown> | null {
+  if (!/MSG_ISN_018|n[aã]o foram enviados no campo Estabelecimento/i.test(mensagemSerpro)) return null;
+  const trecho = mensagemSerpro.split(/campo Estabelecimento:?/i)[1] ?? "";
+  const pedidos = Array.from(new Set(Array.from(trecho.matchAll(/\d{14}/g)).map((m) => m[0])));
+  if (pedidos.length === 0) return null;
+  const copia = structuredClone(dados) as { cnpjCompleto?: string; declaracao?: { estabelecimentos?: { cnpjCompleto: string }[] } };
+  const decl = copia.declaracao;
+  const raiz = String(copia.cnpjCompleto ?? "").slice(0, 8);
+  if (!decl || !raiz) return null;
+  const lista = [...(decl.estabelecimentos ?? [])];
+  for (const cnpj of pedidos) {
+    if (cnpj.slice(0, 8) !== raiz) return null;
+    if (lista.some((e) => e.cnpjCompleto === cnpj)) return null; // já foi e mesmo assim recusou
+    lista.push({ cnpjCompleto: cnpj });
+  }
+  decl.estabelecimentos = lista;
+  return copia as Record<string, unknown>;
+}
+
 export type DeclaracaoPgdasResultado =
   | { dados: null; bloqueios: string[] }
   | { dados: Record<string, unknown>; bloqueios: [] };
@@ -167,13 +195,26 @@ export function montarDeclaracaoPgdasD(params: {
   // desde a abertura (a Serpro recusa "receita bruta de um período
   // desnecessário" pra mês anterior à abertura).
   dataAbertura?: string | null;
+  // Filiais (mesma raiz de CNPJ, cadastradas como empresas à parte). O
+  // PGDAS-D é um só por raiz e lista TODOS os estabelecimentos — filial sem
+  // nota no mês vai sem atividades (MSG_ISN_018). `notas` são só as da
+  // matriz; `receitaPorMes` e `folhaPorMes` já devem vir somados da empresa
+  // toda (somarDadosFiliais).
+  filiais?: { cnpj: string; notas: NotaPorAtividade[] }[];
 }): DeclaracaoPgdasResultado {
-  const { cnpj, competencia, indicadorTransmissao, tipoDeclaracao, notas, receitaPorMes, folhaPorMes } = params;
+  const { cnpj, competencia, indicadorTransmissao, tipoDeclaracao, receitaPorMes, folhaPorMes } = params;
   const inicioAtividade = params.dataAbertura ? params.dataAbertura.slice(0, 7) : null;
   const cnpjLimpo = cnpj.replace(/\D/g, "");
   const [ano, mes] = competencia.split("-").map(Number);
   const pa = ano * 100 + mes;
 
+  const estabelecimentosEntrada = [
+    { cnpj: cnpjLimpo, notas: params.notas },
+    ...(params.filiais ?? [])
+      .map((f) => ({ cnpj: f.cnpj.replace(/\D/g, ""), notas: f.notas }))
+      .filter((f) => f.cnpj.length === 14 && f.cnpj !== cnpjLimpo),
+  ];
+  const notas = estabelecimentosEntrada.flatMap((e) => e.notas);
   const notasDoMes = notas.filter((n) => !n.cancelada && n.competencia === competencia);
 
   const naoClassificadas = notasDoMes.filter((n) => !n.atividadeId);
@@ -187,23 +228,33 @@ export function montarDeclaracaoPgdasD(params: {
     };
   }
 
-  // Agrupa por idAtividade final (tratamento × retenção de ISS) — cada
-  // combinação vira uma entrada em `atividades[]`; sem segregação por
-  // município (ver limitação em pgdas-declaracao.ts topo do arquivo).
-  const valorPorIdAtividade = new Map<number, number>();
+  // Agrupa, em cada estabelecimento, por idAtividade final (tratamento ×
+  // retenção de ISS) — cada combinação vira uma entrada em `atividades[]`;
+  // sem segregação por município (ver limitação no topo do arquivo).
   let temAtividadeFatorR = false;
-  for (const nota of notasDoMes) {
-    const atividade = buscarAtividade(nota.atividadeId!);
-    if (!atividade) continue; // já filtrado acima, guarda de tipo
-    if (atividade.tratamento === "FATOR_R" && nota.valor > 0) temAtividadeFatorR = true;
-    const idAtividade = resolverIdAtividade(atividade.tratamento, nota.tipoRetencaoIssqn, nota.exportacao);
-    valorPorIdAtividade.set(idAtividade, (valorPorIdAtividade.get(idAtividade) ?? 0) + nota.valor);
-  }
+  const valoresPorEstabelecimento = estabelecimentosEntrada.map((est) => {
+    const valorPorIdAtividade = new Map<number, number>();
+    for (const nota of est.notas) {
+      if (nota.cancelada || nota.competencia !== competencia) continue;
+      const atividade = buscarAtividade(nota.atividadeId!);
+      if (!atividade) continue; // já filtrado acima, guarda de tipo
+      if (atividade.tratamento === "FATOR_R" && nota.valor > 0) temAtividadeFatorR = true;
+      const idAtividade = resolverIdAtividade(atividade.tratamento, nota.tipoRetencaoIssqn, nota.exportacao);
+      valorPorIdAtividade.set(idAtividade, (valorPorIdAtividade.get(idAtividade) ?? 0) + nota.valor);
+    }
+    for (const [id, valor] of valorPorIdAtividade) valorPorIdAtividade.set(id, centavos(valor));
+    return { cnpj: est.cnpj, valorPorIdAtividade };
+  });
 
-  for (const [id, valor] of valorPorIdAtividade) valorPorIdAtividade.set(id, centavos(valor));
-  // Receita do PA = soma das atividades já arredondadas, pra bater centavo
-  // a centavo com `atividades[]` (MSG_ISN_021).
-  const receitaTotal = centavos(Array.from(valorPorIdAtividade.values()).reduce((acc, v) => acc + v, 0));
+  // Receita do PA = soma das atividades já arredondadas (de todos os
+  // estabelecimentos), pra bater centavo a centavo com `atividades[]`
+  // (MSG_ISN_021).
+  const receitaTotal = centavos(
+    valoresPorEstabelecimento.reduce(
+      (acc, e) => acc + Array.from(e.valorPorIdAtividade.values()).reduce((a, v) => a + v, 0),
+      0,
+    ),
+  );
   // Mercado externo = notas de exportação de serviço (tribISSQN 3).
   const receitaExterna = (m: string) =>
     centavos(notas.filter((n) => !n.cancelada && n.exportacao && n.competencia === m).reduce((acc, n) => acc + n.valor, 0));
@@ -267,13 +318,17 @@ export function montarDeclaracaoPgdasD(params: {
 
   // Sem receita no mês (sem movimento): a lista de atividades não vai — a
   // Serpro recusa atividade com valor zero (MSG_ISN_023, SOMA CAPITAL, 10/2026).
-  const atividades = Array.from(valorPorIdAtividade.entries())
-    .filter(([, valor]) => valor > 0)
-    .map(([idAtividade, valor]) => ({
-      idAtividade,
-      valorAtividade: valor,
-      receitasAtividade: [{ valor }],
-    }));
+  // Filial sem nota vai só com o CNPJ (MSG_ISN_018 exige todos).
+  const estabelecimentos = valoresPorEstabelecimento.map(({ cnpj: cnpjEst, valorPorIdAtividade }) => {
+    const atividades = Array.from(valorPorIdAtividade.entries())
+      .filter(([, valor]) => valor > 0)
+      .map(([idAtividade, valor]) => ({
+        idAtividade,
+        valorAtividade: valor,
+        receitasAtividade: [{ valor }],
+      }));
+    return { cnpjCompleto: cnpjEst, ...(atividades.length > 0 ? { atividades } : {}) };
+  });
 
   return {
     dados: {
@@ -287,12 +342,7 @@ export function montarDeclaracaoPgdasD(params: {
         receitaPaCompetenciaExterno: receitaExternaMes,
         receitasBrutasAnteriores,
         ...(folhasSalario.length > 0 ? { folhasSalario } : {}),
-        estabelecimentos: [
-          {
-            cnpjCompleto: cnpjLimpo,
-            ...(atividades.length > 0 ? { atividades } : {}),
-          },
-        ],
+        estabelecimentos,
       },
     },
     bloqueios: [],

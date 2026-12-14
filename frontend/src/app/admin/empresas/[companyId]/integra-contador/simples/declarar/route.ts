@@ -1,14 +1,10 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { requireSomaStaff, requireUser } from "@/lib/auth";
+import { receitaComManual } from "@/lib/faturamento";
+import { totalFolhaComEncargos } from "@/lib/folha";
 import {
-  buscarFaturamentoMensal,
-  buscarFaturamentoPorAtividade,
-  buscarReceitaManual,
-  receitaComManual,
-} from "@/lib/faturamento";
-import { buscarFolhaMensal, totalFolhaComEncargos } from "@/lib/folha";
-import {
+  incluirEstabelecimentosPedidos,
   incluirFolhaPedida,
   incluirReceitaCaixa,
   montarDeclaracaoPgdasD,
@@ -18,8 +14,10 @@ import {
   COLUNAS_EMPRESA_SIMPLES,
   buscarExtrasConferencia,
   calcularSimplesEmpresa,
+  carregarDadosSimplesLote,
   type EmpresaSimples,
 } from "@/lib/simples-linha";
+import { bloquearSeFilialFaturou, filiaisPorMatriz, somarDadosFiliais } from "@/lib/serena";
 
 const COMPETENCIA_REGEX = /^\d{4}-\d{2}$/;
 
@@ -60,6 +58,20 @@ export async function POST(
     );
   }
 
+  // PGDAS-D é um só por raiz de CNPJ e lista todos os estabelecimentos
+  // (MSG_ISN_018). Filiais cadastradas como empresa à parte (FVS 185/216)
+  // entram aqui: receita/folha somadas como na Serena, notas de cada uma no
+  // seu estabelecimento.
+  const filiais = (await filiaisPorMatriz(supabase, [company])).get(companyId) ?? [];
+  const dadosLote = await carregarDadosSimplesLote(supabase, [companyId, ...filiais.map((f) => f.id)]);
+  const dadosEmpresa = somarDadosFiliais(
+    dadosLote.get(companyId),
+    filiais.map((f) => dadosLote.get(f.id)),
+  );
+  if (!dadosEmpresa) {
+    return NextResponse.json({ error: "Não foi possível carregar os dados da empresa." }, { status: 500 });
+  }
+
   // Travas de transmissão (simulação continua livre). Checadas aqui no
   // servidor, não só na tela — vale tanto pro lote da Central Simples
   // quanto pro card individual da aba Impostos.
@@ -92,10 +104,18 @@ export async function POST(
     // 2. Conferência do fechamento (lib/simples-conferencia.ts): só
     //    transmite empresa OK ou em "Revisar" com aprovação válida.
     const extras = await buscarExtrasConferencia(supabase, competencia, [companyId]);
-    const calculo = await calcularSimplesEmpresa(supabase, company, competencia, {
-      prefeitura: extras.prefeitura.get(companyId) ?? null,
-      aprovacao: extras.aprovacoes.get(companyId) ?? null,
-    });
+    // Mesmos dados (matriz + filiais) e mesma trava da Serena.
+    const calculo = await calcularSimplesEmpresa(
+      supabase,
+      company,
+      competencia,
+      {
+        prefeitura: extras.prefeitura.get(companyId) ?? null,
+        aprovacao: extras.aprovacoes.get(companyId) ?? null,
+      },
+      dadosEmpresa,
+    );
+    bloquearSeFilialFaturou(calculo, filiais, dadosLote, competencia);
     if (!calculo.liberado) {
       const aprovacaoVencida =
         calculo.conferencia.status === "REVISAR" && extras.aprovacoes.has(companyId);
@@ -115,21 +135,16 @@ export async function POST(
     }
   }
 
-  const [notasPorAtividade, notasMensais, receitaManualPorMes, folhaMensal] = await Promise.all([
-    buscarFaturamentoPorAtividade(supabase, companyId),
-    buscarFaturamentoMensal(supabase, companyId),
-    buscarReceitaManual(supabase, companyId),
-    buscarFolhaMensal(supabase, companyId),
-  ]);
-  const { receitaPorMes } = receitaComManual(notasMensais, receitaManualPorMes);
-  const folhaPorMesMapa = new Map(folhaMensal.map((f) => [f.competencia, totalFolhaComEncargos(f)]));
+  const { receitaPorMes } = receitaComManual(dadosEmpresa.notasMensais, dadosEmpresa.receitaManualPorMes);
+  const folhaPorMesMapa = new Map(dadosEmpresa.folhaMensal.map((f) => [f.competencia, totalFolhaComEncargos(f)]));
 
   const resultado = montarDeclaracaoPgdasD({
     cnpj: company.cnpj,
     competencia,
     indicadorTransmissao,
     tipoDeclaracao,
-    notas: notasPorAtividade,
+    notas: dadosLote.get(companyId)?.notasPorAtividade ?? [],
+    filiais: filiais.map((f) => ({ cnpj: f.cnpj, notas: dadosLote.get(f.id)?.notasPorAtividade ?? [] })),
     receitaPorMes,
     folhaPorMes: (mes) => folhaPorMesMapa.get(mes),
     dataAbertura: company.data_abertura,
@@ -174,6 +189,7 @@ export async function POST(
     const corrigido =
       removerPeriodoDesnecessario(dadosEnviados, mensagem) ??
       incluirReceitaCaixa(dadosEnviados, mensagem) ??
+      incluirEstabelecimentosPedidos(dadosEnviados, mensagem) ??
       incluirFolhaPedida(dadosEnviados, mensagem, (mes) => folhaPorMesMapa.get(mes));
     if (!corrigido) break;
     dadosEnviados = corrigido;
