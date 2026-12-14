@@ -422,3 +422,87 @@ export async function conferirPrefeituraUmaAction(input: { companyId: string; co
   revalidatePath("/admin/newton");
   return ok ? { ok: true, mensagem: "Conferido com a prefeitura." } : { error: "A prefeitura não respondeu ou recusou o acesso — veja o erro na etapa; se não tiver jeito, use 'aceitar' no motivo." };
 }
+
+// ------------------------------------------------- PGDAS-D por fora
+
+/**
+ * PGDAS-D transmitido por fora do sistema (portal/PGDAS-D Web): a equipe
+ * marca à mão, com o nº da declaração se tiver. A empresa vai para
+ * "Concluídas" na competência (DAS, entrega e pagamento também por fora).
+ * `marcar: false` desfaz.
+ */
+export async function marcarPgdasPorForaAction(input: { companyId: string; competencia: string; marcar: boolean; numero?: string | null }): Promise<Resultado> {
+  await requireSomaStaff();
+  const user = await requireUser();
+  if (!COMPETENCIA.test(input.competencia)) return { error: "Competência inválida." };
+  const supabase = await createClient();
+  const numero = input.numero?.replace(/\D/g, "") || null;
+  const { error } = await supabase.from("serena_fechamentos").upsert(
+    {
+      company_id: input.companyId,
+      competencia: input.competencia,
+      pgdas_fora_em: input.marcar ? new Date().toISOString() : null,
+      pgdas_fora_por: input.marcar ? user.id : null,
+      pgdas_fora_numero: input.marcar ? numero : null,
+      pgdas_fora_origem: input.marcar ? "MANUAL" : null,
+      atualizado_em: new Date().toISOString(),
+    },
+    { onConflict: "company_id,competencia" },
+  );
+  if (error) return { error: error.message };
+  revalidar();
+  return { ok: true, mensagem: input.marcar ? "Marcada como transmitida por fora." : "Marcação de transmitida por fora desfeita." };
+}
+
+/**
+ * Confere na Receita se já existe PGDAS-D da competência
+ * (PGDASD.CONSULTIMADECREC14 — consulta COBRADA, cacheada no backend). Achou:
+ * marca como transmitida por fora com o nº da declaração.
+ */
+export async function conferirPgdasReceitaAction(input: { companyId: string; competencia: string }): Promise<Resultado> {
+  await requireSomaStaff();
+  const user = await requireUser();
+  if (!COMPETENCIA.test(input.competencia)) return { error: "Competência inválida." };
+  const supabase = await createClient();
+  const { data: empresa } = await supabase.from("companies").select("cnpj").eq("id", input.companyId).single();
+  const cnpj = String(empresa?.cnpj ?? "").replace(/\D/g, "");
+  if (cnpj.length !== 14) return { error: "Empresa sem CNPJ cadastrado." };
+  const pa = input.competencia.replace("-", "");
+  let corpo: { detail?: string; resposta?: { dados?: string } } | null = null;
+  try {
+    const r = await fetch(`${process.env.INTEGRA_CONTADOR_URL}/contribuintes/${cnpj}/simples/pgdas-d/recibo/${pa}`, {
+      headers: { "X-Internal-Token": process.env.INTEGRA_CONTADOR_INTERNAL_TOKEN ?? "" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(60_000),
+    });
+    corpo = await r.json().catch(() => null);
+    if (!r.ok) return { error: `Receita: ${corpo?.detail ?? `HTTP ${r.status}`}` };
+  } catch {
+    return { error: "Não foi possível falar com o Integra Contador agora. Tente de novo em instantes." };
+  }
+  let dados: unknown = null;
+  try {
+    dados = corpo?.resposta?.dados ? JSON.parse(corpo.resposta.dados) : null;
+  } catch {
+    dados = null;
+  }
+  const d = (Array.isArray(dados) ? dados[0] : dados) as { numeroDeclaracao?: string } | null;
+  if (!d?.numeroDeclaracao) {
+    return { error: `A Receita não tem PGDAS-D transmitido para ${rotuloCompetencia(input.competencia)}.` };
+  }
+  const { error } = await supabase.from("serena_fechamentos").upsert(
+    {
+      company_id: input.companyId,
+      competencia: input.competencia,
+      pgdas_fora_em: new Date().toISOString(),
+      pgdas_fora_por: user.id,
+      pgdas_fora_numero: String(d.numeroDeclaracao),
+      pgdas_fora_origem: "RECEITA",
+      atualizado_em: new Date().toISOString(),
+    },
+    { onConflict: "company_id,competencia" },
+  );
+  if (error) return { error: error.message };
+  revalidar();
+  return { ok: true, mensagem: `Confirmado na Receita: declaração ${d.numeroDeclaracao}. Empresa concluída.` };
+}

@@ -124,3 +124,7 @@ Ordem de construção:
   anexo sempre escala.
 - **Resolve sozinha o que é seguro**: antes de revisar, roda a conferência com a Prefeitura de
   Petrópolis de quem ainda não foi conferido. Não altera cadastro, não transmite, não manda mensagem.
+
+## 8. PGDAS-D transmitido por fora (14/12/2026)
+
+Na linha da empresa (enquanto o PGDAS-D não foi transmitido pelo sistema): **transmitida por fora** (marca à mão, nº da declaração opcional) e **conferir na Receita** (PGDASD.CONSULTIMADECREC14, consulta cobrada; achou → marca com o nº). Marcada, a empresa vai para **Concluídas** e DAS/entrega/pagamento ficam "Por fora". Clicar na etapa PGDAS desfaz. A rota de transmissão recusa declaração original de competência marcada por fora. Colunas `pgdas_fora_*` em `serena_fechamentos` (fase_dh). O backend não guarda em cache a resposta vazia do CONSULTIMADECREC14.

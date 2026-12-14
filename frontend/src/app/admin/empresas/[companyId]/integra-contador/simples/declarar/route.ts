@@ -89,6 +89,23 @@ export async function POST(
         .not("id_declaracao", "is", null)
         .limit(1)
         .maybeSingle();
+      // Marcada na Serena como transmitida por fora (portal) — mesma regra.
+      const { data: fora } = await supabase
+        .from("serena_fechamentos")
+        .select("pgdas_fora_em, pgdas_fora_numero")
+        .eq("company_id", companyId)
+        .eq("competencia", competencia)
+        .not("pgdas_fora_em", "is", null)
+        .maybeSingle();
+      if (fora?.pgdas_fora_em) {
+        return NextResponse.json(
+          {
+            error: `O PGDAS-D de ${competencia} está marcado como transmitido por fora do sistema${fora.pgdas_fora_numero ? ` (${fora.pgdas_fora_numero})` : ""}. Para corrigir, transmita como retificadora ou desfaça a marcação na Serena.`,
+            jaDeclarada: true,
+          },
+          { status: 409 },
+        );
+      }
       if (existente?.id_declaracao) {
         return NextResponse.json(
           {

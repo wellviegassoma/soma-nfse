@@ -43,6 +43,10 @@ export type SerenaFechamento = {
   mensagem_guia_em: string | null;
   mensagem_cobranca_em: string | null;
   motivos_aceitos: MotivoAceito[] | null;
+  // PGDAS-D transmitido por fora do sistema (fase_dh)
+  pgdas_fora_em?: string | null;
+  pgdas_fora_numero?: string | null;
+  pgdas_fora_origem?: "MANUAL" | "RECEITA" | null;
 };
 
 /** Motivo da conferência que a equipe aceitou ("aceitar e seguir"). */
@@ -62,7 +66,9 @@ export type LinhaSerena = {
   motivosAceitos: { codigo: string; texto: string; justificativa: string | null }[];
   aprovada: boolean; // conferência aprovada (ou OK) = liberada para transmitir
   assinatura: string;
-  declarada: boolean;
+  declarada: boolean; // pelo sistema ou por fora
+  /** PGDAS-D transmitido por fora do sistema (marcado à mão ou confirmado na Receita). */
+  porFora: { em: string; numero: string | null; origem: "MANUAL" | "RECEITA" } | null;
   pago: boolean | null;
   serena: SerenaFechamento | null;
   temGrupoDigisac: boolean;
@@ -375,42 +381,62 @@ function montarLinha(p: {
     detalhe: calc.conferencia.motivos.length ? `${calc.conferencia.motivos.length} motivo(s)` : undefined,
   });
 
-  // 5. PGDAS
-  etapas.push({ chave: "pgdas", nome: "PGDAS", estado: p.declarada ? "ok" : "pendente", titulo: p.declarada ? "Transmitido" : "Não transmitido" });
+  // 5. PGDAS — transmitido pelo sistema, ou por fora (o do sistema prevalece).
+  const porFora =
+    !p.declarada && serena?.pgdas_fora_em
+      ? { em: serena.pgdas_fora_em, numero: serena.pgdas_fora_numero ?? null, origem: serena.pgdas_fora_origem ?? "MANUAL" }
+      : null;
+  if (porFora) {
+    etapas.push({
+      chave: "pgdas",
+      nome: "PGDAS",
+      estado: "ok",
+      titulo: "Por fora",
+      detalhe: porFora.origem === "RECEITA" ? "conferido na Receita" : "marcado pela equipe",
+    });
+    for (const [chave, nome] of [["das", "DAS"], ["entrega", "Entrega"], ["pagamento", "Pagamento"]] as const) {
+      etapas.push({ chave, nome, estado: "na", titulo: "Por fora" });
+    }
+  } else {
+    etapas.push({ chave: "pgdas", nome: "PGDAS", estado: p.declarada ? "ok" : "pendente", titulo: p.declarada ? "Transmitido" : "Não transmitido" });
 
-  // 6. DAS
-  etapas.push(
-    semDas && p.declarada
-      ? { chave: "das", nome: "DAS", estado: "na", titulo: "Sem DAS", detalhe: "R$ 0,00" }
-      : { chave: "das", nome: "DAS", estado: serena?.das_gerado_em ? "ok" : "pendente", titulo: serena?.das_gerado_em ? "Gerado" : "Não gerado", detalhe: brl(calc.dasLiquido) },
-  );
+    // 6. DAS
+    etapas.push(
+      semDas && p.declarada
+        ? { chave: "das", nome: "DAS", estado: "na", titulo: "Sem DAS", detalhe: "R$ 0,00" }
+        : { chave: "das", nome: "DAS", estado: serena?.das_gerado_em ? "ok" : "pendente", titulo: serena?.das_gerado_em ? "Gerado" : "Não gerado", detalhe: brl(calc.dasLiquido) },
+    );
 
-  // 7. Entrega (eContador)
-  etapas.push(
-    semDas && p.declarada
-      ? { chave: "entrega", nome: "Entrega", estado: "na", titulo: "Não precisa" }
-      : { chave: "entrega", nome: "Entrega", estado: serena?.entregue_em ? "ok" : "pendente", titulo: serena?.entregue_em ? "No eContador" : "Não entregue" },
-  );
+    // 7. Entrega (eContador)
+    etapas.push(
+      semDas && p.declarada
+        ? { chave: "entrega", nome: "Entrega", estado: "na", titulo: "Não precisa" }
+        : { chave: "entrega", nome: "Entrega", estado: serena?.entregue_em ? "ok" : "pendente", titulo: serena?.entregue_em ? "No eContador" : "Não entregue" },
+    );
 
-  // 8. Pagamento
-  etapas.push(
-    semDas && p.declarada
-      ? { chave: "pagamento", nome: "Pagamento", estado: "na", titulo: "—" }
-      : {
-          chave: "pagamento",
-          nome: "Pagamento",
-          estado: p.pago ? "ok" : p.pago === false ? "pendente" : "pendente",
-          titulo: p.pago ? "Pago" : p.pago === false ? "Não pago" : "Não verificado",
-          detalhe: serena?.mensagem_cobranca_em ? "cobrança enviada" : undefined,
-        },
-  );
+    // 8. Pagamento
+    etapas.push(
+      semDas && p.declarada
+        ? { chave: "pagamento", nome: "Pagamento", estado: "na", titulo: "—" }
+        : {
+            chave: "pagamento",
+            nome: "Pagamento",
+            estado: p.pago ? "ok" : p.pago === false ? "pendente" : "pendente",
+            titulo: p.pago ? "Pago" : p.pago === false ? "Não pago" : "Não verificado",
+            detalhe: serena?.mensagem_cobranca_em ? "cobrança enviada" : undefined,
+          },
+    );
+  }
 
   // Onde parou + recado da Serena
   let situacao: LinhaSerena["situacao"] = "serena";
   let recado: string;
   const aceitos = new Map((serena?.motivos_aceitos ?? []).map((a) => [a.codigo, a]));
   const primeiroMotivo = calc.conferencia.motivos.find((m) => !aceitos.has(m.codigo))?.texto;
-  if (conf === "BLOQUEADO") {
+  if (porFora) {
+    situacao = "concluida";
+    recado = `PGDAS-D transmitido por fora do sistema${porFora.numero ? ` (declaração ${porFora.numero})` : ""} — ${porFora.origem === "RECEITA" ? "conferido na Receita" : "marcado pela equipe"}.`;
+  } else if (conf === "BLOQUEADO") {
     situacao = "acao";
     recado = `Bloqueada: ${calc.bloqueios[0] ?? primeiroMotivo ?? "ver Central do Simples"}`;
   } else if (!p.aprovada && iaAtual?.ia_decisao === "ESCALAR") {
@@ -455,7 +481,8 @@ function montarLinha(p: {
       .map((m) => ({ codigo: m.codigo, texto: m.texto, justificativa: aceitos.get(m.codigo)?.justificativa ?? null })),
     aprovada: p.aprovada,
     assinatura: calc.assinatura,
-    declarada: p.declarada,
+    declarada: p.declarada || porFora != null,
+    porFora,
     pago: p.pago,
     serena,
     temGrupoDigisac: p.temGrupo,

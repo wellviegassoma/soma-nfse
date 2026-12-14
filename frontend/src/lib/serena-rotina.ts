@@ -143,7 +143,7 @@ export async function rodarRotinaSerena(
 
     // 2. Revisão com IA de quem está em "Revisar" sem decisão atual.
     const candidatas = linhas.filter(
-      (l) => l.conferencia === "REVISAR" && !l.aprovada && !(l.serena?.ia_decisao && l.serena.ia_assinatura === l.assinatura),
+      (l) => !l.porFora && l.conferencia === "REVISAR" && !l.aprovada && !(l.serena?.ia_decisao && l.serena.ia_assinatura === l.assinatura),
     );
     const agora = etapa === "motor" ? [] : candidatas.slice(0, limites.revisoes);
     resumo.faltamRevisar = candidatas.length - agora.length;

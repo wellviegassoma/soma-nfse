@@ -19,6 +19,8 @@ import {
   revisarSerenaAction,
   aceitarMotivoSerenaAction,
   conferirPrefeituraUmaAction,
+  conferirPgdasReceitaAction,
+  marcarPgdasPorForaAction,
   type MensagemPrevia,
 } from "@/lib/actions/serena";
 import { rotuloCompetencia, somarMeses } from "@/lib/tarefas-comum";
@@ -83,7 +85,7 @@ export function SerenaPainel({
       revisar: linhas.filter((l) => l.conferencia === "REVISAR" && !l.aprovada && !iaAtual(l)),
       recomendadas: linhas.filter((l) => !l.aprovada && l.serena?.ia_decisao === "APROVAR" && l.serena.ia_assinatura === l.assinatura),
       transmitir: linhas.filter((l) => l.aprovada && !l.declarada).map((l) => ({ id: l.id, nome: l.nome })),
-      gerarDas: linhas.filter((l) => l.declarada && l.das > 0 && !l.serena?.das_gerado_em),
+      gerarDas: linhas.filter((l) => l.declarada && !l.porFora && l.das > 0 && !l.serena?.das_gerado_em),
       zip: linhas.filter((l) => (l.serena?.das_gerado_em && !l.serena.entregue_em) || l.guiasIss.emitidasAEntregar.length > 0),
       rio: linhas.filter((l) => l.municipio === "Rio de Janeiro"),
       guiasPendentes: linhas.filter((l) => l.guiasIss.pendentes.length > 0),
@@ -306,8 +308,27 @@ export function SerenaPainel({
     rodar(() => aceitarMotivoSerenaAction({ companyId: l.id, competencia, codigo: m.codigo, justificativa: just.trim() || null }), "Motivo aceito.");
   };
 
+  // PGDAS-D transmitido por fora do sistema (portal/PGDAS-D Web).
+  const marcarPorFora = (l: LinhaSerena) => {
+    const numero = window.prompt(
+      `${l.nome} — PGDAS-D de ${rotuloCompetencia(competencia)} transmitido por fora do sistema.\n\nA empresa vai para "Concluídas" (DAS, entrega e pagamento também por fora).\nNº da declaração (opcional):`,
+      "",
+    );
+    if (numero === null) return;
+    rodar(() => marcarPgdasPorForaAction({ companyId: l.id, competencia, marcar: true, numero: numero.trim() || null }), "Marcada como transmitida por fora.");
+  };
+  const conferirReceita = (l: LinhaSerena) => {
+    if (!window.confirm(`Conferir na Receita se o PGDAS-D de ${l.nome} (${rotuloCompetencia(competencia)}) já foi transmitido? (consulta cobrada do Integra Contador). Se achar, a empresa vai para "Concluídas".`)) return;
+    rodar(() => conferirPgdasReceitaAction({ companyId: l.id, competencia }), "Conferido na Receita.");
+  };
+
   const acaoEtapa = (l: LinhaSerena, chave: string) => {
     const nome = l.nome;
+    if (l.porFora && (chave === "pgdas" || chave === "das" || chave === "entrega" || chave === "pagamento")) {
+      if (chave !== "pgdas") return setMsg({ ok: `${nome}: PGDAS-D transmitido por fora — ${chave === "das" ? "DAS" : chave} também por fora.` });
+      if (!window.confirm(`${nome}: desfazer a marcação de "transmitida por fora"${l.porFora.numero ? ` (declaração ${l.porFora.numero})` : ""}? A empresa volta para a esteira.`)) return;
+      return rodar(() => marcarPgdasPorForaAction({ companyId: l.id, competencia, marcar: false }), "Marcação desfeita.");
+    }
     if (chave === "notas") {
       if (!window.confirm(`Buscar agora as notas de ${nome} (${rotuloCompetencia(competencia)})?`)) return;
       const fd = new FormData();
@@ -654,6 +675,28 @@ export function SerenaPainel({
                 )}
                 {!l.temGrupoDigisac && <span className="text-foreground/50">sem grupo no Digisac</span>}
               </div>
+              {!l.declarada && (
+                <div className="mt-1 flex flex-wrap gap-1 text-[11px]">
+                  <button
+                    type="button"
+                    disabled={pendente}
+                    onClick={() => marcarPorFora(l)}
+                    className="rounded border border-border px-1.5 py-px font-medium text-foreground/70 hover:bg-surface-muted disabled:opacity-50"
+                    title="O PGDAS-D desta competência foi transmitido fora do sistema (portal) — tira a empresa da esteira"
+                  >
+                    transmitida por fora
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pendente}
+                    onClick={() => conferirReceita(l)}
+                    className="rounded border border-border px-1.5 py-px font-medium text-brand hover:bg-surface-muted disabled:opacity-50"
+                    title="Consulta na Receita a última declaração da competência (cobrada) e, se houver, marca como transmitida por fora"
+                  >
+                    conferir na Receita
+                  </button>
+                </div>
+              )}
               {l.guiasIss.pendentes.length > 0 && (
                 <div className="mt-1 rounded-lg bg-rose-50 px-2.5 py-1 text-[11px] text-rose-900">
                   Guia ISS Rio pendente (fora do DAS): {l.guiasIss.pendentes.length} mês(es) ·{" "}
