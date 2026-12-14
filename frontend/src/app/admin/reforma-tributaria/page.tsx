@@ -170,7 +170,7 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
   const custos = lerPercentual(sp.custos, CUSTOS_CREDITAVEIS_PADRAO);
   const b2b = lerPercentual(sp.b2b, B2B_PADRAO);
   const filtro =
-    sp.filtro === "troca" || sp.filtro === "sem-receita" || sp.filtro === "reunioes" || sp.filtro === "acoes" || sp.filtro === "enviar" || sp.filtro === "hospitalar" || FILTROS_ACAO.includes(String(sp.filtro)) || FILTROS_DECIDIR.includes(String(sp.filtro))
+    sp.filtro === "troca" || sp.filtro === "sem-receita" || sp.filtro === "reunioes" || sp.filtro === "acoes" || sp.filtro === "enviar" || sp.filtro === "hospitalar" || sp.filtro === "grupos" || FILTROS_ACAO.includes(String(sp.filtro)) || FILTROS_DECIDIR.includes(String(sp.filtro))
       ? sp.filtro
       : "todas";
 
@@ -216,19 +216,47 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
         ...reuniaoDaLinha(b, status),
         economiaMudanca,
       };
-    })
-    // Ordem: 1) precisa de ação do escritório (laranja) — cliente informado
-    // (falta fazer a troca) antes de reunião a marcar; 2) reunião agendada;
-    // 3) não analisadas; 4) já resolvidas/sem mudança. Dentro de cada grupo,
-    // pela ordem do código do cliente.
-    .sort(
-      (x, y) =>
-        ORDEM_GRUPO.indexOf(grupoDaLinha(x)) - ORDEM_GRUPO.indexOf(grupoDaLinha(y)) ||
-        // Dentro de "precisam de ação": fazer a troca antes de marcar reunião.
-        ordemAcao(x.reuniao) - ordemAcao(y.reuniao) ||
-        compararCodigo(x.b.codigoCliente, y.b.codigoCliente) ||
-        x.b.nome.localeCompare(y.b.nome, "pt-BR"),
+    });
+
+  // Grupo de decisão: as empresas do grupo ficam juntas, na seção mais
+  // urgente entre elas e na posição do menor código do grupo.
+  type ChaveOrdem = { secao: number; acao: number; codigo: string | null };
+  const chaveLinha = (l: (typeof linhas)[number]): ChaveOrdem => ({
+    secao: ORDEM_GRUPO.indexOf(grupoDaLinha(l)),
+    acao: ordemAcao(l.reuniao),
+    codigo: l.b.codigoCliente,
+  });
+  const chavePorGrupo = new Map<string, ChaveOrdem>();
+  for (const l of linhas) {
+    if (!l.b.grupo) continue;
+    const k = chaveLinha(l);
+    const atual = chavePorGrupo.get(l.b.grupo.id);
+    if (
+      !atual ||
+      k.secao < atual.secao ||
+      (k.secao === atual.secao && (k.acao < atual.acao || (k.acao === atual.acao && compararCodigo(k.codigo, atual.codigo) < 0)))
+    ) {
+      chavePorGrupo.set(l.b.grupo.id, k);
+    }
+  }
+  const chaveEfetiva = (l: (typeof linhas)[number]) => (l.b.grupo ? chavePorGrupo.get(l.b.grupo.id)! : chaveLinha(l));
+  // Seção (cabeçalho) em que a linha aparece — a do grupo, se tiver.
+  const secaoDaLinha = (l: (typeof linhas)[number]): Grupo => ORDEM_GRUPO[chaveEfetiva(l).secao];
+  // Ordem: 1) decidir em reunião; 2) precisa de ação (fazer a troca, marcar,
+  // agendada); 3) falta enviar; 4) não analisadas; 5) concluídas. Dentro de
+  // cada seção, pelo código do cliente (grupo junto, no menor código).
+  linhas.sort((x, y) => {
+    const a = chaveEfetiva(x);
+    const b = chaveEfetiva(y);
+    return (
+      a.secao - b.secao ||
+      a.acao - b.acao ||
+      compararCodigo(a.codigo, b.codigo) ||
+      (x.b.grupo?.id ?? x.b.id).localeCompare(y.b.grupo?.id ?? y.b.id) ||
+      compararCodigo(x.b.codigoCliente, y.b.codigoCliente) ||
+      x.b.nome.localeCompare(y.b.nome, "pt-BR")
     );
+  });
 
   // Conversa com o cliente: só para quem tem mudança decidida (null = a marcar).
   const comMudanca = linhas.filter((l) => l.status === "COM_MUDANCA");
@@ -266,6 +294,8 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                   ? decidirAgendada
             : filtro === "enviar"
               ? faltaEnviar
+              : filtro === "grupos"
+                ? linhas.filter((l) => l.b.grupo)
               : filtro === "hospitalar"
                 ? linhas.filter((l) => pctHospitalar(l.b) > 0 || l.b.equiparacaoCadastro)
                 : linhas;
@@ -427,6 +457,7 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                 <option value="enviar">Só falta enviar a análise ao cliente</option>
                 <option value="reunioes">Só reuniões em aberto</option>
                 <option value="hospitalar">Só com equiparação hospitalar</option>
+                <option value="grupos">Só empresas em grupo de decisão</option>
               </Select>
             </Field>
           </div>
@@ -524,9 +555,9 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
           </thead>
           <tbody>
             {visiveis.map((l, i) => {
-              const grupo = grupoDaLinha(l);
-              const novoGrupo = i === 0 || grupoDaLinha(visiveis[i - 1]) !== grupo;
-              const qtdGrupo = novoGrupo ? visiveis.filter((x) => grupoDaLinha(x) === grupo).length : 0;
+              const grupo = secaoDaLinha(l);
+              const novoGrupo = i === 0 || secaoDaLinha(visiveis[i - 1]) !== grupo;
+              const qtdGrupo = novoGrupo ? visiveis.filter((x) => secaoDaLinha(x) === grupo).length : 0;
               return (
               <Fragment key={l.b.id}>
               {novoGrupo && (
@@ -578,6 +609,14 @@ export default async function ReformaTributariaPage(props: PageProps<"/admin/ref
                     )}
                     {l.b.codigoCliente ? <span className="text-foreground/45">#{l.b.codigoCliente} </span> : null}
                     {l.b.nome}
+                    {l.b.grupo && (
+                      <span
+                        title="Grupo de decisão — decidir junto com as outras empresas do grupo"
+                        className="ml-2 inline-flex rounded bg-teal-100 px-1.5 py-0.5 align-middle text-[11px] font-semibold text-teal-800"
+                      >
+                        Grupo: {l.b.grupo.nome} ({l.b.grupo.membros.length})
+                      </span>
+                    )}
                     {pctHospitalar(l.b) > 0 ? (
                       <span
                         title="Equiparação hospitalar no Presumido (presunção 8% IRPJ / 12% CSLL)"

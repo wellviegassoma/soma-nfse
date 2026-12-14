@@ -325,6 +325,9 @@ export function melhorCenario(cenarios: Cenario[]): Cenario | null {
 }
 
 // Regime cadastrado da empresa → cenário equivalente no simulador.
+// Limite do Simples para a receita somada de empresas com os mesmos sócios.
+export { LIMITE_SIMPLES as LIMITE_SIMPLES_GRUPO };
+
 export function regimeAtualSimulado(taxRegime: string | null): RegimeSimulado | null {
   if (taxRegime === "SIMPLES_NACIONAL") return "SIMPLES";
   if (taxRegime === "LUCRO_PRESUMIDO") return "LUCRO_PRESUMIDO";

@@ -48,6 +48,8 @@ export type BaseEmpresaReforma = {
   origemAnexo: "cadastro" | "servicos" | "presumido";
   // Empresa marcada com equiparação hospitalar no cadastro.
   equiparacaoCadastro: boolean;
+  // Grupo de decisão (clientes decididos em conjunto), com os ids dos membros.
+  grupo: { id: string; nome: string; membros: string[] } | null;
   // Natureza jurídica que não pode usar a equiparação (sociedade simples) — nome, ou null.
   naturezaSemEquiparacao: string | null;
   // Análise salva pelo contador (null = não analisada).
@@ -178,6 +180,20 @@ export async function carregarBasesReforma(
   }
   // Uma linha por empresa/mês: já passou de 1000 — paginado.
   const agregado = await buscarAgregadoNotasDistribuidas(supabase, chavesDps);
+
+  // Grupos de decisão (tabela pequena: carrega inteira). Sem a migration, fica sem grupo.
+  const { data: membrosGrupo } = await supabase
+    .from("reforma_grupo_membros")
+    .select("company_id, grupo_id, grupo:reforma_grupos(nome)");
+  const grupoPorEmpresa = new Map<string, { id: string; nome: string; membros: string[] }>();
+  const gruposPorId = new Map<string, { id: string; nome: string; membros: string[] }>();
+  for (const m of (membrosGrupo ?? []) as { company_id: string; grupo_id: string; grupo: { nome: string } | { nome: string }[] | null }[]) {
+    const nome = (Array.isArray(m.grupo) ? m.grupo[0]?.nome : m.grupo?.nome) ?? "Grupo";
+    const g = gruposPorId.get(m.grupo_id) ?? { id: m.grupo_id, nome, membros: [] };
+    g.membros.push(m.company_id);
+    gruposPorId.set(m.grupo_id, g);
+    grupoPorEmpresa.set(m.company_id, g);
+  }
 
   // Natureza jurídica conhecida (Newton) — sociedade simples não pode ter equiparação.
   let naturezaQ = supabase.from("newton_equiparacao_empresa").select("company_id, natureza_juridica");
@@ -333,6 +349,7 @@ export async function carregarBasesReforma(
       cClassTrib,
       origemAnexo,
       equiparacaoCadastro: Boolean(c.equiparacao_hospitalar),
+      grupo: grupoPorEmpresa.get(c.id) ?? null,
       naturezaSemEquiparacao: naturezaPorEmpresa.get(c.id) ?? null,
       analise,
       entradaSistema,

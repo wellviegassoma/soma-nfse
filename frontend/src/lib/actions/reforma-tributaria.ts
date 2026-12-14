@@ -330,3 +330,133 @@ export async function salvarParecerReforma(companyId: string, texto: string): Pr
   revalidatePath(`${CAMINHO}/${p.data.companyId}`);
   return { ok: "Parecer salvo." };
 }
+
+// ---------------------------------------------------------------------------
+// Grupo de decisão: clientes decididos em conjunto (clínica + sócios etc.)
+// ---------------------------------------------------------------------------
+
+const msgErroGrupo = (e: { message?: string; code?: string }) =>
+  e.code === "42P01" || /reforma_grupo/.test(e.message ?? "")
+    ? "As tabelas de grupo ainda não existem no banco — aplique a migration fase_dg_reforma_grupos."
+    : `Não foi possível salvar o grupo: ${e.message ?? "erro desconhecido"}`;
+
+/**
+ * Vincula ao grupo da empresa os clientes pelos códigos ("557, 556").
+ * Sem grupo, cria um com o nome da empresa. Cliente que já estava em outro
+ * grupo traz o grupo inteiro junto (os grupos se juntam).
+ */
+export async function vincularEmpresasReforma(companyId: string, codigos: string): Promise<ReformaAcaoState> {
+  await requireSomaStaff();
+  const user = await requireUser();
+  const p = z.object({ companyId: uuidLike, codigos: z.string().trim().min(1).max(500) }).safeParse({ companyId, codigos });
+  if (!p.success) return { error: "Informe os códigos dos clientes (ex.: 557, 556)." };
+
+  const pedidos = [...new Set(p.data.codigos.split(/[\s,;]+/).map((c) => c.replace(/^#/, "").trim()).filter(Boolean))];
+  const supabase = await createClient();
+  const { data: empresas, error: errEmp } = await supabase
+    .from("companies")
+    .select("id, codigo_cliente, trade_name, legal_name")
+    .eq("ativa", true);
+  if (errEmp) return { error: `Não foi possível buscar os clientes: ${errEmp.message}` };
+
+  const mesmoCodigo = (a: string | null, b: string) =>
+    a != null && (a === b || (/^\d+$/.test(a) && /^\d+$/.test(b) && Number(a) === Number(b)));
+  const alvos: string[] = [];
+  const naoAchados: string[] = [];
+  for (const cod of pedidos) {
+    const e = (empresas ?? []).find((x) => mesmoCodigo(x.codigo_cliente as string | null, cod));
+    if (!e) naoAchados.push(cod);
+    else if (e.id !== p.data.companyId) alvos.push(e.id as string);
+  }
+  if (naoAchados.length) return { error: `Código(s) não encontrado(s) entre os clientes ativos: ${naoAchados.join(", ")}.` };
+  if (!alvos.length) return { error: "Informe o código de outro cliente (não o desta empresa)." };
+
+  const todos = [p.data.companyId, ...alvos];
+  const { data: atuais, error: errM } = await supabase
+    .from("reforma_grupo_membros")
+    .select("company_id, grupo_id")
+    .in("company_id", todos);
+  if (errM) return { error: msgErroGrupo(errM) };
+
+  let grupoId = atuais?.find((m) => m.company_id === p.data.companyId)?.grupo_id as string | undefined;
+  if (!grupoId) {
+    const propria = (empresas ?? []).find((x) => x.id === p.data.companyId);
+    const { data: novo, error } = await supabase
+      .from("reforma_grupos")
+      .insert({ nome: (propria?.trade_name || propria?.legal_name || "Grupo") as string, criado_por: user.id })
+      .select("id")
+      .single();
+    if (error || !novo) return { error: msgErroGrupo(error ?? {}) };
+    grupoId = novo.id as string;
+  }
+
+  // Outros grupos envolvidos: todos os membros deles vêm para este.
+  const outrosGrupos = [...new Set((atuais ?? []).map((m) => m.grupo_id as string).filter((g) => g !== grupoId))];
+  if (outrosGrupos.length) {
+    const { error } = await supabase.from("reforma_grupo_membros").update({ grupo_id: grupoId }).in("grupo_id", outrosGrupos);
+    if (error) return { error: msgErroGrupo(error) };
+    await supabase.from("reforma_grupos").delete().in("id", outrosGrupos);
+  }
+  const { error: errUp } = await supabase.from("reforma_grupo_membros").upsert(
+    todos.map((id) => ({ company_id: id, grupo_id: grupoId, adicionado_por: user.id })),
+    { onConflict: "company_id", ignoreDuplicates: true },
+  );
+  if (errUp) return { error: msgErroGrupo(errUp) };
+
+  await logAudit({
+    companyId: p.data.companyId,
+    action: "reforma.grupo_vincular",
+    entity: "reforma_grupos",
+    entityId: grupoId,
+    newValue: { vinculados: alvos },
+  });
+  revalidatePath(CAMINHO);
+  for (const id of todos) revalidatePath(`${CAMINHO}/${id}`);
+  return { ok: "Clientes vinculados ao grupo." };
+}
+
+/** Tira a empresa do grupo; grupo que fica com menos de 2 empresas é desfeito. */
+export async function desvincularEmpresaReforma(companyId: string): Promise<ReformaAcaoState> {
+  await requireSomaStaff();
+  const p = uuidLike.safeParse(companyId);
+  if (!p.success) return { error: "Empresa inválida." };
+  const supabase = await createClient();
+  const { data: m, error } = await supabase
+    .from("reforma_grupo_membros")
+    .select("grupo_id")
+    .eq("company_id", p.data)
+    .maybeSingle();
+  if (error) return { error: msgErroGrupo(error) };
+  if (!m) return { ok: "Empresa não está em grupo." };
+
+  await supabase.from("reforma_grupo_membros").delete().eq("company_id", p.data);
+  const { data: resto } = await supabase.from("reforma_grupo_membros").select("company_id").eq("grupo_id", m.grupo_id);
+  if ((resto ?? []).length < 2) await supabase.from("reforma_grupos").delete().eq("id", m.grupo_id);
+
+  await logAudit({ companyId: p.data, action: "reforma.grupo_desvincular", entity: "reforma_grupos", entityId: m.grupo_id as string });
+  revalidatePath(CAMINHO);
+  revalidatePath(`${CAMINHO}/${p.data}`);
+  for (const r of resto ?? []) revalidatePath(`${CAMINHO}/${r.company_id}`);
+  return { ok: "Empresa retirada do grupo." };
+}
+
+/** Aplica o mesmo status a todas as empresas do grupo (ex.: "a decidir em reunião"). */
+export async function marcarStatusGrupoReforma(companyId: string, novo: string): Promise<ReformaAcaoState> {
+  await requireSomaStaff();
+  const p = z.object({ companyId: uuidLike, status }).safeParse({ companyId, status: novo });
+  if (!p.success) return { error: "Status inválido." };
+  const supabase = await createClient();
+  const { data: m } = await supabase
+    .from("reforma_grupo_membros")
+    .select("grupo_id")
+    .eq("company_id", p.data.companyId)
+    .maybeSingle();
+  if (!m) return { error: "Empresa não está em grupo." };
+  const { data: membros } = await supabase.from("reforma_grupo_membros").select("company_id").eq("grupo_id", m.grupo_id);
+  for (const r of membros ?? []) {
+    const res = await marcarStatusReforma(r.company_id as string, p.data.status);
+    if (res?.error) return res;
+  }
+  for (const r of membros ?? []) revalidatePath(`${CAMINHO}/${r.company_id}`);
+  return { ok: "Status aplicado ao grupo." };
+}

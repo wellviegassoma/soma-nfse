@@ -11,6 +11,8 @@ import { montarComunicado, textoComunicado } from "@/lib/reforma-tributaria/comu
 import { SimuladorEmpresa } from "./SimuladorEmpresa";
 import { SimuladorPessoaFisica } from "./SimuladorPessoaFisica";
 import { FaturamentoMensal } from "./FaturamentoMensal";
+import { GrupoDecisao } from "./GrupoDecisao";
+import { resumoMembro, totalGrupo } from "@/lib/reforma-tributaria/grupo";
 
 export const metadata = { title: "Simulador da Reforma — Painel SOMA" };
 
@@ -29,6 +31,25 @@ export default async function SimuladorEmpresaPage(props: PageProps<"/admin/refo
     percentualB2b: lerPercentual(sp.b2b, B2B_PADRAO),
   });
   if (!base) notFound();
+  // Grupo de decisão: carrega os outros membros para o quadro em conjunto.
+  const opcoesBase = {
+    custosCreditaveisPct: lerPercentual(sp.custos, CUSTOS_CREDITAVEIS_PADRAO),
+    percentualB2b: lerPercentual(sp.b2b, B2B_PADRAO),
+  };
+  const outros = base.grupo
+    ? (
+        await Promise.all(
+          base.grupo.membros
+            .filter((id) => id !== base.id)
+            .map((id) => carregarBasesReforma(supabase, { companyId: id, ...opcoesBase })),
+        )
+      ).flat()
+    : [];
+  const ANO_GRUPO = 2027;
+  const membrosGrupo = [base, ...outros]
+    .map((b) => resumoMembro(b, ANO_GRUPO))
+    .sort((a, b) => (a.codigo ?? "").localeCompare(b.codigo ?? "", "pt-BR", { numeric: true }));
+  const linkExtra = `?custos=${opcoesBase.custosCreditaveisPct * 100}&b2b=${opcoesBase.percentualB2b * 100}`;
   const comunicado = montarComunicado(base);
   const textoCliente = comunicado ? textoComunicado(comunicado) : null;
 
@@ -65,6 +86,14 @@ export default async function SimuladorEmpresaPage(props: PageProps<"/admin/refo
           </p>
         )}
       </div>
+      <GrupoDecisao
+        companyId={base.id}
+        ano={ANO_GRUPO}
+        nomeGrupo={base.grupo?.nome ?? null}
+        membros={membrosGrupo}
+        total={membrosGrupo.length > 1 ? totalGrupo(membrosGrupo) : null}
+        linkExtra={linkExtra}
+      />
       <FaturamentoMensal
         companyId={base.id}
         meses={base.receitaMensal}
