@@ -423,7 +423,7 @@ export async function sincronizarEmpresaNFe(
           ? emMs(INTERVALO_APOS_CIENCIA_MS)
           : emMs(INTERVALO_EM_DIA_MS);
     const mensagem = r.consumo_indevido
-      ? "SEFAZ pediu para aguardar 1 hora (consumo indevido)."
+      ? `SEFAZ pediu para aguardar 1 hora: ${r.motivo || "consumo indevido"}`
       : `${r.motivo}${r.chegou_ao_fim ? "" : " · ainda há documentos na fila"}`;
 
     await salvarEstado({

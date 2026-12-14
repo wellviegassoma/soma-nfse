@@ -6,3 +6,4 @@ cryptography>=42.0
 lxml>=5.0
 python-dotenv>=1.0
 reportlab>=4.0
+brazilfiscalreport>=1.5

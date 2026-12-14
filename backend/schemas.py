@@ -235,3 +235,9 @@ class NFeCienciaRequest(BaseModel):
     certificado: CertificadoIn
     cnpj: str
     chaves: list[str]
+
+
+class NFeDanfeRequest(BaseModel):
+    """XML completo da NF-e (procNFe) para gerar o DANFE em PDF."""
+
+    xml: str

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 import { mesCorrenteBrasilia } from "@/lib/competencia";
 import { buscarTudoPaginado } from "@/lib/supabase/paginacao";
-import { carregarComprasDoMes, totaisCompras } from "@/lib/nfe-compras/dados";
+import { carregarComprasDoMes } from "@/lib/nfe-compras/dados";
 import { ListaComprasNFe } from "@/components/nfe-compras/ListaComprasNFe";
 import { BuscarComprasButton } from "@/components/nfe-compras/BuscarComprasButton";
 import { AtualizarSozinho } from "@/components/nfe-compras/AtualizarSozinho";
@@ -17,7 +17,6 @@ import { InterruptorRotina } from "@/components/nfe-compras/InterruptorRotina";
 export const metadata = { title: "Compras NF-e — Painel SOMA" };
 
 const COMPETENCIA_REGEX = /^\d{4}-\d{2}$/;
-const moeda = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const dataHora = (iso: string | null | undefined) =>
   iso
     ? new Date(iso).toLocaleString("pt-BR", {
@@ -149,8 +148,11 @@ export default async function CentralComprasNFePage(props: PageProps<"/admin/fec
   );
 
   async function AbaCompras({ competencia, podeEditar }: { competencia: string; podeEditar: boolean }) {
-    const notas = await carregarComprasDoMes(supabase, competencia);
-    const t = totaisCompras(notas);
+    const notas = (await carregarComprasDoMes(supabase, competencia)).sort(
+      (a, b) =>
+        (Number(a.empresa?.codigo_cliente) || 1e9) - (Number(b.empresa?.codigo_cliente) || 1e9) ||
+        (b.data_emissao ?? "").localeCompare(a.data_emissao ?? ""),
+    );
     return (
       <>
         <Card className="p-5">
@@ -162,33 +164,20 @@ export default async function CentralComprasNFePage(props: PageProps<"/admin/fec
               </Field>
             </div>
             <Button type="submit">Aplicar</Button>
+            <div className="ml-auto flex flex-wrap gap-2">
+              <a href={`/admin/fechamento/nfe-compras/exportar?tipo=relatorio&competencia=${competencia}`}>
+                <Button type="button" variant="secondary">
+                  Relatório (Excel)
+                </Button>
+              </a>
+              <a href={`/admin/fechamento/nfe-compras/exportar?tipo=xml&competencia=${competencia}`}>
+                <Button type="button" variant="secondary">
+                  XMLs para o Alterdata (ZIP)
+                </Button>
+              </a>
+            </div>
           </form>
         </Card>
-
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <Card className="p-4">
-            <div className="text-xs text-foreground/50">Compras no mês</div>
-            <div className="mt-1 text-lg font-semibold">{t.quantidade}</div>
-            <div className="text-xs text-foreground/50">{moeda(t.total)}</div>
-          </Card>
-          <Card className="border-violet-300 bg-violet-50 p-4 dark:border-violet-400/40 dark:bg-violet-500/10">
-            <div className="text-xs font-medium text-violet-800 dark:text-violet-200">Ativo imobilizado</div>
-            <div className="mt-1 text-lg font-semibold text-violet-900 dark:text-violet-100">
-              {t.imobilizado.quantidade}
-            </div>
-            <div className="text-xs text-violet-800/80 dark:text-violet-200/80">{moeda(t.imobilizado.total)}</div>
-          </Card>
-          <Card className="border-amber-300 bg-amber-50 p-4 dark:border-amber-400/40 dark:bg-amber-500/10">
-            <div className="text-xs font-medium text-amber-800 dark:text-amber-200">Verificar (valor alto)</div>
-            <div className="mt-1 text-lg font-semibold text-amber-900 dark:text-amber-100">{t.verificar.quantidade}</div>
-            <div className="text-xs text-amber-800/80 dark:text-amber-200/80">{moeda(t.verificar.total)}</div>
-          </Card>
-          <Card className="p-4">
-            <div className="text-xs text-foreground/50">Aguardando XML completo</div>
-            <div className="mt-1 text-lg font-semibold">{t.aguardandoXml}</div>
-            <div className="text-xs text-foreground/50">ciência dada, itens chegam na próxima consulta</div>
-          </Card>
-        </div>
 
         <Card className="overflow-hidden">
           <div className="border-b border-border px-5 py-3 text-sm font-semibold text-foreground/70">
@@ -255,11 +244,11 @@ export default async function CentralComprasNFePage(props: PageProps<"/admin/fec
           (l.e.codigo_cliente ?? "").includes(busca) ||
           (l.e.cnpj ?? "").includes(busca.replace(/\D/g, "") || "§"),
       )
-      // Problemas primeiro.
+      // Ordem do código do cliente (pedido de 14/12); os problemas ficam nos cartões de cima.
       .sort((a, b) => {
-        const peso = (x: EstadoBusca) =>
-          ["ERRO", "CERTIFICADO_VENCIDO", "BLOQUEIO_SEFAZ", "EM_EXECUCAO", "NA_FILA", "OK", "SEM_CERTIFICADO"].indexOf(x);
-        return peso(a.estado) - peso(b.estado) || a.e.legal_name.localeCompare(b.e.legal_name);
+        const ca = Number(a.e.codigo_cliente ?? "") || Number.MAX_SAFE_INTEGER;
+        const cb = Number(b.e.codigo_cliente ?? "") || Number.MAX_SAFE_INTEGER;
+        return ca - cb || a.e.legal_name.localeCompare(b.e.legal_name);
       });
 
     const ordemCards: EstadoBusca[] = [

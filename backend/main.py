@@ -52,6 +52,7 @@ from schemas import (
     EmitirNotaResponse,
     GuiaIssPetropolisRequest,
     NFeCienciaRequest,
+    NFeDanfeRequest,
     NFeDistribuicaoRequest,
     DiagnosticoPetropolisRequest,
     NotaEncontradaOut,
@@ -399,3 +400,18 @@ def nfe_ciencia(req: NFeCienciaRequest):
     except Exception as e:
         raise HTTPException(status_code=422, detail=f"{type(e).__name__}: {e}")
     return {"resultados": resultados}
+
+
+@app.post("/nfe/danfe", dependencies=[Depends(exigir_token_interno)])
+def nfe_danfe(req: NFeDanfeRequest):
+    """DANFE no layout oficial (biblioteca BrazilFiscalReport, LGPL)."""
+    from brazilfiscalreport.danfe import Danfe
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="nfe_danfe_") as pasta:
+            caminho = str(Path(pasta) / "danfe.pdf")
+            Danfe(xml=req.xml).output(caminho)
+            pdf_bytes = Path(caminho).read_bytes()
+    except Exception as e:
+        raise HTTPException(status_code=422, detail=f"Não foi possível gerar o DANFE: {e}")
+    return Response(content=pdf_bytes, media_type="application/pdf")

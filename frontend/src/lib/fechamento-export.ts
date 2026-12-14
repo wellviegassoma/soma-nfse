@@ -5,7 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { buscarTudoPaginado } from "@/lib/supabase/paginacao";
 import { documentoEmpresa } from "@/lib/formatters";
 import { carregarComprasDoMes, type NotaCompra } from "@/lib/nfe-compras/dados";
-import { ROTULO_CLASSE } from "@/lib/nfe-compras/classificar";
+import { abaItensCompras } from "@/lib/nfe-compras/relatorio";
 
 export function nomeArquivo(texto: string): string {
   return (
@@ -299,66 +299,5 @@ async function adicionarAbaComprasNFe(
     return; // tabelas de NF-e ainda não existem neste ambiente
   }
   if (compras.length === 0) return;
-
-  const ws = workbook.addWorksheet("Compras NF-e", { views: [{ state: "frozen", ySplit: 1 }] });
-  ws.columns = [
-    { header: "Data emissão", key: "data", width: 12 },
-    { header: "Número", key: "numero", width: 10 },
-    { header: "Fornecedor", key: "fornecedor", width: 34 },
-    { header: "CNPJ fornecedor", key: "cnpj", width: 18 },
-    { header: "UF", key: "uf", width: 5 },
-    { header: "Situação", key: "situacao", width: 12 },
-    { header: "Etiqueta da nota", key: "classe_nota", width: 20 },
-    { header: "Item", key: "item", width: 40 },
-    { header: "NCM", key: "ncm", width: 11 },
-    { header: "CFOP", key: "cfop", width: 7 },
-    { header: "Qtd", key: "qtd", width: 9 },
-    { header: "Valor unitário", key: "unit", width: 14, style: { numFmt: "R$ #,##0.00" } },
-    { header: "Valor item", key: "valor_item", width: 14, style: { numFmt: "R$ #,##0.00" } },
-    { header: "Etiqueta do item", key: "classe_item", width: 20 },
-    { header: "Total da nota", key: "total", width: 14, style: { numFmt: "R$ #,##0.00" } },
-    { header: "Conferência", key: "conferencia", width: 16 },
-    { header: "Chave de acesso", key: "chave", width: 48 },
-  ];
-  const head = ws.getRow(1);
-  head.eachCell((cell) => {
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF7C3AED" } };
-    cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
-    cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
-  });
-  head.height = 26;
-
-  const CONF = { PENDENTE: "A conferir", CONFERIDA: "Conferida", NAO_RECONHECIDA: "Não reconhecida" } as const;
-  const COR_LINHA: Partial<Record<string, string>> = { IMOBILIZADO: "FFEDE9FE", VERIFICAR: "FFFEF3C7" };
-  for (const n of compras) {
-    const base = {
-      data: n.data_emissao ? `${n.data_emissao.slice(8, 10)}/${n.data_emissao.slice(5, 7)}/${n.data_emissao.slice(0, 4)}` : "",
-      numero: n.numero,
-      fornecedor: n.emitente_nome,
-      cnpj: n.emitente_cnpj,
-      uf: n.emitente_uf,
-      situacao: n.situacao === "AUTORIZADA" ? "Autorizada" : n.situacao === "CANCELADA" ? "Cancelada" : "Denegada",
-      classe_nota: ROTULO_CLASSE[n.classe],
-      total: Number(n.valor_total ?? 0),
-      conferencia: CONF[n.conferencia],
-      chave: n.chave,
-    };
-    const itens = n.itens.length ? n.itens : [null];
-    for (const i of itens) {
-      const efetiva = i ? (i.classe_manual ?? i.classe_auto) : null;
-      const row = ws.addRow({
-        ...base,
-        item: i?.descricao ?? "(aguardando XML completo)",
-        ncm: i?.ncm,
-        cfop: i?.cfop,
-        qtd: i ? Number(i.quantidade ?? 0) : null,
-        unit: i ? Number(i.valor_unitario ?? 0) : null,
-        valor_item: i ? Number(i.valor_total ?? 0) : null,
-        classe_item: efetiva ? ROTULO_CLASSE[efetiva] : "",
-      });
-      const cor = efetiva ? COR_LINHA[efetiva] : undefined;
-      if (cor) row.eachCell((c) => (c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: cor } }));
-    }
-  }
-  ws.autoFilter = { from: "A1", to: `Q${ws.rowCount}` };
+  abaItensCompras(workbook, compras, { nome: "Compras NF-e", comEmpresa: false });
 }

@@ -10,7 +10,7 @@ import { BuscarAgoraButton } from "./BuscarAgoraButton";
 import { BuscarHistoricoButton } from "./BuscarHistoricoButton";
 import { EquiparacaoHospitalarToggle } from "./EquiparacaoHospitalarToggle";
 import { buscarTudoPaginado } from "@/lib/supabase/paginacao";
-import { carregarComprasDoMes, totaisCompras } from "@/lib/nfe-compras/dados";
+import { carregarComprasDoMes } from "@/lib/nfe-compras/dados";
 import { ListaComprasNFe } from "@/components/nfe-compras/ListaComprasNFe";
 import { BuscarComprasButton } from "@/components/nfe-compras/BuscarComprasButton";
 import { temPermissao } from "@/lib/auth";
@@ -113,7 +113,6 @@ export default async function AdminFechamentoPage(
       .maybeSingle(),
     temPermissao("fechamento.executar"),
   ]);
-  const totCompras = totaisCompras(compras);
 
   // Tomador/prestador pessoa física: a sincronização só grava CNPJ, o CPF
   // fica só no XML — lê dele pras notas sem documento.
@@ -367,28 +366,26 @@ export default async function AdminFechamentoPage(
                 ? ` Última busca: ${formatarDataHora(syncNFe.ultima_consulta_em)}${syncNFe.ultimo_status && syncNFe.ultimo_status !== "OK" ? ` (${syncNFe.ultima_mensagem ?? syncNFe.ultimo_status})` : ""}.`
                 : " Ainda não buscada."}
             </p>
-            <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-xs">
-              <span>
-                <strong>{totCompras.quantidade}</strong> compra(s) · {formatMoney(totCompras.total)}
-              </span>
-              <span className="font-semibold text-violet-800 dark:text-violet-200">
-                Imobilizado: {totCompras.imobilizado.quantidade} · {formatMoney(totCompras.imobilizado.total)}
-              </span>
-              {totCompras.verificar.quantidade > 0 && (
-                <span className="font-semibold text-amber-700 dark:text-amber-300">
-                  Verificar: {totCompras.verificar.quantidade} · {formatMoney(totCompras.verificar.total)}
-                </span>
-              )}
-              {totCompras.aguardandoXml > 0 && (
-                <span className="text-foreground/60">{totCompras.aguardandoXml} aguardando XML completo</span>
-              )}
-            </div>
           </div>
           <div className="flex flex-col items-end gap-2">
             {podeEditarCompras && <BuscarComprasButton companyId={companyId} />}
-            <a href="/admin/fechamento/nfe-compras?aba=buscas" className="text-xs text-brand hover:underline">
-              Situação das buscas
-            </a>
+            <div className="flex gap-3 text-xs">
+              <a
+                href={`/admin/fechamento/nfe-compras/exportar?tipo=relatorio&competencia=${competencia}&companyId=${companyId}`}
+                className="text-brand hover:underline"
+              >
+                Relatório (Excel)
+              </a>
+              <a
+                href={`/admin/fechamento/nfe-compras/exportar?tipo=xml&competencia=${competencia}&companyId=${companyId}`}
+                className="text-brand hover:underline"
+              >
+                XMLs para o Alterdata
+              </a>
+              <a href="/admin/fechamento/nfe-compras?aba=buscas" className="text-brand hover:underline">
+                Situação das buscas
+              </a>
+            </div>
           </div>
         </div>
         {compras.length === 0 ? (
