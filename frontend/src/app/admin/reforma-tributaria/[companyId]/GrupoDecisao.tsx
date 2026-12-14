@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Card } from "@/components/ui/Card";
@@ -14,6 +14,14 @@ import {
 import { ROTULO_STATUS, type StatusAnalise } from "@/lib/reforma-tributaria/analise";
 import type { MembroGrupo, TotalGrupo } from "@/lib/reforma-tributaria/grupo";
 
+type ClienteBusca = { id: string; codigo: string | null; nome: string; razao: string };
+
+const normalizar = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
 // "Decisão em conjunto": vincula clientes pelo código (clínica + sócios etc.)
 // e mostra cada um e o total do grupo no mesmo ano.
 export function GrupoDecisao({
@@ -23,6 +31,7 @@ export function GrupoDecisao({
   membros,
   total,
   linkExtra,
+  clientes,
 }: {
   companyId: string;
   ano: number;
@@ -30,9 +39,27 @@ export function GrupoDecisao({
   membros: MembroGrupo[];
   total: TotalGrupo | null;
   linkExtra: string; // "?custos=..&b2b=.."
+  clientes: ClienteBusca[]; // clientes ativos fora do grupo, para a busca
 }) {
   const router = useRouter();
-  const [codigos, setCodigos] = useState("");
+  const [busca, setBusca] = useState("");
+  const [escolhidos, setEscolhidos] = useState<ClienteBusca[]>([]);
+  const [aberta, setAberta] = useState(false);
+  // Busca por nome (fantasia ou razão) ou código; até 8 sugestões.
+  const sugestoes = useMemo(() => {
+    const q = normalizar(busca.trim().replace(/^#/, ""));
+    if (!q) return [];
+    const ja = new Set(escolhidos.map((c) => c.id));
+    return clientes
+      .filter((c) => !ja.has(c.id))
+      .filter(
+        (c) =>
+          (c.codigo != null && (c.codigo === q || c.codigo.replace(/^0+/, "") === q.replace(/^0+/, ""))) ||
+          normalizar(c.nome).includes(q) ||
+          normalizar(c.razao).includes(q),
+      )
+      .slice(0, 8);
+  }, [busca, clientes, escolhidos]);
   const [msg, setMsg] = useState<{ ok?: string; error?: string } | null>(null);
   const [pendente, iniciar] = useTransition();
   const [statusGrupo, setStatusGrupo] = useState<StatusAnalise | "">("");
@@ -64,28 +91,92 @@ export function GrupoDecisao({
             em {ano}: tributos pagos no ano, somando PJ e pessoa física.
           </p>
         </div>
-        <form
-          className="flex items-center gap-2"
-          onSubmit={(ev) => {
-            ev.preventDefault();
-            if (codigos.trim()) rodar(() => vincularEmpresasReforma(companyId, codigos), () => setCodigos(""));
-          }}
-        >
-          <input
-            value={codigos}
-            onChange={(ev) => setCodigos(ev.target.value)}
-            placeholder="Códigos: 557, 556"
-            aria-label="Códigos dos clientes a vincular"
-            className="h-9 w-44 rounded-lg border border-border bg-surface px-3 text-sm text-foreground outline-none focus:border-brand focus:ring-4 focus:ring-brand/15"
-          />
-          <button
-            type="submit"
-            disabled={pendente || !codigos.trim()}
-            className="h-9 rounded-lg bg-teal-700 px-3 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50"
-          >
-            {pendente ? "Salvando…" : "Vincular"}
-          </button>
-        </form>
+        <div className="flex w-full max-w-md flex-col gap-2 sm:w-auto">
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <input
+                value={busca}
+                onChange={(ev) => {
+                  setBusca(ev.target.value);
+                  setAberta(true);
+                }}
+                onFocus={() => setAberta(true)}
+                onBlur={() => setTimeout(() => setAberta(false), 150)}
+                onKeyDown={(ev) => {
+                  if (ev.key === "Enter") {
+                    ev.preventDefault();
+                    if (sugestoes[0]) {
+                      setEscolhidos((s) => [...s, sugestoes[0]]);
+                      setBusca("");
+                    }
+                  }
+                }}
+                placeholder="Buscar cliente por nome ou código"
+                aria-label="Buscar cliente para vincular"
+                className="h-9 w-full min-w-[260px] rounded-lg border border-border bg-surface px-3 text-sm text-foreground outline-none focus:border-brand focus:ring-4 focus:ring-brand/15"
+              />
+              {aberta && sugestoes.length > 0 && (
+                <ul className="absolute left-0 right-0 top-10 z-20 max-h-72 overflow-auto rounded-lg border border-border bg-surface py-1 shadow-lg">
+                  {sugestoes.map((c) => (
+                    <li key={c.id}>
+                      <button
+                        type="button"
+                        onMouseDown={(ev) => ev.preventDefault()}
+                        onClick={() => {
+                          setEscolhidos((s) => [...s, c]);
+                          setBusca("");
+                        }}
+                        className="flex w-full items-baseline gap-2 px-3 py-1.5 text-left text-sm hover:bg-surface-muted"
+                      >
+                        <span className="w-10 shrink-0 text-xs text-foreground/45">{c.codigo ? `#${c.codigo}` : "—"}</span>
+                        <span className="text-foreground">{c.nome}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {aberta && busca.trim() && sugestoes.length === 0 && (
+                <div className="absolute left-0 right-0 top-10 z-20 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground/55 shadow-lg">
+                  Nenhum cliente encontrado.
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={pendente || !escolhidos.length}
+              onClick={() =>
+                rodar(
+                  () => vincularEmpresasReforma(companyId, "", escolhidos.map((c) => c.id)),
+                  () => setEscolhidos([]),
+                )
+              }
+              className="h-9 shrink-0 rounded-lg bg-teal-700 px-3 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50"
+            >
+              {pendente ? "Salvando…" : escolhidos.length > 1 ? `Vincular (${escolhidos.length})` : "Vincular"}
+            </button>
+          </div>
+          {escolhidos.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {escolhidos.map((c) => (
+                <span
+                  key={c.id}
+                  className="inline-flex items-center gap-1 rounded-full border border-teal-300 bg-teal-50 py-0.5 pl-2.5 pr-1 text-xs font-medium text-teal-900"
+                >
+                  {c.codigo ? `#${c.codigo} ` : ""}
+                  {c.nome}
+                  <button
+                    type="button"
+                    aria-label={`Remover ${c.nome}`}
+                    onClick={() => setEscolhidos((s) => s.filter((x) => x.id !== c.id))}
+                    className="rounded-full px-1 text-teal-700 hover:bg-teal-100"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
       {msg?.error && <p className="mt-2 text-sm text-danger">{msg.error}</p>}
       {msg?.ok && <p className="mt-2 text-sm text-success">{msg.ok}</p>}

@@ -49,6 +49,19 @@ export default async function SimuladorEmpresaPage(props: PageProps<"/admin/refo
   const membrosGrupo = [base, ...outros]
     .map((b) => resumoMembro(b, ANO_GRUPO))
     .sort((a, b) => (a.codigo ?? "").localeCompare(b.codigo ?? "", "pt-BR", { numeric: true }));
+  // Lista leve de clientes para a busca do grupo (nome ou código).
+  const { data: listaClientes } = await supabase
+    .from("companies")
+    .select("id, codigo_cliente, trade_name, legal_name")
+    .eq("ativa", true);
+  const clientesBusca = (listaClientes ?? [])
+    .filter((c) => c.id !== base.id && !base.grupo?.membros.includes(c.id as string))
+    .map((c) => ({
+      id: c.id as string,
+      codigo: (c.codigo_cliente as string | null) ?? null,
+      nome: ((c.trade_name as string | null) || (c.legal_name as string)) ?? "",
+      razao: (c.legal_name as string) ?? "",
+    }));
   const linkExtra = `?custos=${opcoesBase.custosCreditaveisPct * 100}&b2b=${opcoesBase.percentualB2b * 100}`;
   const comunicado = montarComunicado(base);
   const textoCliente = comunicado ? textoComunicado(comunicado) : null;
@@ -93,6 +106,7 @@ export default async function SimuladorEmpresaPage(props: PageProps<"/admin/refo
         membros={membrosGrupo}
         total={membrosGrupo.length > 1 ? totalGrupo(membrosGrupo) : null}
         linkExtra={linkExtra}
+        clientes={clientesBusca}
       />
       <FaturamentoMensal
         companyId={base.id}

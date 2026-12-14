@@ -345,11 +345,19 @@ const msgErroGrupo = (e: { message?: string; code?: string }) =>
  * Sem grupo, cria um com o nome da empresa. Cliente que já estava em outro
  * grupo traz o grupo inteiro junto (os grupos se juntam).
  */
-export async function vincularEmpresasReforma(companyId: string, codigos: string): Promise<ReformaAcaoState> {
+export async function vincularEmpresasReforma(
+  companyId: string,
+  codigos: string,
+  ids: string[] = [],
+): Promise<ReformaAcaoState> {
   await requireSomaStaff();
   const user = await requireUser();
-  const p = z.object({ companyId: uuidLike, codigos: z.string().trim().min(1).max(500) }).safeParse({ companyId, codigos });
-  if (!p.success) return { error: "Informe os códigos dos clientes (ex.: 557, 556)." };
+  const p = z
+    .object({ companyId: uuidLike, codigos: z.string().trim().max(500), ids: z.array(uuidLike).max(50) })
+    .safeParse({ companyId, codigos, ids });
+  if (!p.success || (!p.data.codigos && !p.data.ids.length)) {
+    return { error: "Escolha os clientes na busca ou informe os códigos (ex.: 557, 556)." };
+  }
 
   const pedidos = [...new Set(p.data.codigos.split(/[\s,;]+/).map((c) => c.replace(/^#/, "").trim()).filter(Boolean))];
   const supabase = await createClient();
@@ -367,6 +375,10 @@ export async function vincularEmpresasReforma(companyId: string, codigos: string
     const e = (empresas ?? []).find((x) => mesmoCodigo(x.codigo_cliente as string | null, cod));
     if (!e) naoAchados.push(cod);
     else if (e.id !== p.data.companyId) alvos.push(e.id as string);
+  }
+  // Clientes escolhidos na busca (por id).
+  for (const id of p.data.ids) {
+    if (id !== p.data.companyId && (empresas ?? []).some((x) => x.id === id) && !alvos.includes(id)) alvos.push(id);
   }
   if (naoAchados.length) return { error: `Código(s) não encontrado(s) entre os clientes ativos: ${naoAchados.join(", ")}.` };
   if (!alvos.length) return { error: "Informe o código de outro cliente (não o desta empresa)." };
