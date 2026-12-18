@@ -96,7 +96,8 @@ export async function emitirItemPedido(itemId: string, opcoes: { cadastrarTomado
   // tudo isso quando o tomador é pessoa física.
   const issRetido = item.iss_retido ?? (servico?.tipo_retencao_issqn ?? 1) !== 1;
   fd.set("issRetido", issRetido ? "1" : "0");
-  const aliquotaIss = item.aliquota_iss ?? servico?.iss_rate ?? null;
+  const { data: empresaIss } = await supabase.from("companies").select("iss_aliquota_padrao").eq("id", item.companyId).maybeSingle();
+  const aliquotaIss = item.aliquota_iss ?? servico?.iss_rate ?? empresaIss?.iss_aliquota_padrao ?? null;
   if (aliquotaIss != null) fd.set("aliquotaIss", String(aliquotaIss));
   const irrf = item.irrf_pct ?? servico?.retencao_irrf_aliquota;
   const csrf = item.csrf_pct ?? servico?.retencao_pis_cofins_csll_aliquota;

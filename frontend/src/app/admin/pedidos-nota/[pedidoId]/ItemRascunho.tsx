@@ -10,6 +10,7 @@ import { Select } from "@/components/ui/Select";
 import { Field } from "@/components/ui/Field";
 import { Alert } from "@/components/ui/Alert";
 import { aprovarEEmitirItem, descartarItem, salvarItem } from "@/lib/actions/pedidos-nota";
+import { calcularRetencoes, lerPercentual, tomadorRetem } from "@/lib/retencoes-nota";
 import { Selo, STATUS_ITEM } from "../status";
 
 export type ItemView = {
@@ -24,12 +25,34 @@ export type ItemView = {
   descricao: string | null;
   competencia: string | null;
   iss_retido: boolean | null;
+  aliquota_iss: number | null;
+  irrf_pct: number | null;
+  csrf_pct: number | null;
+  inss_pct: number | null;
   confianca: string | null;
   alertas: { codigo: string; mensagem: string }[];
   pergunta_ao_cliente: string | null;
   erro: string | null;
   dps_id: string | null;
 };
+
+type ServicoView = {
+  id: string;
+  nome: string;
+  descricao: string | null;
+  issRetido: boolean;
+  issRate: number | null;
+  irrf: number | null;
+  csrf: number | null;
+};
+
+function pctTexto(v: number | string | null | undefined) {
+  return v != null && v !== "" ? String(Number(v)).replace(".", ",") : "";
+}
+
+function formatMoney(v: number) {
+  return v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
 
 const ALERTA_FORTE = new Set(["EMPRESA_PELO_NOME", "EMPRESA_ESCOLHIDA_IA", "POSSIVEL_DUPLICIDADE", "VALOR_ACIMA_PADRAO", "TOMADOR_DIVERGENTE", "COMPETENCIA_FORA_DO_MES", "AUDIO_NAO_TRANSCRITO"]);
 
@@ -39,12 +62,16 @@ export function ItemRascunho({
   servicos,
   tomadores,
   hoje,
+  simples,
+  issAliquotaPadrao,
 }: {
   item: ItemView;
   companyId: string | null;
-  servicos: { id: string; nome: string; descricao: string | null }[];
-  tomadores: { id: string; nome: string }[];
+  servicos: ServicoView[];
+  tomadores: { id: string; nome: string; documento: string | null }[];
   hoje: string;
+  simples: boolean;
+  issAliquotaPadrao: number | null;
 }) {
   const [sEmitir, emitir, emitindo] = useActionState(aprovarEEmitirItem, undefined);
   const [sSalvar, salvar, salvando] = useActionState(salvarItem, undefined);
@@ -69,6 +96,45 @@ export function ItemRascunho({
   const digitosDoc = novoDoc.replace(/\D/g, "");
   const problemaDoc =
     !digitosDoc ? null : digitosDoc.length === 11 ? null : digitosDoc.length === 14 ? null : "CPF tem 11 dígitos e CNPJ, 14.";
+
+  // Retenções: o que o pedido trouxe; o resto, o padrão do serviço (igual à
+  // tela Emitir Nota). Trocar o serviço volta para o padrão do novo serviço.
+  const padraoRet = (id: string) => {
+    const sv = servicos.find((x) => x.id === id);
+    return {
+      issRetido: sv?.issRetido ?? false,
+      aliquotaIss: pctTexto(sv?.issRate ?? issAliquotaPadrao),
+      irrf: pctTexto(sv?.irrf),
+      csrf: pctTexto(sv?.csrf),
+    };
+  };
+  const ini = padraoRet(item.service_id ?? "");
+  const [issRetido, setIssRetido] = useState(item.iss_retido ?? ini.issRetido);
+  const [aliquotaIss, setAliquotaIss] = useState(item.aliquota_iss != null ? pctTexto(item.aliquota_iss) : ini.aliquotaIss);
+  const [irrfPct, setIrrfPct] = useState(item.irrf_pct != null ? pctTexto(item.irrf_pct) : ini.irrf);
+  const [csrfPct, setCsrfPct] = useState(item.csrf_pct != null ? pctTexto(item.csrf_pct) : ini.csrf);
+  const [inssPct, setInssPct] = useState(pctTexto(item.inss_pct));
+  const [enviarWhatsapp, setEnviarWhatsapp] = useState(true);
+
+  const docTomador = tomadorId ? (tomadores.find((t) => t.id === tomadorId)?.documento ?? null) : novoDoc;
+  const retem = tomadorRetem(docTomador);
+  const valorNum = Number(valor.replace(/\./g, "").replace(",", ".")) || 0;
+  const pcts = {
+    aliquotaIss: lerPercentual(aliquotaIss),
+    irrfPct: lerPercentual(irrfPct),
+    csrfPct: lerPercentual(csrfPct),
+    inssPct: lerPercentual(inssPct),
+  };
+  const pctInvalido = Object.values(pcts).some((v) => v != null && (Number.isNaN(v) || v < 0 || v > 100));
+  const ok = (v: number | null) => (v == null || Number.isNaN(v) ? null : v);
+  const retencoes = calcularRetencoes(valorNum, {
+    issRetido: retem && issRetido,
+    aliquotaIss: ok(pcts.aliquotaIss),
+    irrfPct: retem ? ok(pcts.irrfPct) : null,
+    csrfPct: retem ? ok(pcts.csrfPct) : null,
+    inssPct: retem ? ok(pcts.inssPct) : null,
+  });
+  const faltaAliquotaIss = retem && issRetido && simples && !(pcts.aliquotaIss && pcts.aliquotaIss > 0);
 
   return (
     <Card className="flex flex-col gap-4 p-5">
@@ -162,6 +228,11 @@ export function ItemRascunho({
                 setDescricao(padrao);
               }
               setServicoId(novo);
+              const p = padraoRet(novo);
+              setIssRetido(p.issRetido);
+              setAliquotaIss(p.aliquotaIss);
+              setIrrfPct(p.irrf);
+              setCsrfPct(p.csrf);
             }}
             disabled={!editavel}
           >
@@ -236,14 +307,93 @@ export function ItemRascunho({
           </a>
         ) : null}
 
-        {item.iss_retido != null ? (
-          <p className="text-xs text-foreground/60">ISS retido pelo tomador: {item.iss_retido ? "sim" : "não"} (informado na mensagem).</p>
+        {servicoId && (tomadorId || digitosDoc) ? (
+          <div className="flex flex-col gap-3 rounded-lg border border-border p-3">
+            <p className="text-sm font-semibold text-foreground">Impostos retidos pelo tomador</p>
+            {!retem ? (
+              <p className="text-xs text-foreground/55">Tomador pessoa física: não há retenção. O líquido é o valor da nota.</p>
+            ) : (
+              <>
+                <input type="hidden" name="retencoes" value="1" />
+                <input type="hidden" name="issRetido" value={issRetido ? "1" : "0"} />
+                <p className="-mt-2 text-xs text-foreground/55">
+                  Já vem com o padrão do serviço{item.iss_retido != null ? " e o que a mensagem informou" : ""}. Mude só se este
+                  tomador desconta algo diferente.
+                </p>
+                <label className="flex items-center gap-2 text-sm text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={issRetido}
+                    onChange={(e) => setIssRetido(e.target.checked)}
+                    disabled={!editavel}
+                    className="h-4 w-4 rounded border-border accent-brand"
+                  />
+                  O tomador vai reter o ISS
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  {issRetido ? (
+                    <Field
+                      label={simples ? "Alíquota do ISS (%), obrigatória" : "Alíquota do ISS (%)"}
+                      htmlFor={`aliq-${item.id}`}
+                      hint={simples ? "No Simples, use a alíquota de ISS do DAS do mês." : undefined}
+                    >
+                      <Input id={`aliq-${item.id}`} name="aliquotaIss" inputMode="decimal" placeholder="2,00" value={aliquotaIss} onChange={(e) => setAliquotaIss(e.target.value)} disabled={!editavel} />
+                    </Field>
+                  ) : (
+                    <input type="hidden" name="aliquotaIss" value={aliquotaIss} />
+                  )}
+                  <Field label="IRRF (%)" htmlFor={`irrf-${item.id}`}>
+                    <Input id={`irrf-${item.id}`} name="irrfPct" inputMode="decimal" placeholder="0" value={irrfPct} onChange={(e) => setIrrfPct(e.target.value)} disabled={!editavel} />
+                  </Field>
+                  <Field label="PIS/COFINS/CSLL (%)" htmlFor={`csrf-${item.id}`}>
+                    <Input id={`csrf-${item.id}`} name="csrfPct" inputMode="decimal" placeholder="0" value={csrfPct} onChange={(e) => setCsrfPct(e.target.value)} disabled={!editavel} />
+                  </Field>
+                  <Field label="INSS (%)" htmlFor={`inss-${item.id}`}>
+                    <Input id={`inss-${item.id}`} name="inssPct" inputMode="decimal" placeholder="0" value={inssPct} onChange={(e) => setInssPct(e.target.value)} disabled={!editavel} />
+                  </Field>
+                </div>
+              </>
+            )}
+            <div className="flex flex-col gap-1 border-t border-border pt-2 text-sm">
+              <div className="flex justify-between text-foreground/60">
+                <span>Valor da nota</span>
+                <span>{formatMoney(valorNum)}</span>
+              </div>
+              {retencoes.total > 0 ? (
+                <div className="flex justify-between text-foreground/60">
+                  <span>Retido pelo tomador</span>
+                  <span>− {formatMoney(retencoes.total)}</span>
+                </div>
+              ) : null}
+              <div className="flex justify-between font-semibold text-foreground">
+                <span>Líquido a receber</span>
+                <span>{formatMoney(retencoes.liquido)}</span>
+              </div>
+            </div>
+            {retem && pctInvalido ? <Alert tone="warning">Algum percentual está inválido. Use um número entre 0 e 100.</Alert> : null}
+            {faltaAliquotaIss ? <Alert tone="warning">Informe a alíquota do ISS para reter o ISS no Simples.</Alert> : null}
+          </div>
+        ) : null}
+
+        {editavel ? (
+          <label className="flex items-center gap-2 text-sm text-foreground">
+            <input
+              type="checkbox"
+              name="enviarWhatsapp"
+              value="1"
+              checked={enviarWhatsapp}
+              onChange={(e) => setEnviarWhatsapp(e.target.checked)}
+              className="h-4 w-4 rounded border-border accent-brand"
+            />
+            Enviar a nota ao cliente pelo WhatsApp
+            {!enviarWhatsapp ? <span className="text-xs text-foreground/55">(a equipe manda por e-mail)</span> : null}
+          </label>
         ) : null}
 
         {editavel ? (
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" loading={emitindo} disabled={emitindo || salvando}>
-              Aprovar e emitir
+            <Button type="submit" loading={emitindo} disabled={emitindo || salvando || (retem && pctInvalido) || faltaAliquotaIss}>
+              {enviarWhatsapp ? "Aprovar e emitir" : "Aprovar e emitir sem enviar"}
             </Button>
             <Button type="submit" formAction={salvar} variant="secondary" loading={salvando} disabled={emitindo || salvando}>
               Salvar sem emitir

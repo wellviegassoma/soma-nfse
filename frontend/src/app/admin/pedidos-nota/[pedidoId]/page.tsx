@@ -28,7 +28,7 @@ export default async function PedidoNotaPage(props: { params: Promise<{ pedidoId
   const { data: pedido } = await supabase
     .from("pedidos_nota")
     .select(
-      "id, created_at, status, contato_nome, contato_eh_grupo, company_id, empresa_fonte, companies_candidatas, dica_atendente, mensagens, anexos, erro, ia_modelo, ia_custo_usd, descartado_motivo, company:companies(legal_name, trade_name, ativa)",
+      "id, created_at, status, contato_nome, contato_eh_grupo, company_id, empresa_fonte, companies_candidatas, dica_atendente, mensagens, anexos, erro, ia_modelo, ia_custo_usd, descartado_motivo, company:companies(legal_name, trade_name, ativa, tax_regime, iss_aliquota_padrao)",
     )
     .eq("id", pedidoId)
     .maybeSingle();
@@ -40,12 +40,17 @@ export default async function PedidoNotaPage(props: { params: Promise<{ pedidoId
   const [itensRes, servicosRes, tomadoresRes, empresasRes] = await Promise.all([
     supabase
       .from("pedido_nota_itens")
-      .select("id, ordem, status, customer_id, tomador_documento, tomador_nome, service_id, valor, descricao, competencia, iss_retido, confianca, alertas, pergunta_ao_cliente, erro, dps_id")
+      .select("id, ordem, status, customer_id, tomador_documento, tomador_nome, service_id, valor, descricao, competencia, iss_retido, aliquota_iss, irrf_pct, csrf_pct, inss_pct, confianca, alertas, pergunta_ao_cliente, erro, dps_id")
       .eq("pedido_id", pedidoId)
       .order("ordem"),
     companyId
-      ? supabase.from("services").select("id, name, description").eq("company_id", companyId).eq("active", true).order("name")
-      : Promise.resolve({ data: [] as { id: string; name: string; description: string | null }[] }),
+      ? supabase
+          .from("services")
+          .select("id, name, description, tipo_retencao_issqn, iss_rate, retencao_irrf_aliquota, retencao_pis_cofins_csll_aliquota")
+          .eq("company_id", companyId)
+          .eq("active", true)
+          .order("name")
+      : Promise.resolve({ data: [] as Record<string, unknown>[] }),
     companyId
       ? listarTomadoresEmpresa<{ id: string; name: string; cpf_cnpj: string | null }>(supabase, companyId, "id, name, cpf_cnpj")
       : Promise.resolve({ data: [] as { id: string; name: string; cpf_cnpj: string | null }[] }),
@@ -193,11 +198,22 @@ export default async function PedidoNotaPage(props: { params: Promise<{ pedidoId
                 key={it.id}
                 item={it}
                 companyId={companyId}
-                servicos={(servicosRes.data ?? []).map((s) => ({ id: s.id as string, nome: s.name as string, descricao: (s.description as string | null) ?? null }))}
+                servicos={(servicosRes.data ?? []).map((s) => ({
+                  id: s.id as string,
+                  nome: s.name as string,
+                  descricao: (s.description as string | null) ?? null,
+                  issRetido: ((s.tipo_retencao_issqn as number | null) ?? 1) !== 1,
+                  issRate: (s.iss_rate as number | null) ?? null,
+                  irrf: (s.retencao_irrf_aliquota as number | null) ?? null,
+                  csrf: (s.retencao_pis_cofins_csll_aliquota as number | null) ?? null,
+                }))}
+                simples={empresa?.tax_regime === "SIMPLES_NACIONAL"}
+                issAliquotaPadrao={(empresa?.iss_aliquota_padrao as number | null | undefined) ?? null}
                 hoje={hojeBrasilia()}
                 tomadores={(tomadoresRes.data ?? []).map((t) => ({
                   id: t.id as string,
                   nome: `${t.name}${t.cpf_cnpj ? ` · ${t.cpf_cnpj}` : ""}`,
+                  documento: t.cpf_cnpj ?? null,
                 }))}
               />
             ))

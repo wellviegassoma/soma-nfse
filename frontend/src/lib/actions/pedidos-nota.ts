@@ -249,12 +249,27 @@ const itemSchema = z.object({
   // editáveis no painel; cadastrado na hora de aprovar.
   tomadorNome: z.string().trim().optional(),
   tomadorDocumento: z.string().trim().optional(),
+  // Retenções (só vêm quando o tomador é PJ e o quadro aparece na tela).
+  retencoes: z.string().optional(),
+  issRetido: z.string().optional(),
+  aliquotaIss: z.string().trim().optional(),
+  irrfPct: z.string().trim().optional(),
+  csrfPct: z.string().trim().optional(),
+  inssPct: z.string().trim().optional(),
 });
 
 function lerValor(v: string | undefined): number | null {
   if (!v) return null;
   const n = Number(v.replace(/\./g, "").replace(",", "."));
   return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
+}
+
+/** Percentual do formulário: vazio = 0 (sem retenção), inválido = NaN. */
+function lerPct(v: string | undefined): number {
+  const t = (v ?? "").trim().replace(",", ".");
+  if (!t) return 0;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n * 100) / 100 : NaN;
 }
 
 const carregarItem = carregarItemPedido;
@@ -272,8 +287,38 @@ export async function salvarItem(_prev: AcaoState, formData: FormData): Promise<
   const supabase = await createClient();
   const serviceId = parsed.data.serviceId || null;
   const { data: servico } = serviceId
-    ? await supabase.from("services").select("description").eq("id", serviceId).maybeSingle()
+    ? await supabase
+        .from("services")
+        .select("description, tipo_retencao_issqn, iss_rate, retencao_irrf_aliquota, retencao_pis_cofins_csll_aliquota")
+        .eq("id", serviceId)
+        .maybeSingle()
     : { data: null };
+
+  // Retenções editadas no painel. Igual ao padrão do serviço grava null
+  // (= "usar o padrão"), para não contar como edição na métrica do piloto.
+  let retencoes: Record<string, number | boolean | null> = {};
+  if (parsed.data.retencoes === "1") {
+    const d = parsed.data;
+    const issRetido = d.issRetido === "1";
+    const aliquotaIss = d.aliquotaIss ? lerPct(d.aliquotaIss) : null;
+    const irrf = lerPct(d.irrfPct);
+    const csrf = lerPct(d.csrfPct);
+    const inss = lerPct(d.inssPct);
+    if ([aliquotaIss ?? 0, irrf, csrf, inss].some((n) => Number.isNaN(n))) {
+      return { error: "Algum percentual de retenção está inválido. Use um número entre 0 e 100." };
+    }
+    const { data: emp } = await supabase.from("companies").select("iss_aliquota_padrao").eq("id", item.companyId as string).maybeSingle();
+    const padraoIssRetido = (servico?.tipo_retencao_issqn ?? 1) !== 1;
+    const padraoAliquota = servico?.iss_rate ?? emp?.iss_aliquota_padrao ?? null;
+    const igual = (a: number | null, b: number | null | undefined) => (a ?? 0) === Number(b ?? 0);
+    retencoes = {
+      iss_retido: issRetido === padraoIssRetido ? null : issRetido,
+      aliquota_iss: aliquotaIss == null || igual(aliquotaIss, padraoAliquota) ? null : aliquotaIss,
+      irrf_pct: igual(irrf, servico?.retencao_irrf_aliquota) ? null : irrf,
+      csrf_pct: igual(csrf, servico?.retencao_pis_cofins_csll_aliquota) ? null : csrf,
+      inss_pct: inss === 0 ? null : inss,
+    };
+  }
   // O painel já vem com a descrição padrão do serviço e a data de hoje
   // preenchidas; esses valores padrão gravam como null (= "usar o padrão"),
   // para não contar como edição do analista na métrica do piloto.
@@ -285,6 +330,7 @@ export async function salvarItem(_prev: AcaoState, formData: FormData): Promise<
     valor: lerValor(parsed.data.valor),
     descricao: descricao && descricao === (servico?.description ?? null) && !item.descricao ? null : descricao,
     competencia: competencia === hojeBrasilia() && !item.competencia ? null : competencia,
+    ...retencoes,
     ...(formData.has("tomadorDocumento")
       ? {
           tomador_nome: parsed.data.tomadorNome || null,
@@ -299,7 +345,10 @@ export async function salvarItem(_prev: AcaoState, formData: FormData): Promise<
     novo.service_id !== item.service_id ||
     novo.valor !== (item.valor == null ? null : Number(item.valor)) ||
     (novo.descricao ?? null) !== (item.descricao ?? null) ||
-    (novo.competencia ?? null) !== (item.competencia ?? null);
+    (novo.competencia ?? null) !== (item.competencia ?? null) ||
+    (["iss_retido", "aliquota_iss", "irrf_pct", "csrf_pct", "inss_pct"] as const).some(
+      (k) => k in retencoes && (retencoes[k] ?? null) !== (item[k] == null ? null : typeof item[k] === "boolean" ? item[k] : Number(item[k])),
+    );
 
   await supabase
     .from("pedido_nota_itens")
@@ -336,9 +385,11 @@ export async function aprovarEEmitirItem(prev: AcaoState, formData: FormData): P
     if (r.tentouEmitir && r.pedidoId) revalidatePath(caminho(r.pedidoId));
     return { error: r.error };
   }
-  // PDF/XML para o cliente no Digisac — fora do caminho da resposta.
+  // PDF/XML para o cliente no Digisac — fora do caminho da resposta. Com a
+  // caixa "enviar pelo WhatsApp" desmarcada, só avisa o atendente.
+  const enviarAoCliente = formData.get("enviarWhatsapp") === "1";
   after(async () => {
-    const d = await devolverNotaAoCliente(itemId).catch((e) => ({ enviado: false, motivo: String(e) }));
+    const d = await devolverNotaAoCliente(itemId, { enviarAoCliente }).catch((e) => ({ enviado: false, motivo: String(e) }));
     console.log("[pedido-nota] devolução:", d.motivo);
   });
   revalidatePath(caminho(r.pedidoId));

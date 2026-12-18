@@ -24,7 +24,10 @@ export async function gerarDanfse(xml: string): Promise<Buffer> {
   return Buffer.from(await r.arrayBuffer());
 }
 
-export async function devolverNotaAoCliente(itemId: string): Promise<{ enviado: boolean; motivo: string }> {
+export async function devolverNotaAoCliente(
+  itemId: string,
+  opcoes: { enviarAoCliente?: boolean } = {},
+): Promise<{ enviado: boolean; motivo: string }> {
   const admin = createAdminClient();
   const { data: item } = await admin
     .from("pedido_nota_itens")
@@ -52,6 +55,12 @@ export async function devolverNotaAoCliente(itemId: string): Promise<{ enviado: 
       console.error("[pedido-nota] falha ao comentar:", e instanceof Error ? e.message : e),
     );
   };
+
+  // A equipe desmarcou "enviar pelo WhatsApp" (cliente que recebe por e-mail).
+  if (opcoes.enviarAoCliente === false) {
+    await comentar(`✅ SOMA Gestão: nota ${rotulo} de ${valor} emitida. Não enviada pelo WhatsApp (a equipe vai mandar por e-mail).`);
+    return { enviado: false, motivo: "envio pelo WhatsApp desmarcado na aprovação" };
+  }
 
   if (process.env.DIGISAC_ENVIAR_NOTA_CLIENTE !== "1") {
     await comentar(`✅ SOMA Gestão: nota ${rotulo} de ${valor} emitida. Envio automático ao cliente desligado: mande o PDF pelo sistema.`);
