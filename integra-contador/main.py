@@ -444,6 +444,29 @@ def transmitir_declaracao_dctfweb(cnpj: str, ano_pa: str, mes_pa: str):
         dados_xml = json.loads(resposta_xml["dados"])
         xml_original = base64.b64decode(dados_xml["XMLStringBase64"]).decode("utf-8")
 
+        # Sem numeroReciboEntrega, o CONSXMLDECLARACAO38 devolve a declaração
+        # MAIS RECENTE do período. Se ela já tem recibo, é a que já foi
+        # transmitida, e não existe retificadora "em andamento" pra
+        # transmitir. A API não tem serviço para abrir uma retificadora:
+        # quem abre é a própria DCTFWeb, quando recebe um fechamento novo
+        # (MIT encerrado, eSocial, Reinf). Caso da 066 (TECHBONE, 11/2026,
+        # 18/12/2026): original transmitida em 11/12 só com o INSS, MIT
+        # encerrado depois, e a transmissão foi recusada. Para aqui, sem
+        # gastar a chamada paga do TRANSDECLARACAO310.
+        recibo_match = re.search(r"<numeroRecibo>\s*(\d+)\s*</numeroRecibo>", xml_original)
+        if recibo_match:
+            data_match = re.search(r"<dataHoraTransmissao>\s*(\d{8})", xml_original)
+            quando = ""
+            if data_match:
+                d = data_match.group(1)
+                quando = f" em {d[6:8]}/{d[4:6]}/{d[0:4]}"
+            raise ErroIntegraContador(
+                f"A DCTFWeb de {mes_pa}/{ano_pa} já foi transmitida{quando} (recibo {recibo_match.group(1)}) "
+                "e ainda não há retificadora em andamento para transmitir. Se o MIT acabou de ser encerrado, "
+                "a DCTFWeb pode levar um tempo para abrir a retificadora com os débitos dele: tente de novo "
+                "mais tarde. Se continuar assim, a retificadora precisa ser aberta na DCTFWeb pelo e-CAC."
+            )
+
         # `ConteudoDeclaracao id="..."` — achado inspecionando um XML real
         # (ORTOP, 02/09/2026); atributo `id` minúsculo, diferente do `Id`
         # usado na DPS.
