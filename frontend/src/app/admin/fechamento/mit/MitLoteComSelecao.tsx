@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/Card";
 import { Alert } from "@/components/ui/Alert";
 import { EnviarMitLoteButton } from "./EnviarMitLoteButton";
 import { BaixarGuiasMitLoteButton } from "./BaixarGuiasMitLoteButton";
+import { TransmitirDctfwebLoteButton } from "./TransmitirDctfwebLoteButton";
 
 export type LinhaMit = {
   id: string;
@@ -55,6 +56,10 @@ export function MitLoteComSelecao({ linhas, competencia }: { linhas: LinhaMit[];
     () => linhas.filter((l) => selecionados.has(l.id) && !l.jaEnviado).map((l) => ({ id: l.id, nome: l.nome })),
     [linhas, selecionados],
   );
+  const empresasParaTransmitir = useMemo(
+    () => linhas.filter((l) => selecionados.has(l.id) && l.jaEnviado).map((l) => ({ id: l.id, nome: l.nome })),
+    [linhas, selecionados],
+  );
   const empresasParaBaixar = useMemo(
     () => linhas.filter((l) => selecionados.has(l.id)).map((l) => ({ id: l.id, nome: l.nome })),
     [linhas, selecionados],
@@ -70,6 +75,7 @@ export function MitLoteComSelecao({ linhas, competencia }: { linhas: LinhaMit[];
           </p>
           <div className="flex flex-wrap items-center gap-3">
             <EnviarMitLoteButton competencia={competencia} empresas={empresasParaEnviar} />
+            <TransmitirDctfwebLoteButton competencia={competencia} empresas={empresasParaTransmitir} />
             <BaixarGuiasMitLoteButton competencia={competencia} empresas={empresasParaBaixar} />
           </div>
         </div>

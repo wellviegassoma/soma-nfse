@@ -49,7 +49,7 @@ export function BaixarGuiasMitLoteButton({ competencia, empresas }: { competenci
         const resposta = await fetch(`/admin/empresas/${empresa.id}/integra-contador/mit/guia/${ano}/${mes}`);
         const corpo = await resposta.json();
         if (!resposta.ok || !corpo.pdf) {
-          falhasLocais.push(empresa.nome);
+          falhasLocais.push(`${empresa.nome}${corpo?.error ? ` (${corpo.error})` : ""}`);
           continue;
         }
         const bin = atob(corpo.pdf as string);
@@ -72,7 +72,9 @@ export function BaixarGuiasMitLoteButton({ competencia, empresas }: { competenci
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
       setConcluido(true);
     } else if (empresas.length > 0) {
-      setErro("Não consegui gerar nenhuma guia — confira se as apurações já estão encerradas.");
+      setErro(
+        `Não consegui gerar nenhuma guia. Se o MIT já foi encerrado, falta transmitir a DCTFWeb (botão ao lado). Motivos: ${falhasLocais.slice(0, 5).join("; ")}${falhasLocais.length > 5 ? "…" : ""}`,
+      );
     }
 
     setEmpresaAtual(null);
@@ -101,8 +103,8 @@ export function BaixarGuiasMitLoteButton({ competencia, empresas }: { competenci
           ZIP baixado.
           {falhas.length > 0 && (
             <span className="mt-1 block">
-              {falhas.length} guia(s) não geraram (provavelmente ainda não encerradas na DCTFWeb):{" "}
-              {falhas.join(", ")}.
+              {falhas.length} guia(s) não geraram (se o MIT já foi encerrado, falta transmitir a DCTFWeb):{" "}
+              {falhas.join("; ")}.
             </span>
           )}
         </Alert>
