@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { KanbanBoard } from "./KanbanBoard";
+import { normalizarBusca } from "./busca";
 import { buscarNomesEquipeComercial } from "@/lib/actions/comercial";
 
 export const metadata = { title: "Comercial — Painel SOMA" };
@@ -23,7 +24,9 @@ export default async function ComercialBoardPage() {
       .order("ordem", { ascending: true }),
     supabase
       .from("comercial_prospects")
-      .select("id, nome, especialidade, cidade, honorario_soma, etapa_id, responsavel_id, responsavel:profiles(full_name)")
+      .select(
+        "id, nome, especialidade, cidade, honorario_soma, etapa_id, responsavel_id, tipo_onboarding, cnpj, cpf, indicado_por, origem_lead, responsavel:profiles(full_name)",
+      )
       .is("arquivado_em", null)
       .order("updated_at", { ascending: false }),
     supabase
@@ -34,18 +37,32 @@ export default async function ComercialBoardPage() {
   ]);
 
   const etapasAtivas = etapas ?? [];
-  const prospectsParaBoard = (prospects ?? []).map((p) => ({
-    id: p.id,
-    nome: p.nome,
-    especialidade: p.especialidade,
-    cidade: p.cidade,
-    honorario_soma: p.honorario_soma,
-    etapa_id: p.etapa_id,
-    responsavelNome:
+  const prospectsParaBoard = (prospects ?? []).map((p) => {
+    const responsavelNome =
       (p.responsavel as unknown as { full_name: string } | null)?.full_name ??
       (p.responsavel_id ? nomesEquipe.get(p.responsavel_id) : undefined) ??
-      null,
-  }));
+      null;
+    // Texto de busca montado aqui: o CPF/CNPJ entra só como dígitos, pra
+    // achar o card digitando o documento, e nunca aparece no card.
+    const documentos = [p.cnpj, p.cpf].map((d) => (d ?? "").replace(/\D/g, "")).filter(Boolean);
+    const busca = normalizarBusca(
+      [p.nome, p.especialidade, p.cidade, p.indicado_por, p.origem_lead, responsavelNome, ...documentos]
+        .filter(Boolean)
+        .join(" "),
+    );
+    return {
+      id: p.id,
+      nome: p.nome,
+      especialidade: p.especialidade,
+      cidade: p.cidade,
+      honorario_soma: p.honorario_soma,
+      etapa_id: p.etapa_id,
+      responsavelId: p.responsavel_id,
+      responsavelNome,
+      tipoOnboarding: p.tipo_onboarding,
+      busca,
+    };
+  });
 
   return (
     <div className="flex flex-col gap-6">
