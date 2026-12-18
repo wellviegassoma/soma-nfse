@@ -9,6 +9,8 @@ import { digitos, empresaPelaDica, empresasPorNome, type EmpresaRef } from "@/li
 //   3. telefone              (company_contatos_setor — hoje vazio, mas fica)
 //   4. nome do grupo/contato → só se casar com UMA empresa; vira alerta
 // Sem certeza: devolve as candidatas e o painel escolhe.
+// Empresa inativa (baixada) nunca entra: nem por vínculo antigo do grupo,
+// nem por telefone, nome ou documento no comando.
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Supa = SupabaseClient<any, any, any>;
@@ -30,7 +32,10 @@ export type EmpresaResolvida = {
 async function carregarEmpresas(admin: Supa): Promise<EmpresaRef[]> {
   const todas: EmpresaRef[] = [];
   for (let de = 0; ; de += 1000) {
-    const { data, error } = await admin.from("companies").select("id, cnpj, cpf, legal_name, trade_name").range(de, de + 999);
+    const { data, error } = await admin.from("companies").select("id, cnpj, cpf, legal_name, trade_name")
+      .eq("ativa", true)
+      .order("id")
+      .range(de, de + 999);
     if (error) throw new Error(`falha ao ler empresas: ${error.message}`);
     todas.push(
       ...(data ?? []).map((c) => ({
@@ -51,6 +56,7 @@ export async function resolverEmpresa(
   p: { contactId: string; nomeContato: string; telefone: string | null; dica: string | null; pedidoId: string },
 ): Promise<EmpresaResolvida> {
   const empresas = await carregarEmpresas(admin);
+  const ativas = new Set(empresas.map((e) => e.id));
 
   // 1. CNPJ (ou CPF de cliente pessoa física) no comando
   const pelaDica = empresaPelaDica(p.dica, empresas);
@@ -82,7 +88,7 @@ export async function resolverEmpresa(
     .select("company_id")
     .eq("origem", "DIGISAC")
     .eq("origem_contact_id", p.contactId);
-  const doGrupo = [...new Set((vinculos ?? []).map((v) => v.company_id as string))];
+  const doGrupo = [...new Set((vinculos ?? []).map((v) => v.company_id as string))].filter((id) => ativas.has(id));
   if (doGrupo.length === 1) {
     return { companyId: doGrupo[0], fonte: "VINCULO", candidatas: doGrupo, dica: resto, cnpjNaoEncontrado, grupoComVarias: false };
   }
@@ -93,9 +99,9 @@ export async function resolverEmpresa(
   // 3. Telefone
   if (p.telefone && digitos(p.telefone).length >= 8) {
     const { data } = await admin.rpc("pedido_nota_empresas_por_telefone", { p_telefone: p.telefone });
-    const porTel = ((data ?? []) as unknown[]).map((v) =>
-      typeof v === "string" ? v : String((v as Record<string, unknown>).pedido_nota_empresas_por_telefone),
-    );
+    const porTel = ((data ?? []) as unknown[])
+      .map((v) => (typeof v === "string" ? v : String((v as Record<string, unknown>).pedido_nota_empresas_por_telefone)))
+      .filter((id) => ativas.has(id));
     if (porTel.length === 1) return { companyId: porTel[0], fonte: "TELEFONE", candidatas: porTel, dica: resto, cnpjNaoEncontrado, grupoComVarias: false };
     if (porTel.length > 1) return { companyId: null, fonte: null, candidatas: porTel, dica: resto, cnpjNaoEncontrado, grupoComVarias: false };
   }

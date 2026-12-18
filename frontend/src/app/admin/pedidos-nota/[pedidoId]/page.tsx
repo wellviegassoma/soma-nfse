@@ -8,7 +8,7 @@ import { formatarCnpjTecnico } from "@/lib/formatters";
 import { Card } from "@/components/ui/Card";
 import { Alert } from "@/components/ui/Alert";
 import { Selo, STATUS_PEDIDO, FONTE_EMPRESA } from "../status";
-import { EscolherEmpresa, AcoesPedido, ColarMensagem } from "./AcoesPedido";
+import { EscolherEmpresa, AcoesPedido, ColarMensagem, ReativarPedido } from "./AcoesPedido";
 import { ItemRascunho, type ItemView } from "./ItemRascunho";
 
 export const metadata = { title: "Pedido de nota — Painel SOMA" };
@@ -28,7 +28,7 @@ export default async function PedidoNotaPage(props: { params: Promise<{ pedidoId
   const { data: pedido } = await supabase
     .from("pedidos_nota")
     .select(
-      "id, created_at, status, contato_nome, contato_eh_grupo, company_id, empresa_fonte, companies_candidatas, dica_atendente, mensagens, anexos, erro, ia_modelo, ia_custo_usd, company:companies(legal_name, trade_name)",
+      "id, created_at, status, contato_nome, contato_eh_grupo, company_id, empresa_fonte, companies_candidatas, dica_atendente, mensagens, anexos, erro, ia_modelo, ia_custo_usd, descartado_motivo, company:companies(legal_name, trade_name, ativa)",
     )
     .eq("id", pedidoId)
     .maybeSingle();
@@ -106,10 +106,20 @@ export default async function PedidoNotaPage(props: { params: Promise<{ pedidoId
           ) : null}
           <Selo s={pedido.status} mapa={STATUS_PEDIDO} />
           {aberto ? <AcoesPedido pedidoId={pedidoId} podeReler={Boolean(companyId)} /> : null}
+          {pedido.status === "DESCARTADO" ? <ReativarPedido pedidoId={pedidoId} /> : null}
         </div>
       </div>
 
       {pedido.erro ? <Alert tone="warning">{pedido.erro}</Alert> : null}
+      {pedido.status === "DESCARTADO" && pedido.descartado_motivo ? (
+        <Alert tone="warning">Motivo do descarte: {pedido.descartado_motivo}</Alert>
+      ) : null}
+      {empresa && empresa.ativa === false ? (
+        <Alert tone="warning">
+          A empresa deste pedido está inativa (baixada).{" "}
+          {aberto ? "Troque para a empresa certa antes de emitir." : pedido.status === "DESCARTADO" ? "Ao reativar, o pedido volta sem empresa para escolher a certa." : ""}
+        </Alert>
+      ) : null}
 
       {aberto && empresas.length && !itens.some((i) => ["APROVADO", "EMITIDO"].includes(i.status)) ? (
         !companyId || pedido.status === "RECEBIDO" || pedido.status === "ERRO" ? (

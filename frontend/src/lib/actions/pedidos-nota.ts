@@ -62,6 +62,9 @@ export async function definirEmpresaPedido(_prev: AcaoState, formData: FormData)
   if (negado) return { error: negado };
 
   const supabase = await createClient();
+  const { data: empresa } = await supabase.from("companies").select("ativa").eq("id", companyId).maybeSingle();
+  if (!empresa) return { error: "Empresa não encontrada." };
+  if (!empresa.ativa) return { error: "Essa empresa está inativa (baixada). Escolha outra." };
   const { data: pedido } = await supabase
     .from("pedidos_nota")
     .select("id, status, origem, origem_contact_id, contato_nome")
@@ -186,6 +189,49 @@ export async function descartarPedido(_prev: AcaoState, formData: FormData): Pro
   revalidatePath(caminho(pedidoId));
   revalidatePath("/admin/pedidos-nota");
   return { ok: "Pedido descartado." };
+}
+
+/**
+ * Desfaz o descarte: os rascunhos descartados voltam e o pedido reabre.
+ * Se a empresa do pedido estiver inativa (baixada), o pedido volta sem
+ * empresa e sem os rascunhos dela, para escolher a certa.
+ */
+export async function reativarPedido(_prev: AcaoState, formData: FormData): Promise<AcaoState> {
+  const pedidoId = String(formData.get("pedidoId") ?? "");
+  const supabase = await createClient();
+  const { data: pedido } = await supabase
+    .from("pedidos_nota")
+    .select("company_id, status, company:companies(ativa)")
+    .eq("id", pedidoId)
+    .maybeSingle();
+  if (!pedido) return { error: "Pedido não encontrado." };
+  const negado = await exigirEmissor(pedido.company_id);
+  if (negado) return { error: negado };
+  if (pedido.status !== "DESCARTADO") return { error: "Esse pedido não está descartado." };
+
+  const empresa = Array.isArray(pedido.company) ? pedido.company[0] : pedido.company;
+  const empresaInativa = Boolean(pedido.company_id) && empresa?.ativa === false;
+  if (empresaInativa || !pedido.company_id) {
+    const { error } = await supabase
+      .from("pedidos_nota")
+      .update({ status: "RECEBIDO", descartado_motivo: null, erro: null, ...(empresaInativa ? { company_id: null, empresa_fonte: null } : {}) })
+      .eq("id", pedidoId);
+    if (error) return { error: `Não foi possível reativar: ${error.message}` };
+  } else {
+    await supabase.from("pedido_nota_itens").update({ status: "RASCUNHO" }).eq("pedido_id", pedidoId).eq("status", "DESCARTADO");
+    await supabase.from("pedidos_nota").update({ descartado_motivo: null }).eq("id", pedidoId);
+    await atualizarStatusPedido(pedidoId);
+    const { data: depois } = await supabase.from("pedidos_nota").select("status").eq("id", pedidoId).maybeSingle();
+    // Sem rascunho nenhum: volta como recebido, para "Ler de novo".
+    if (depois?.status === "DESCARTADO") await supabase.from("pedidos_nota").update({ status: "RECEBIDO" }).eq("id", pedidoId);
+  }
+  revalidatePath(caminho(pedidoId));
+  revalidatePath("/admin/pedidos-nota");
+  return {
+    ok: empresaInativa
+      ? "Pedido reativado. A empresa dele estava inativa: escolha a empresa certa."
+      : "Pedido reativado.",
+  };
 }
 
 // ---------------------------------------------------------------------------

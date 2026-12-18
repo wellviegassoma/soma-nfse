@@ -4,7 +4,7 @@ import { useActionState, useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Alert } from "@/components/ui/Alert";
-import { colarMensagemPedido, definirEmpresaPedido, descartarPedido, reextrairPedido } from "@/lib/actions/pedidos-nota";
+import { colarMensagemPedido, definirEmpresaPedido, descartarPedido, reativarPedido, reextrairPedido } from "@/lib/actions/pedidos-nota";
 
 function Resultado({ s }: { s: { error?: string; ok?: string } | undefined }) {
   if (s?.error) return <Alert>{s.error}</Alert>;
@@ -98,6 +98,21 @@ export function AcoesPedido({ pedidoId, podeReler }: { pedidoId: string; podeRel
         </form>
       </div>
       <Resultado s={sReler ?? sDesc} />
+    </div>
+  );
+}
+
+export function ReativarPedido({ pedidoId }: { pedidoId: string }) {
+  const [state, action, pending] = useActionState(reativarPedido, undefined);
+  return (
+    <div className="flex flex-col items-end gap-2">
+      <form action={action}>
+        <input type="hidden" name="pedidoId" value={pedidoId} />
+        <Button type="submit" variant="secondary" loading={pending}>
+          Reativar pedido
+        </Button>
+      </form>
+      <Resultado s={state} />
     </div>
   );
 }
