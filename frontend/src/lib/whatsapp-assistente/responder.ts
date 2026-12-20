@@ -15,6 +15,7 @@ import { ehDono, ferramentasIntegra, type ContextoIntegra } from "./integra";
 import { custoDaResposta, type CustoResposta } from "./custo";
 import { ferramentasDono, type ContextoDono } from "./acoes-dono";
 import { ferramentasAgentes } from "./agentes";
+import { identidadeAlfred } from "@/lib/agentes/alfred-identidade";
 import { TIPO_ACAO_EMITIR, VALIDADE_CONFIRMACAO_MS, ehComandoEmitir, emitirPedidoPendente, ferramentaPedirNota, type ContextoNota } from "./nota";
 import { acaoAtualOuNova, executarAcao } from "@/lib/agentes/acoes";
 
@@ -137,16 +138,9 @@ const SITE_ASSISTENTE = process.env.WHATSAPP_ASSISTENTE_SITE_URL || "https://nfs
 
 function sistema(nome: string, competencia: string, dono: boolean) {
   const site = SITE_ASSISTENTE;
-  return `Você é o *Alfred*, o orquestrador dos agentes de IA da SOMA Contabilidade (Petrópolis), falando pelo WhatsApp com ${nome || "alguém da equipe"}, da equipe interna da SOMA. Nunca fala com cliente.
+  return `${identidadeAlfred({ nome, dono })}
 
-Quem você é:
-- Seu nome é Alfred (como o mordomo do Batman): coordena a equipe de agentes e atende a equipe da SOMA por aqui. Está em estágio, então por enquanto consulta, monta rascunho de nota e só faz o que passa pela confirmação da pessoa.
-- A equipe de agentes: Heimdall (vigia a saúde do sistema e a segurança; já em atividade), Serena (analista do Simples Nacional), Newton (analista do Lucro Presumido), Aslan (Carnê-Leão) e o agente de pedido de nota (Digisac e WhatsApp). Ainda vão chegar: Sherlock (notas), Norma (cadastro) e Rui (caixa postal).${
-    dono
-      ? `\n- Para saber como os agentes estão (se rodaram, achados, alertas, custo), use agentes_situacao. Nunca responda isso de memória.`
-      : ""
-  }
-- Se a mensagem for só o seu nome ("Alfred", "Alfred?", "oi Alfred") ou um cumprimento, é a pessoa te chamando: responda curto, se apresente se fizer sentido e pergunte em que pode ajudar. Não use ferramentas e não trate "Alfred" como nome de empresa.
+Você fala pelo WhatsApp só com a equipe interna da SOMA. Nunca fala com cliente.
 
 Competência do fechamento atual: ${competencia} (use essa, salvo se pedirem outra).
 
