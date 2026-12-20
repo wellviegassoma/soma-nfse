@@ -8,6 +8,7 @@ import { gerarDanfse } from "@/lib/pedido-nota/devolver";
 import { resumirNota } from "@/lib/pedido-nota/resumo-nota";
 import { comoUsuario } from "@/lib/supabase/sessao-servidor";
 import { enviarDocumento, enviarTexto } from "./meta";
+import { cancelarAcoes, criarAcao } from "@/lib/agentes/acoes";
 
 // Emitir nota pela conversa com o Assistente (docs/assistente-whatsapp.md).
 //
@@ -26,6 +27,8 @@ import { enviarDocumento, enviarTexto } from "./meta";
 //    (comoUsuario), pelo mesmo núcleo do botão "Aprovar e emitir".
 
 export const VALIDADE_CONFIRMACAO_MS = 30 * 60 * 1000;
+/** Tipo da ação na trava única (lib/agentes/acoes.ts). */
+export const TIPO_ACAO_EMITIR = "NOTA_EMITIR";
 const COMANDO_EMITIR = /^(emitir|emite|pode emitir|emitir nota|emite a nota|emitir a nota)[.!\s]*$/i;
 
 export function ehComandoEmitir(texto: string) {
@@ -152,6 +155,7 @@ export function montarResumo(r: Awaited<ReturnType<typeof lerPedido>>, site: str
 async function descartarSubstituido(db: SupabaseClient, pedidoId: string) {
   const { data: itens } = await db.from("pedido_nota_itens").select("status").eq("pedido_id", pedidoId);
   if ((itens ?? []).some((i) => i.status === "APROVADO" || i.status === "EMITIDO")) return;
+  await cancelarAcoes(db, TIPO_ACAO_EMITIR, pedidoId, "Rascunho substituído na conversa.").catch(() => undefined);
   await db.from("pedido_nota_itens").update({ status: "DESCARTADO" }).eq("pedido_id", pedidoId).in("status", ["RASCUNHO", "ERRO"]);
   await db
     .from("pedidos_nota")
@@ -238,6 +242,23 @@ export function ferramentaPedirNota(ctx: ContextoNota) {
       }
       const { texto, podeEmitir } = montarResumo(await lerPedido(db, pedidoId), ctx.site);
       ctx.criados.push({ pedidoId, resumo: texto, podeEmitir });
+      // Trava única: a emissão fica registrada como ação pendente (nível 2)
+      // até o "emitir" — aparece no painel do Alfred. Falhar aqui não impede
+      // o rascunho: o "emitir" cria a ação se ela não existir.
+      if (podeEmitir) {
+        await criarAcao(db, {
+          agente: "alfred",
+          tipo: TIPO_ACAO_EMITIR,
+          nivel: 2,
+          descricao: "Emitir a(s) nota(s) do rascunho mostrado no WhatsApp",
+          entidade: "pedido_nota",
+          entidadeId: pedidoId,
+          companyId,
+          canal: "WHATSAPP",
+          pedidoPor: ctx.profileId,
+          validadeMs: VALIDADE_CONFIRMACAO_MS,
+        }).catch((e) => console.error("[assistente-whatsapp] ação pendente:", e instanceof Error ? e.message : e));
+      }
       return {
         pedidoId,
         podeEmitirPeloWhatsApp: podeEmitir,

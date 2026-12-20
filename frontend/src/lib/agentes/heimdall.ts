@@ -427,6 +427,29 @@ const checarSeguranca: Checagem = {
   },
 };
 
+// Ação da trava (lib/agentes/acoes.ts) que começou e não terminou: a função
+// morreu no meio — pode ter emitido nota sem resposta para a pessoa.
+const checarAcoes: Checagem = {
+  categoria: "acoes",
+  async rodar(admin, agora) {
+    const { data, error } = await admin
+      .from("acoes_pendentes")
+      .select("id, agente, tipo, descricao, entidade, entidade_id, executado_em, pedido_por")
+      .eq("status", "EXECUTANDO")
+      .lt("executado_em", new Date(agora.getTime() - 10 * MIN).toISOString())
+      .limit(50);
+    if (error) throw new Error(`acoes_pendentes: ${error.message}`);
+    return (data ?? []).map((a) => ({
+      chave: `acoes:travada:${a.id}`,
+      categoria: "acoes",
+      gravidade: "ALTA" as const,
+      titulo: `Ação "${a.tipo}" começou e não terminou`,
+      detalhe: `${a.descricao}. Confira se saiu (ex.: nota emitida sem resposta no WhatsApp).`,
+      evidencia: a,
+    }));
+  },
+};
+
 const CHECAGENS: Checagem[] = [
   checarCrons,
   checarFilaBuscaNotas,
@@ -435,6 +458,7 @@ const CHECAGENS: Checagem[] = [
   checarSei,
   checarNfeCompras,
   checarSeguranca,
+  checarAcoes,
 ];
 
 export type ResultadoHeimdall = {

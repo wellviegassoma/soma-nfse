@@ -1,6 +1,8 @@
 import { NextResponse, after } from "next/server";
 import { assinaturaValida, verifyTokenValido } from "@/lib/whatsapp-assistente/meta";
-import { responderMensagem, type MensagemRecebida } from "@/lib/whatsapp-assistente/responder";
+import { type MensagemRecebida } from "@/lib/whatsapp-assistente/responder";
+// Cada resposta fica registrada como execução do Alfred (docs/orquestrador.md).
+import { responderComRegistro } from "@/lib/agentes/alfred";
 
 // Webhook do Assistente da SOMA no WhatsApp (Cloud API oficial da Meta).
 // Ver docs/assistente-whatsapp.md.
@@ -78,7 +80,7 @@ export async function POST(request: Request) {
   after(async () => {
     for (const m of mensagens) {
       try {
-        const r = await responderMensagem(m);
+        const r = await responderComRegistro(m);
         console.log("[assistente-whatsapp]", r);
       } catch (e) {
         console.error("[assistente-whatsapp] falha:", e instanceof Error ? e.message : e);

@@ -14,7 +14,8 @@ import { soDigitos, variantesTelefone } from "./telefone";
 import { ehDono, ferramentasIntegra, type ContextoIntegra } from "./integra";
 import { custoDaResposta, type CustoResposta } from "./custo";
 import { ferramentasDono, type ContextoDono } from "./acoes-dono";
-import { VALIDADE_CONFIRMACAO_MS, ehComandoEmitir, emitirPedidoPendente, ferramentaPedirNota, type ContextoNota } from "./nota";
+import { TIPO_ACAO_EMITIR, VALIDADE_CONFIRMACAO_MS, ehComandoEmitir, emitirPedidoPendente, ferramentaPedirNota, type ContextoNota } from "./nota";
+import { acaoAtualOuNova, executarAcao } from "@/lib/agentes/acoes";
 
 // Assistente da SOMA no WhatsApp (docs/assistente-whatsapp.md).
 // Consulta o sistema e monta rascunho de nota (pedirNota). A única ação que
@@ -205,7 +206,21 @@ async function textoDoAudio(m: MensagemRecebida): Promise<string | null> {
   }
 }
 
-export async function responderMensagem(m: MensagemRecebida): Promise<string> {
+/**
+ * O que aconteceu na resposta, para o registro do Alfred
+ * (lib/agentes/alfred.ts). Preenchido aos poucos; nunca muda a resposta.
+ */
+export type Telemetria = {
+  profileId?: string;
+  tipo?: "conversa" | "emitir" | "nova_conversa" | "audio_falhou";
+  ferramentas?: string[];
+  custoUsd?: number;
+  modelo?: string;
+  emitidas?: number;
+  erro?: string;
+};
+
+export async function responderMensagem(m: MensagemRecebida, t: Telemetria = {}): Promise<string> {
   const db = createAdminClient();
 
   const autorizado = await autorizar(db, m.de);
@@ -215,6 +230,7 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
     return "nao_autorizado";
   }
   if (await jaProcessada(db, m.wamid)) return "duplicada";
+  t.profileId = autorizado.profileId;
 
   await marcarLidaDigitando(m.wamid);
 
@@ -222,7 +238,10 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
   let veioDeAudio = false;
   if (m.tipo === "audio") {
     const transcrito = await textoDoAudio(m);
-    if (!transcrito) return "audio_nao_transcrito";
+    if (!transcrito) {
+      t.tipo = "audio_falhou";
+      return "audio_nao_transcrito";
+    }
     texto = transcrito;
     veioDeAudio = true;
   } else if (m.tipo === "text" && m.texto?.trim()) {
@@ -237,6 +256,7 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
   const conversaId = await conversaAtual(db, autorizado.profileId, pedeNova);
   if (pedeNova) {
     await db.from("chat_ia_mensagens").insert({ conversa_id: conversaId, role: "user", content: texto, tool_calls: { canal: "whatsapp", wamid: m.wamid } });
+    t.tipo = "nova_conversa";
     await enviarTexto(m.de, "Pronto, conversa nova. O que você quer consultar?");
     return "nova_conversa";
   }
@@ -270,18 +290,51 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
       await enviarTexto(m.de, respostaEmitir);
     } else {
       try {
-        const r = await emitirPedidoPendente({
-          db,
-          pedidoId: pend.pedidoNota,
-          email: autorizado.email,
-          profileId: autorizado.profileId,
-          telefone: m.de,
-          site: SITE_ASSISTENTE,
+        // Trava única (docs/orquestrador.md): a emissão é uma ação de nível 2
+        // e a palavra "emitir" é a aprovação. Só uma execução por rascunho —
+        // um segundo "emitir" no meio da primeira não emite de novo.
+        const pedidoId = pend.pedidoNota;
+        const acao = await acaoAtualOuNova(db, {
+          agente: "alfred",
+          tipo: TIPO_ACAO_EMITIR,
+          nivel: 2,
+          descricao: "Emitir a(s) nota(s) do rascunho mostrado no WhatsApp",
+          entidade: "pedido_nota",
+          entidadeId: pedidoId,
+          canal: "WHATSAPP",
+          pedidoPor: autorizado.profileId,
+          validadeMs: VALIDADE_CONFIRMACAO_MS,
         });
-        respostaEmitir = r.texto;
-        emitidas = r.emitidas;
-        // Recusado antes de emitir (alerta, sem permissão…): ainda não foi enviado.
-        if (!r.enviado) await enviarTexto(m.de, respostaEmitir);
+        const exec = await executarAcao(db, acao, { por: autorizado.profileId, via: "WHATSAPP_PALAVRA" }, async () => {
+          const r = await emitirPedidoPendente({
+            db,
+            pedidoId,
+            email: autorizado.email,
+            profileId: autorizado.profileId,
+            telefone: m.de,
+            site: SITE_ASSISTENTE,
+          });
+          return {
+            saida: r,
+            registro: {
+              executou: r.emitidas.length > 0,
+              resultado: { emitidas: r.emitidas },
+              erro: r.emitidas.length ? null : r.texto,
+            },
+          };
+        });
+        if (exec.estado === "EXECUTADA" || exec.estado === "FALHOU") {
+          respostaEmitir = exec.saida.texto;
+          emitidas = exec.saida.emitidas;
+          // Recusado antes de emitir (alerta, sem permissão…): ainda não foi enviado.
+          if (!exec.saida.enviado) await enviarTexto(m.de, respostaEmitir);
+        } else {
+          respostaEmitir =
+            exec.estado === "EM_ANDAMENTO"
+              ? "Já estou emitindo esse rascunho — aguarde a resposta anterior."
+              : `A confirmação desse rascunho venceu (vale 30 min). Peça de novo ou emita pelo painel: ${SITE_ASSISTENTE}/admin/pedidos-nota/${pedidoId}`;
+          await enviarTexto(m.de, respostaEmitir);
+        }
       } catch (e) {
         console.error("[assistente-whatsapp] emissão:", e instanceof Error ? e.message : e);
         respostaEmitir = `Não consegui emitir agora. Confira no painel antes de tentar de novo (pode ter saído): ${SITE_ASSISTENTE}/admin/pedidos-nota/${pend.pedidoNota}`;
@@ -307,6 +360,8 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
     } catch {
       // auditoria nunca derruba a resposta
     }
+    t.tipo = "emitir";
+    t.emitidas = emitidas.length;
     return emitidas.length ? "nota_emitida" : "emitir_sem_emissao";
   }
 
@@ -394,9 +449,15 @@ export async function responderMensagem(m: MensagemRecebida): Promise<string> {
     );
     usadas = resultado.steps.flatMap((s) => s.toolCalls.map((t) => t.toolName));
     custo = custoDaResposta(modelo, resultado.totalUsage);
+    t.tipo = "conversa";
+    t.ferramentas = usadas;
+    t.custoUsd = custo.usd ?? 0;
+    t.modelo = modelo;
     resposta = resultado.text.replace(/\[nota interna:[^\]]*\]/gi, "").trim() || "Não consegui montar uma resposta. Pode reformular a pergunta?";
   } catch (e) {
     console.error("[assistente-whatsapp] falha na IA:", e instanceof Error ? e.message : e);
+    t.tipo = "conversa";
+    t.erro = `Falha na IA: ${e instanceof Error ? e.message : String(e)}`;
     resposta = "Tive um problema para consultar o sistema agora. Tenta de novo em alguns minutos.";
   }
 

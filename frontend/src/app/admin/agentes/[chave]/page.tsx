@@ -39,7 +39,7 @@ export default async function AgentePage(props: PageProps<"/admin/agentes/[chave
   const b = boletins.find((x) => x.agente.chave === chave);
   if (!b) notFound();
 
-  const [{ data: abertosRaw }, { data: recentesRaw }, { data: execucoes }, crons] = await Promise.all([
+  const [{ data: abertosRaw }, { data: recentesRaw }, { data: execucoes }, crons, { data: acoes }] = await Promise.all([
     supabase
       .from("agente_achados")
       .select("id, categoria, gravidade, titulo, detalhe, evidencia, status, ocorrencias, primeira_vez, ultima_vez, resolvido_em, resolvido_por, feedback")
@@ -56,11 +56,17 @@ export default async function AgentePage(props: PageProps<"/admin/agentes/[chave
       .limit(30),
     supabase
       .from("agente_execucoes")
-      .select("id, origem, iniciado_em, finalizado_em, status, universo, verificados, pulados, motivo_pulo, achados_novos, achados_resolvidos, custo_usd, erro")
+      .select("id, origem, iniciado_em, finalizado_em, status, universo, verificados, pulados, motivo_pulo, achados_novos, achados_resolvidos, custo_usd, erro, resumo, pessoa:profiles!agente_execucoes_pedido_por_fkey(full_name)")
       .eq("agente", chave)
       .order("iniciado_em", { ascending: false })
       .limit(30),
     chave === "heimdall" ? estadoDosCrons(supabase).catch(() => null) : Promise.resolve(null),
+    supabase
+      .from("acoes_pendentes")
+      .select("id, tipo, nivel, descricao, entidade, entidade_id, status, criado_em, expira_em, aprovado_via, aprovado_em, erro, resultado, pessoa:profiles!acoes_pendentes_pedido_por_fkey(full_name)")
+      .eq("agente", chave)
+      .order("criado_em", { ascending: false })
+      .limit(30),
   ]);
 
   const ordemGravidade: Record<string, number> = { CRITICA: 0, ALTA: 1, MEDIA: 2, BAIXA: 3 };
@@ -144,6 +150,54 @@ export default async function AgentePage(props: PageProps<"/admin/agentes/[chave
         </section>
       )}
 
+      {(acoes ?? []).length > 0 && (
+        <section className="flex flex-col gap-2">
+          <h2 className="text-sm font-semibold text-foreground">Ações pela trava ({(acoes ?? []).length})</h2>
+          <Card className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-left text-xs text-foreground/50">
+                <tr className="border-b border-border">
+                  <th className="px-4 py-2 font-medium">Quando</th>
+                  <th className="px-4 py-2 font-medium">Ação</th>
+                  <th className="px-4 py-2 font-medium">Nível</th>
+                  <th className="px-4 py-2 font-medium">Pedido por</th>
+                  <th className="px-4 py-2 font-medium">Situação</th>
+                  <th className="px-4 py-2 font-medium">Detalhe</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {(acoes ?? []).map((a) => {
+                  const st = situacaoAcao(a.status as string, a.expira_em as string | null, agora);
+                  return (
+                    <tr key={a.id as string}>
+                      <td className="px-4 py-2 text-xs">{formatarDataHora(a.criado_em as string)}</td>
+                      <td className="px-4 py-2 text-xs">
+                        {a.entidade === "pedido_nota" && a.entidade_id ? (
+                          <Link href={`/admin/pedidos-nota/${a.entidade_id}`} className="text-brand hover:underline">
+                            {a.descricao as string}
+                          </Link>
+                        ) : (
+                          (a.descricao as string)
+                        )}
+                      </td>
+                      <td className="px-4 py-2 text-xs text-foreground/60">{a.nivel as number}</td>
+                      <td className="px-4 py-2 text-xs text-foreground/60">{nomePessoa(a.pessoa) ?? "—"}</td>
+                      <td className={cn("px-4 py-2 text-xs font-medium", st.classe)}>
+                        {st.texto}
+                        {a.aprovado_via === "WHATSAPP_PALAVRA" ? " · pelo WhatsApp" : a.aprovado_via === "SISTEMA" ? " · pelo sistema" : ""}
+                      </td>
+                      <td className="max-w-sm truncate px-4 py-2 text-xs text-foreground/60" title={(a.erro as string | null) ?? undefined}>
+                        {(a.erro as string | null) ?? (a.resultado ? JSON.stringify(a.resultado) : "")}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </Card>
+        </section>
+      )}
+
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-semibold text-foreground">Execuções recentes</h2>
         <Card className="overflow-x-auto">
@@ -166,7 +220,10 @@ export default async function AgentePage(props: PageProps<"/admin/agentes/[chave
                 {(execucoes ?? []).map((e) => (
                   <tr key={e.id as string}>
                     <td className="px-4 py-2 text-xs">{formatarDataHora(e.iniciado_em as string)}</td>
-                    <td className="px-4 py-2 text-xs text-foreground/60">{e.origem as string}</td>
+                    <td className="px-4 py-2 text-xs text-foreground/60">
+                      {e.origem as string}
+                      {nomePessoa(e.pessoa) ? ` · ${nomePessoa(e.pessoa)}` : ""}
+                    </td>
                     <td
                       className={cn(
                         "px-4 py-2 text-xs font-medium",
@@ -182,8 +239,8 @@ export default async function AgentePage(props: PageProps<"/admin/agentes/[chave
                       {e.achados_novos as number} / {e.achados_resolvidos as number}
                     </td>
                     <td className="px-4 py-2 text-xs text-foreground/60">US$ {Number(e.custo_usd ?? 0).toFixed(2)}</td>
-                    <td className="max-w-md truncate px-4 py-2 text-xs text-foreground/60" title={(e.erro ?? e.motivo_pulo ?? "") as string}>
-                      {(e.erro ?? e.motivo_pulo ?? "") as string}
+                    <td className="max-w-md truncate px-4 py-2 text-xs text-foreground/60" title={observacao(e)}>
+                      {observacao(e)}
                     </td>
                   </tr>
                 ))}
@@ -201,4 +258,38 @@ export default async function AgentePage(props: PageProps<"/admin/agentes/[chave
       </section>
     </div>
   );
+}
+
+type Pessoa = { full_name: string | null } | { full_name: string | null }[] | null;
+
+function nomePessoa(p: unknown): string | null {
+  const x = Array.isArray(p) ? (p as Pessoa[])[0] : (p as Pessoa);
+  return (x && !Array.isArray(x) ? x.full_name : null) ?? null;
+}
+
+/** Erro, checagem pulada ou, num atendimento do WhatsApp, o que foi feito. */
+function observacao(e: { erro?: unknown; motivo_pulo?: unknown; resumo?: unknown }): string {
+  if (e.erro) return String(e.erro);
+  if (e.motivo_pulo) return String(e.motivo_pulo);
+  const r = (e.resumo ?? {}) as { tipo?: string; ferramentas?: string[]; emitidas?: number; resultado?: string };
+  if (r.tipo === "emitir") return `"emitir" · ${r.emitidas ?? 0} nota(s) emitida(s)`;
+  if (r.tipo === "conversa") return r.ferramentas?.length ? `Consultou: ${[...new Set(r.ferramentas)].join(", ")}` : "Conversa sem consulta";
+  if (r.tipo === "nova_conversa") return "Conversa nova";
+  if (r.tipo === "audio_falhou") return "Áudio não transcrito";
+  return "";
+}
+
+const SITUACAO_ACAO: Record<string, { texto: string; classe: string }> = {
+  PENDENTE: { texto: "Aguardando aprovação", classe: "text-warning" },
+  EXECUTANDO: { texto: "Executando", classe: "text-brand" },
+  EXECUTADA: { texto: "Executada", classe: "text-success" },
+  FALHOU: { texto: "Não executou", classe: "text-danger" },
+  RECUSADA: { texto: "Recusada", classe: "text-foreground/50" },
+  CANCELADA: { texto: "Cancelada", classe: "text-foreground/50" },
+  VENCIDA: { texto: "Venceu sem aprovação", classe: "text-foreground/50" },
+};
+
+function situacaoAcao(status: string, expiraEm: string | null, agora: number) {
+  if (status === "PENDENTE" && expiraEm && Date.parse(expiraEm) < agora) return SITUACAO_ACAO.VENCIDA;
+  return SITUACAO_ACAO[status] ?? { texto: status, classe: "" };
 }
