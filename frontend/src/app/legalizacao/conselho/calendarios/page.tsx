@@ -2,17 +2,18 @@ import Link from "next/link";
 import { Card } from "@/components/ui/Card";
 import { createClient } from "@/lib/supabase/server";
 import { temPermissao } from "@/lib/auth";
-import { anoCampanhaPadrao, type Calendario } from "@/lib/conselho-classe";
-import { dataBr } from "@/lib/conselho-classe-regras";
+import { anoCampanhaPadrao, listarSiglasConselho, type Calendario } from "@/lib/conselho-classe";
+import { dataBr, rotuloSigla } from "@/lib/conselho-classe-regras";
 import { CalendarioForm } from "./CalendarioForm";
 
 export const metadata = { title: "Calendários — Conselho de Classe" };
 
 export default async function CalendariosPage() {
   const db = await createClient();
-  const [{ data }, podeEditar] = await Promise.all([
+  const [{ data }, podeEditar, siglas] = await Promise.all([
     db.from("conselho_calendarios").select("*").order("ano", { ascending: false }).order("sigla"),
     temPermissao("legalizacao.editar"),
+    listarSiglasConselho(),
   ]);
   const cal = (data ?? []) as Calendario[];
   const anos = [...new Set(cal.map((c) => c.ano))];
@@ -34,7 +35,7 @@ export default async function CalendariosPage() {
       {podeEditar && (
         <Card className="p-5">
           <div className="mb-3 text-sm font-semibold">Novo calendário</div>
-          <CalendarioForm anoPadrao={anoPadrao} />
+          <CalendarioForm anoPadrao={anoPadrao} siglas={siglas} />
         </Card>
       )}
 
@@ -49,7 +50,7 @@ export default async function CalendariosPage() {
                 <details key={c.id} className="group px-4 py-3">
                   <summary className="flex cursor-pointer flex-wrap items-center gap-x-6 gap-y-1 text-sm">
                     <span className="w-40 font-semibold">
-                      {c.nome ?? c.sigla} <span className="font-normal text-foreground/50">{c.sigla}-{c.uf}</span>
+                      {c.nome ?? rotuloSigla(c.sigla)} <span className="font-normal text-foreground/50">{rotuloSigla(c.sigla)}-{c.uf}</span>
                     </span>
                     <span>Vence {dataBr(c.vencimento)}</span>
                     <span className="text-foreground/60">
@@ -59,7 +60,7 @@ export default async function CalendariosPage() {
                   </summary>
                   {podeEditar && (
                     <div className="mt-3">
-                      <CalendarioForm anoPadrao={anoPadrao} atual={c} />
+                      <CalendarioForm anoPadrao={anoPadrao} atual={c} siglas={siglas} />
                     </div>
                   )}
                 </details>

@@ -1,38 +1,63 @@
 // Regras do Conselho de Classe (docs/conselho-de-classe.md) — puras, sem
 // banco: usadas no servidor (geração da campanha, ações) e no cliente (tela).
 
-export const SIGLAS_CONSELHO = [
-  "CRM",
-  "CRO",
-  "CREFITO",
-  "COREN",
-  "CRN",
-  "CRP",
-  "CRFA",
-  "CRF",
-  "CRBM",
-  "CRMV",
-  "OUTRO",
-] as const;
-export type SiglaConselho = (typeof SIGLAS_CONSELHO)[number];
+// A sigla é livre (só letras, 2 a 10): a lista da tela é a dos conselhos
+// conhecidos abaixo + toda sigla que já foi usada no sistema (fase_do).
+export type SiglaConselho = string;
 
-export const NOME_SIGLA: Record<SiglaConselho, string> = {
-  CRM: "CRM — Medicina",
-  CRO: "CRO — Odontologia",
-  CREFITO: "CREFITO — Fisioterapia e T.O.",
-  COREN: "COREN — Enfermagem",
-  CRN: "CRN — Nutrição",
-  CRP: "CRP — Psicologia",
-  CRFA: "CRFa — Fonoaudiologia",
-  CRF: "CRF — Farmácia",
-  CRBM: "CRBM — Biomedicina",
-  CRMV: "CRMV — Medicina Veterinária",
-  OUTRO: "Outro conselho",
+/** Conselhos conhecidos, com a área — aparecem sempre na lista. */
+export const CONSELHOS_CONHECIDOS: Record<string, string> = {
+  CRM: "Medicina",
+  CRO: "Odontologia",
+  CREFITO: "Fisioterapia e Terapia Ocupacional",
+  COREN: "Enfermagem",
+  CRN: "Nutrição",
+  CRP: "Psicologia",
+  CRFA: "Fonoaudiologia",
+  CRF: "Farmácia",
+  CRBM: "Biomedicina",
+  CRMV: "Medicina Veterinária",
+  CREF: "Educação Física",
+  CRTR: "Técnicos em Radiologia",
+  CRESS: "Serviço Social",
+  CRC: "Contabilidade",
+  CRA: "Administração",
+  CAU: "Arquitetura e Urbanismo",
+  CREA: "Engenharia e Agronomia",
+  CRECI: "Corretores de Imóveis",
+  CORE: "Representantes Comerciais",
+  CRQ: "Química",
+  OAB: "Advocacia",
 };
 
-/** "CRM-RJ", "CREFITO-RJ", "Outro (nome)-SP". */
+/** "crc", "C.R.C." → "CRC". Devolve null se não for uma sigla válida. */
+export function normalizarSigla(s: string | null | undefined): string | null {
+  const v = (s ?? "").replace(/[^A-Za-z]/g, "").toUpperCase();
+  return /^[A-Z]{2,10}$/.test(v) ? v : null;
+}
+
+/** Como a sigla aparece na tela ("CRFA" → "CRFa"). */
+export function rotuloSigla(s: string): string {
+  return s === "CRFA" ? "CRFa" : s;
+}
+
+/** "CRM — Medicina"; sigla nova sem área conhecida fica só a sigla. */
+export function nomeSigla(s: string): string {
+  return CONSELHOS_CONHECIDOS[s] ? `${rotuloSigla(s)} — ${CONSELHOS_CONHECIDOS[s]}` : rotuloSigla(s);
+}
+
+/** Conhecidos (na ordem acima) + siglas já usadas no sistema, sem repetir. */
+export function listaSiglas(usadas: string[] = []): string[] {
+  const conhecidas = Object.keys(CONSELHOS_CONHECIDOS);
+  const extras = [...new Set(usadas.map(normalizarSigla).filter((s): s is string => !!s))]
+    .filter((s) => !conhecidas.includes(s) && s !== "OUTRO")
+    .sort();
+  return [...conhecidas, ...extras];
+}
+
+/** "CRM-RJ", "CRC-MG". */
 export function rotuloConselho(c: { sigla: string; uf: string; nome_outro?: string | null }): string {
-  const base = c.sigla === "OUTRO" ? c.nome_outro || "Outro" : c.sigla === "CRFA" ? "CRFa" : c.sigla;
+  const base = c.sigla === "OUTRO" ? c.nome_outro || "Outro" : rotuloSigla(c.sigla);
   return `${base}-${c.uf}`;
 }
 

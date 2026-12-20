@@ -1,9 +1,9 @@
 "use client";
 
-import { useActionState, useState, useTransition } from "react";
+import { useActionState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { inativarConselhoEmpresa, salvarConselhoEmpresa } from "@/lib/actions/conselho-classe";
-import { NOME_SIGLA, SIGLAS_CONSELHO } from "@/lib/conselho-classe-regras";
+import { SeletorSigla } from "@/app/legalizacao/conselho/SeletorSigla";
 
 const cls = "h-9 rounded-md border border-border bg-surface px-2 text-sm";
 
@@ -24,14 +24,15 @@ export function ConselhoEmpresaForm({
   cofre,
   atual,
   ufPadrao,
+  siglas,
 }: {
+  siglas: string[];
   companyId: string;
   cofre: { id: string; servico: string; usuario: string | null }[];
   atual?: Atual;
   ufPadrao?: string;
 }) {
   const [estado, acao, salvando] = useActionState(salvarConselhoEmpresa, undefined);
-  const [sigla, setSigla] = useState(atual?.sigla ?? "CRM");
 
   return (
     <form action={acao} className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
@@ -39,20 +40,8 @@ export function ConselhoEmpresaForm({
       {atual && <input type="hidden" name="id" value={atual.id} />}
       <label className="flex flex-col gap-1">
         Conselho
-        <select name="sigla" value={sigla} onChange={(e) => setSigla(e.target.value)} className={cls}>
-          {SIGLAS_CONSELHO.map((s) => (
-            <option key={s} value={s}>
-              {NOME_SIGLA[s]}
-            </option>
-          ))}
-        </select>
+        <SeletorSigla name="sigla" siglas={siglas} inicial={atual?.sigla ?? "CRM"} className={cls} />
       </label>
-      {sigla === "OUTRO" && (
-        <label className="flex flex-col gap-1">
-          Nome do conselho
-          <input name="nomeOutro" defaultValue={atual?.nome_outro ?? ""} className={cls} />
-        </label>
-      )}
       <label className="flex flex-col gap-1">
         UF
         <input name="uf" maxLength={2} defaultValue={atual?.uf ?? ufPadrao ?? "RJ"} className={cls} />

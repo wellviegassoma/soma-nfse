@@ -9,12 +9,10 @@ import { formatarCpfCnpj } from "@/lib/formatters";
 import {
   ENVIO_MEIO_LABEL,
   MOTIVOS_PENDENCIA,
-  NOME_SIGLA,
   PASSO_INSTRUCAO,
   PASSO_LABEL,
   REDUCAO_PREVIA_LABEL,
   REDUCAO_SITUACAO_LABEL,
-  SIGLAS_CONSELHO,
   dataBr,
   diasAte,
   rotuloConselho,
@@ -36,6 +34,7 @@ import {
   type ResultadoAcao,
 } from "@/lib/actions/conselho-classe";
 import { Regua } from "./Regua";
+import { SeletorSigla } from "./SeletorSigla";
 
 type Arquivo = { url: string; pathname: string; nome: string };
 
@@ -73,7 +72,9 @@ export function PainelCiclo({
   hrefFechar,
   hrefProximo,
   posicaoFila,
+  siglas,
 }: {
+  siglas: string[];
   detalhe: Detalhe;
   hoje: string;
   hrefFechar: string;
@@ -149,7 +150,7 @@ export function PainelCiclo({
       )}
 
       {/* Formulário do passo */}
-      {passo === "ANALISE" && <PassoAnalise detalhe={detalhe} pendente={pendente} executar={executar} />}
+      {passo === "ANALISE" && <PassoAnalise detalhe={detalhe} pendente={pendente} executar={executar} siglas={siglas} />}
       {passo === "REDUCAO" && <PassoReducao detalhe={detalhe} hoje={hoje} pendente={pendente} executar={executar} />}
       {passo === "BOLETO" && <PassoBoleto detalhe={detalhe} pendente={pendente} executar={executar} empresaHref={empresaHref} />}
       {passo === "ENVIO" && <PassoEnvio detalhe={detalhe} pendente={pendente} executar={executar} />}
@@ -296,14 +297,13 @@ function useUpload(companyId: string, cicloId: string, tipo: string) {
   return { arq, subindo, input };
 }
 
-function PassoAnalise({ detalhe, pendente, executar }: PropsPasso) {
+function PassoAnalise({ detalhe, pendente, executar, siglas }: PropsPasso & { siglas: string[] }) {
   const { ciclo } = detalhe;
   const cons = ciclo.conselho;
   const alertas = (ciclo.analise_alertas as string[]) ?? [];
   const sugestao = s(ciclo.analise_sugestao);
   const [sigla, setSigla] = useState("CRM");
   const [uf, setUf] = useState("RJ");
-  const [nomeOutro, setNomeOutro] = useState("");
   const [motivo, setMotivo] = useState(cons ? "" : "Sem atividade que exija conselho de classe");
   const [tirar, setTirar] = useState(false);
   const [modo, setModo] = useState<"confirmar" | "dispensar">(sugestao === "DISPENSAR" ? "dispensar" : "confirmar");
@@ -345,24 +345,13 @@ function PassoAnalise({ detalhe, pendente, executar }: PropsPasso) {
         <div className="flex flex-col gap-2">
           <div className="grid grid-cols-[1fr_70px] gap-2">
             <Campo rotulo="Conselho">
-              <select className={inputCls} value={sigla} onChange={(e) => setSigla(e.target.value)}>
-                {SIGLAS_CONSELHO.map((x) => (
-                  <option key={x} value={x}>
-                    {NOME_SIGLA[x]}
-                  </option>
-                ))}
-              </select>
+              <SeletorSigla siglas={siglas} className={inputCls} onChange={setSigla} />
             </Campo>
             <Campo rotulo="UF">
               <input className={inputCls} maxLength={2} value={uf} onChange={(e) => setUf(e.target.value.toUpperCase())} />
             </Campo>
           </div>
-          {sigla === "OUTRO" && (
-            <Campo rotulo="Nome do conselho">
-              <input className={inputCls} value={nomeOutro} onChange={(e) => setNomeOutro(e.target.value)} />
-            </Campo>
-          )}
-          <Botoes pendente={pendente} rotulo="Definir conselho" onSalvar={() => executar(() => definirConselhoNaAnalise(ciclo.id, sigla, uf, nomeOutro))} />
+          <Botoes pendente={pendente} rotulo="Definir conselho" onSalvar={() => executar(() => definirConselhoNaAnalise(ciclo.id, sigla, uf))} />
         </div>
       )}
       {modo === "dispensar" && (

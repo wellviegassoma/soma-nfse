@@ -5,13 +5,14 @@ import { createClient } from "@/lib/supabase/server";
 import { formatarDocumentoEmpresa } from "@/lib/formatters";
 import { PASSO_LABEL, REDUCAO_SITUACAO_LABEL, dataBr, formatarCnae, rotuloConselho, sugerirConselhos, type PassoOuFim } from "@/lib/conselho-classe-regras";
 import { ConselhoEmpresaForm, InativarConselhoButton } from "./ConselhoEmpresaForm";
+import { listarSiglasConselho } from "@/lib/conselho-classe";
 
 export const metadata = { title: "Conselho de Classe — Empresa" };
 
 export default async function ConselhoEmpresaPage(props: PageProps<"/legalizacao/empresas/[companyId]/conselho">) {
   const { companyId } = await props.params;
   const db = await createClient();
-  const [{ data: empresa }, { data: conselhos }, { data: cofre }, { data: ciclos }, { data: receita }] = await Promise.all([
+  const [{ data: empresa }, { data: conselhos }, { data: cofre }, { data: ciclos }, { data: receita }, siglas] = await Promise.all([
     db.from("companies").select("id, legal_name, codigo_cliente, person_type, cnpj, cpf, cnpj_tecnico, state").eq("id", companyId).maybeSingle(),
     db.from("empresa_conselhos").select("*").eq("company_id", companyId).order("ativo", { ascending: false }).order("sigla"),
     db.from("senhas_cofre").select("id, servico, usuario").eq("company_id", companyId).order("servico"),
@@ -22,6 +23,7 @@ export default async function ConselhoEmpresaPage(props: PageProps<"/legalizacao
       .eq("tipo", "CONSELHO")
       .order("periodo", { ascending: false }),
     db.from("empresa_receita_cnpj").select("cnae_principal, cnaes_secundarios, qsa, consultado_em").eq("company_id", companyId).maybeSingle(),
+    listarSiglasConselho(),
   ]);
   if (!empresa) notFound();
 
@@ -73,7 +75,7 @@ export default async function ConselhoEmpresaPage(props: PageProps<"/legalizacao
                 <span className="ml-auto text-xs text-brand group-open:hidden">Editar</span>
               </summary>
               <div className="mt-3 flex flex-col gap-3">
-                <ConselhoEmpresaForm companyId={companyId} cofre={cofre ?? []} atual={c} />
+                <ConselhoEmpresaForm companyId={companyId} cofre={cofre ?? []} atual={c} siglas={siglas} />
                 {c.ativo && <InativarConselhoButton id={c.id} companyId={companyId} />}
               </div>
             </details>
@@ -81,7 +83,7 @@ export default async function ConselhoEmpresaPage(props: PageProps<"/legalizacao
         </div>
         <div className="border-t border-border px-4 py-4">
           <div className="mb-2 text-xs font-semibold text-foreground/70">Adicionar conselho</div>
-          <ConselhoEmpresaForm companyId={companyId} cofre={cofre ?? []} ufPadrao={empresa.state ?? "RJ"} />
+          <ConselhoEmpresaForm companyId={companyId} cofre={cofre ?? []} ufPadrao={empresa.state ?? "RJ"} siglas={siglas} />
           {(cofre ?? []).length === 0 && (
             <p className="mt-2 text-xs text-foreground/50">
               Para ligar o acesso ao portal, cadastre primeiro no{" "}

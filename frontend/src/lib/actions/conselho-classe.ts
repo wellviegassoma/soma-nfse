@@ -6,7 +6,16 @@ import { createClient } from "@/lib/supabase/server";
 import { requireLegalizacaoAccess, requirePermissao, requireUser } from "@/lib/auth";
 import { uuidLike } from "@/lib/zod-helpers";
 import { atualizarReceitaCarteira, gerarCampanha, recalcularPreviasReducao } from "@/lib/conselho-classe";
-import { SIGLAS_CONSELHO, type PassoOuFim } from "@/lib/conselho-classe-regras";
+import { normalizarSigla, rotuloSigla, type PassoOuFim } from "@/lib/conselho-classe-regras";
+
+const siglaSchema = z.string().transform((v, ctx) => {
+  const s = normalizarSigla(v);
+  if (!s) {
+    ctx.addIssue({ code: "custom", message: "Sigla do conselho inválida (só letras, 2 a 10)." });
+    return z.NEVER;
+  }
+  return s;
+});
 
 // Ações da aba Conselho de Classe. Cada passo só avança se o ciclo estiver
 // no passo certo e com o que ele exige (boleto anexado, certificado anexado…).
@@ -169,14 +178,13 @@ export async function dispensar(cicloIds: string[], motivo: string, tirarDoCadas
 }
 
 /** Linha "sem conselho": a equipe informa o conselho e a obrigação segue. */
-export async function definirConselhoNaAnalise(cicloId: string, sigla: string, uf: string, nomeOutro: string): Promise<ResultadoAcao> {
+export async function definirConselhoNaAnalise(cicloId: string, sigla: string, uf: string): Promise<ResultadoAcao> {
   await requireLegalizacaoAccess();
   const user = await requireUser();
-  const s = z.enum(SIGLAS_CONSELHO).safeParse(sigla);
+  const s = siglaSchema.safeParse(sigla);
   const u = uf.trim().toUpperCase();
-  if (!s.success) return { ok: false, erro: "Escolha o conselho." };
+  if (!s.success) return { ok: false, erro: "Escolha o conselho (ou digite a sigla, só letras)." };
   if (!/^[A-Z]{2}$/.test(u)) return { ok: false, erro: "UF inválida." };
-  if (s.data === "OUTRO" && !nomeOutro.trim()) return { ok: false, erro: "Informe o nome do conselho." };
 
   const { db, ciclo } = await carregar(cicloId);
   const bloqueio = exigirPasso(ciclo, "ANALISE");
@@ -200,7 +208,6 @@ export async function definirConselhoNaAnalise(cicloId: string, sigla: string, u
         company_id: ciclo!.company_id,
         sigla: s.data,
         uf: u,
-        nome_outro: s.data === "OUTRO" ? nomeOutro.trim() : null,
         origem: "MANUAL",
         confirmado_em: new Date().toISOString(),
         confirmado_por: user.id,
@@ -214,7 +221,7 @@ export async function definirConselhoNaAnalise(cicloId: string, sigla: string, u
   if (error) return { ok: false, erro: "Já existe uma obrigação deste conselho para a empresa neste ano." };
   await recalcularPreviasReducao(ciclo!.periodo, [cicloId]);
   const { ciclo: atualizado } = await carregar(cicloId);
-  return mover(db, atualizado!, user.id, "CONFIRMADO", depoisDaAnalise(atualizado!), {}, `Conselho definido: ${s.data}-${u}`);
+  return mover(db, atualizado!, user.id, "CONFIRMADO", depoisDaAnalise(atualizado!), {}, `Conselho definido: ${rotuloSigla(s.data)}-${u}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -443,8 +450,7 @@ export async function voltarPasso(cicloId: string, motivo: string): Promise<Resu
 const conselhoSchema = z.object({
   id: uuidLike.optional(),
   companyId: uuidLike,
-  sigla: z.enum(SIGLAS_CONSELHO),
-  nomeOutro: z.string().trim().max(120).optional(),
+  sigla: siglaSchema,
   uf: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, "UF inválida."),
   inscricao: z.string().trim().max(60).optional(),
   rtNome: z.string().trim().max(200).optional(),
@@ -464,7 +470,6 @@ export async function salvarConselhoEmpresa(_prev: ResultadoAcao | undefined, fo
     id: val("id"),
     companyId: val("companyId"),
     sigla: val("sigla"),
-    nomeOutro: val("nomeOutro"),
     uf: val("uf"),
     inscricao: val("inscricao"),
     rtNome: val("rtNome"),
@@ -473,13 +478,12 @@ export async function salvarConselhoEmpresa(_prev: ResultadoAcao | undefined, fo
     observacao: val("observacao"),
   });
   if (!p.success) return { ok: false, erro: p.error.issues[0]?.message ?? "Dados inválidos." };
-  if (p.data.sigla === "OUTRO" && !p.data.nomeOutro) return { ok: false, erro: "Informe o nome do conselho." };
 
   const db = await createClient();
   const dados = {
     company_id: p.data.companyId,
     sigla: p.data.sigla,
-    nome_outro: p.data.sigla === "OUTRO" ? p.data.nomeOutro : null,
+    nome_outro: null,
     uf: p.data.uf,
     inscricao: p.data.inscricao ?? null,
     rt_nome: p.data.rtNome ?? null,
@@ -517,7 +521,7 @@ export async function inativarConselhoEmpresa(id: string, companyId: string, mot
 const calendarioSchema = z
   .object({
     id: uuidLike.optional(),
-    sigla: z.enum(SIGLAS_CONSELHO),
+    sigla: siglaSchema,
     uf: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, "UF inválida."),
     ano: z.coerce.number().int().min(2025).max(2100),
     nome: z.string().trim().max(80).optional(),

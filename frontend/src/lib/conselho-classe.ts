@@ -2,8 +2,10 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { hojeSaoPaulo } from "@/app/legalizacao/processos/status";
 import {
+  CNAE_CONSELHO,
   PASSOS,
   diasAte,
+  listaSiglas,
   previaReducao,
   rotuloConselho,
   sugerirConselhos,
@@ -15,6 +17,19 @@ import {
 // geração da campanha anual e o painel da aba.
 
 type Db = Awaited<ReturnType<typeof createClient>>;
+
+/** Conselhos que o sistema sabe sugerir pelo CNAE (os outros não geram o alerta "CNAE não exige mais"). */
+const SIGLAS_POR_CNAE = new Set<string>(Object.values(CNAE_CONSELHO));
+
+/** Lista de siglas para os seletores: conhecidas + todas as já usadas (empresas e calendários). */
+export async function listarSiglasConselho(): Promise<string[]> {
+  const db = await createClient();
+  const [{ data: a }, { data: b }] = await Promise.all([
+    db.from("empresa_conselhos").select("sigla").limit(5000),
+    db.from("conselho_calendarios").select("sigla").limit(1000),
+  ]);
+  return listaSiglas([...(a ?? []), ...(b ?? [])].map((x) => x.sigla as string));
+}
 
 // ---------------------------------------------------------------------------
 // Receita (BrasilAPI): CNAEs secundários, quadro de sócios e matriz/filial.
@@ -192,7 +207,7 @@ export async function previaCampanha(ano: number): Promise<PreviaCampanha> {
       if (d.existentes.has(`${e.id}|${c.id}`)) continue;
       const alertas: string[] = [];
       const aindaBate = sug.conselhos.some((s) => s.sigla === c.sigla);
-      if (r && !r.erro && !aindaBate && c.sigla !== "OUTRO") alertas.push("CNAE atual não exige mais este conselho");
+      if (r && !r.erro && !aindaBate && SIGLAS_POR_CNAE.has(c.sigla)) alertas.push("CNAE atual não exige mais este conselho");
       if (!c.confirmado_em) alertas.push("Conselho sugerido pelo CNAE, ainda não conferido");
       linhas.push({
         companyId: e.id,
@@ -300,7 +315,7 @@ export async function gerarCampanha(ano: number, autor: string): Promise<{ criad
       if (d.existentes.has(`${e.id}|${c.id}`)) continue;
       const alertas: string[] = [];
       const aindaBate = sug.conselhos.some((s) => s.sigla === c.sigla);
-      if (r && !r.erro && !aindaBate && c.sigla !== "OUTRO") alertas.push("CNAE atual não exige mais este conselho");
+      if (r && !r.erro && !aindaBate && SIGLAS_POR_CNAE.has(c.sigla)) alertas.push("CNAE atual não exige mais este conselho");
       if (!c.confirmado_em) alertas.push(`Sugerido pelo CNAE ${c.justificativa_cnae ?? ""}`.trim());
       linhas.push({
         company_id: e.id,

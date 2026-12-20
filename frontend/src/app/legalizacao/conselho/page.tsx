@@ -9,9 +9,10 @@ import {
   carregarDetalheCiclo,
   carregarPainelConselho,
   lerParametrosConselho,
+  listarSiglasConselho,
   type FiltroPasso,
 } from "@/lib/conselho-classe";
-import { PASSOS, PASSO_LABEL, dataBr, diasAte } from "@/lib/conselho-classe-regras";
+import { PASSOS, PASSO_LABEL, dataBr, diasAte, rotuloSigla } from "@/lib/conselho-classe-regras";
 import { urlConselho } from "./url";
 import { TabelaConselho } from "./TabelaConselho";
 import { PainelCiclo } from "./PainelCiclo";
@@ -23,10 +24,11 @@ const textoDias = (d: number) => (d === 0 ? "hoje" : d > 0 ? `em ${d} dia${d ===
 export default async function ConselhoPage(props: PageProps<"/legalizacao/conselho">) {
   const anoPadrao = anoCampanhaPadrao();
   const p = lerParametrosConselho(await props.searchParams, anoPadrao);
-  const [painel, podeEditar, detalhe] = await Promise.all([
+  const [painel, podeEditar, detalhe, siglas] = await Promise.all([
     carregarPainelConselho(p),
     temPermissao("legalizacao.editar"),
     p.item ? carregarDetalheCiclo(p.item) : Promise.resolve(null),
+    listarSiglasConselho(),
   ]);
   const u = (m: Parameters<typeof urlConselho>[1]) => urlConselho(p, m, anoPadrao);
 
@@ -195,7 +197,7 @@ export default async function ConselhoPage(props: PageProps<"/legalizacao/consel
             {Object.entries(painel.porSigla)
               .sort((a, b) => b[1] - a[1])
               .map(([s, n]) => (
-                <Chip key={s} href={u({ c: s, item: null })} ativo={p.c === s} rotulo={`${s === "SEM" ? "Sem conselho" : s === "CRFA" ? "CRFa" : s} ${n}`} />
+                <Chip key={s} href={u({ c: s, item: null })} ativo={p.c === s} rotulo={`${s === "SEM" ? "Sem conselho" : rotuloSigla(s)} ${n}`} />
               ))}
             <form className="ml-auto flex gap-2">
               <input type="hidden" name="ano" value={p.ano} />
@@ -238,6 +240,7 @@ export default async function ConselhoPage(props: PageProps<"/legalizacao/consel
                 hrefFechar={u({ item: null })}
                 hrefProximo={proximo && proximo.id !== p.item ? u({ item: proximo.id }) : u({ item: null })}
                 posicaoFila={posicaoFila}
+                siglas={siglas}
               />
             )}
           </div>

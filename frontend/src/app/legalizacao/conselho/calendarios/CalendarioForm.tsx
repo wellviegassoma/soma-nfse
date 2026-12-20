@@ -3,12 +3,12 @@
 import { useActionState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { apagarCalendario, salvarCalendario } from "@/lib/actions/conselho-classe";
-import { NOME_SIGLA, SIGLAS_CONSELHO } from "@/lib/conselho-classe-regras";
+import { SeletorSigla } from "../SeletorSigla";
 import type { Calendario } from "@/lib/conselho-classe";
 
 const cls = "h-9 rounded-md border border-border bg-surface px-2 text-sm";
 
-export function CalendarioForm({ anoPadrao, atual }: { anoPadrao: number; atual?: Calendario }) {
+export function CalendarioForm({ anoPadrao, atual, siglas }: { anoPadrao: number; atual?: Calendario; siglas: string[] }) {
   const [estado, acao, salvando] = useActionState(salvarCalendario, undefined);
   const [apagando, startTransition] = useTransition();
 
@@ -17,13 +17,7 @@ export function CalendarioForm({ anoPadrao, atual }: { anoPadrao: number; atual?
       {atual && <input type="hidden" name="id" value={atual.id} />}
       <label className="flex flex-col gap-1">
         Conselho
-        <select name="sigla" defaultValue={atual?.sigla ?? "CRM"} className={cls}>
-          {SIGLAS_CONSELHO.filter((s) => s !== "OUTRO").map((s) => (
-            <option key={s} value={s}>
-              {NOME_SIGLA[s]}
-            </option>
-          ))}
-        </select>
+        <SeletorSigla name="sigla" siglas={siglas} inicial={atual?.sigla ?? "CRM"} className={cls} />
       </label>
       <label className="flex flex-col gap-1">
         UF
