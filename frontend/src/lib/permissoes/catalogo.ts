@@ -43,7 +43,10 @@ export type Permissao =
   | "comercial.editar"
   | "irpf.ver"
   | "carne_leao.ver"
-  | "carne_leao.editar";
+  | "carne_leao.editar"
+  | "relacionamento.ver"
+  | "relacionamento.editar"
+  | "relacionamento.ficha";
 
 export type EscopoPermissao = "GLOBAL" | "EMPRESA" | "AMBOS";
 
@@ -79,6 +82,7 @@ export const MODULOS_EQUIPE = [
   "comercial",
   "irpf",
   "carne_leao",
+  "relacionamento",
 ] as const;
 
 export const MODULO_LABELS: Record<string, string> = {
@@ -101,6 +105,7 @@ export const MODULO_LABELS: Record<string, string> = {
   comercial: "Comercial",
   irpf: "IRPF",
   carne_leao: "Carnê-Leão",
+  relacionamento: "Relacionamento",
 };
 
 export const PERMISSOES: Record<Permissao, PermissaoInfo> = {
@@ -483,6 +488,35 @@ export const PERMISSOES: Record<Permissao, PermissaoInfo> = {
     escopo: "GLOBAL",
     irreversivel: false,
     implica: ["carne_leao.ver"],
+  },
+  "relacionamento.ver": {
+    chave: "relacionamento.ver",
+    modulo: "relacionamento",
+    moduloLabel: "Relacionamento",
+    label: "Ver o Relacionamento",
+    descricao: "Ver a carteira de clientes, as empresas de cada grupo, as pessoas e as reuniões.",
+    escopo: "GLOBAL",
+    irreversivel: false,
+  },
+  "relacionamento.editar": {
+    chave: "relacionamento.editar",
+    modulo: "relacionamento",
+    moduloLabel: "Relacionamento",
+    label: "Montar clientes e pessoas",
+    descricao: "Criar clientes, juntar as empresas de cada grupo e editar as pessoas da relação.",
+    escopo: "GLOBAL",
+    irreversivel: false,
+    implica: ["relacionamento.ver"],
+  },
+  "relacionamento.ficha": {
+    chave: "relacionamento.ficha",
+    modulo: "relacionamento",
+    moduloLabel: "Relacionamento",
+    label: "Ficha estratégica de todos os clientes",
+    descricao: "Ver e editar classe, contexto e particularidades de qualquer cliente. Sem ela, cada um vê só a ficha dos clientes de que é responsável.",
+    escopo: "GLOBAL",
+    irreversivel: false,
+    implica: ["relacionamento.ver"],
   },
 };
 

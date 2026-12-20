@@ -20,6 +20,8 @@ const TAB_SERENA: Tab = { href: "/admin/serena", label: "Serena" };
 // Carteira de IA do Lucro Presumido (Petrópolis + Rio).
 const TAB_NEWTON: Tab = { href: "/admin/newton", label: "Newton" };
 const TAB_EMPRESAS: Tab = { href: "/admin/empresas", label: "Empresas" };
+// Carteira e página do cliente antes de cada reunião (docs/relacionamento.md).
+const TAB_RELACIONAMENTO: Tab = { href: "/admin/relacionamento", label: "Relacionamento" };
 const TAB_FECHAMENTO: Tab = { href: "/admin/fechamento", label: "Fechamento" };
 // Caixa Postal do e-CAC de toda a carteira (docs: lib/caixa-postal-core.ts).
 const TAB_INTIMACOES: Tab = { href: "/admin/intimacoes", label: "Intimações" };
@@ -110,6 +112,7 @@ export function AdminNav({
     TAB_SERENA,
     TAB_NEWTON,
     TAB_EMPRESAS,
+    TAB_RELACIONAMENTO,
     ...(podeEmitirNotas ? [TAB_EMISSAO_NOTAS, TAB_PEDIDOS_NOTA] : []),
     TAB_FECHAMENTO,
     TAB_INTIMACOES,

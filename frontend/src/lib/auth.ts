@@ -164,6 +164,11 @@ export async function requireCarneLeaoAccess() {
   await requirePermissao("carne_leao.ver");
 }
 
+// Relacionamento (docs/relacionamento.md): carteira e página do cliente.
+export async function requireRelacionamentoAccess() {
+  await requirePermissao("relacionamento.ver");
+}
+
 // Atendimento é o inbox de WhatsApp da própria SOMA — cliente nunca vê,
 // mesmo padrão de requireLegalizacaoAccess/requireExtratosAccess.
 export async function requireAtendimentoAccess() {
