@@ -2,6 +2,10 @@
   "regions": ["gru1"],
   "crons": [
     {
+      "path": "/api/cron/heimdall",
+      "schedule": "5 * * * *"
+    },
+    {
       "path": "/api/cron/sync-notas",
       "schedule": "0 6 * * *"
     },

@@ -4,6 +4,7 @@ import { autorizarChamadaInterna } from "@/lib/internal-auth";
 import { hojeBrasilia } from "@/lib/competencia";
 import { montarAlertas } from "@/lib/tarefas-alertas";
 import { emailConfigurado, enviarEmail } from "@/lib/email";
+import { comBatimento } from "@/lib/agentes/batimento";
 
 export const maxDuration = 120;
 
@@ -12,7 +13,7 @@ export const maxDuration = 120;
  * responsável + resumo da carteira para quem administra. `?previa=1` só
  * monta e devolve (não envia). Sem SMTP_USER/SMTP_PASS, não envia nada.
  */
-export async function GET(request: Request) {
+async function executar(request: Request) {
   if (!autorizarChamadaInterna(request)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
@@ -40,3 +41,6 @@ export async function GET(request: Request) {
   }
   return NextResponse.json({ enviado: true, resultado });
 }
+
+// Prova de vida para o Heimdall (cron_batimentos).
+export const GET = comBatimento(executar);

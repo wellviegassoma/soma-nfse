@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { autorizarChamadaInterna } from "@/lib/internal-auth";
 import { mesCorrenteBrasilia, proximaCompetencia } from "@/lib/competencia";
 import { buscarAgendaOficial, gravarAgenda } from "@/lib/agenda-tributaria";
+import { comBatimento } from "@/lib/agentes/batimento";
 
 export const maxDuration = 120;
 
@@ -14,7 +15,7 @@ export const maxDuration = 120;
  * publicado" e a rotina tenta de novo no dia seguinte. Mês já importado não
  * é baixado de novo (correção de ADE: botão "Reimportar" na Visão geral).
  */
-export async function GET(request: Request) {
+async function executar(request: Request) {
   if (!autorizarChamadaInterna(request)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
@@ -53,3 +54,6 @@ export async function GET(request: Request) {
   if (mudou) revalidatePath("/admin");
   return NextResponse.json(resultado);
 }
+
+// Prova de vida para o Heimdall (cron_batimentos).
+export const GET = comBatimento(executar);

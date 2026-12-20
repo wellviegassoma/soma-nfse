@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { autorizarChamadaInterna } from "@/lib/internal-auth";
 import { rodarRotinaCarneLeao } from "@/lib/carne-leao/rotina";
+import { comBatimento } from "@/lib/agentes/batimento";
 
 export const maxDuration = 300;
 
@@ -12,7 +13,7 @@ export const maxDuration = 300;
  * última conferência. Nada de exportar nem marcar lançado — isso é clique.
  * `?leituras=N&conferencias=N` limitam a rodada.
  */
-export async function GET(request: Request) {
+async function executar(request: Request) {
   if (!autorizarChamadaInterna(request)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const sp = new URL(request.url).searchParams;
   const limites = {
@@ -23,3 +24,6 @@ export async function GET(request: Request) {
   revalidatePath("/carne-leao", "layout");
   return NextResponse.json(resumo);
 }
+
+// Prova de vida para o Heimdall (cron_batimentos).
+export const GET = comBatimento(executar);

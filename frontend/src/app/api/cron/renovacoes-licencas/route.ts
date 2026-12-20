@@ -6,6 +6,7 @@ import { tipoAplicavel } from "@/app/legalizacao/status";
 import { hojeSaoPaulo } from "@/app/legalizacao/processos/status";
 import { ANTECEDENCIA_PADRAO_DIAS, diasEntre, regraAplicavel, type RegraVencimento } from "@/lib/legalizacao-licencas";
 import { abrirRenovacaoCore } from "@/lib/legalizacao-renovacao-core";
+import { comBatimento } from "@/lib/agentes/batimento";
 
 export const maxDuration = 300;
 
@@ -21,7 +22,7 @@ const MAX_POR_EXECUCAO = 150;
  * ainda não tem renovação aberta. Idempotente — o índice único de
  * "uma renovação aberta por empresa+tipo" impede duplicar.
  */
-export async function GET(request: Request) {
+async function executar(request: Request) {
   if (!autorizarChamadaInterna(request)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
@@ -89,3 +90,6 @@ export async function GET(request: Request) {
 
   return NextResponse.json({ candidatos: candidatos.length, abertas: abertasAgora, erros });
 }
+
+// Prova de vida para o Heimdall (cron_batimentos).
+export const GET = comBatimento(executar);

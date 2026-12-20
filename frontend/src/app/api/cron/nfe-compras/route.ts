@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { autorizarChamadaInterna } from "@/lib/internal-auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { rodadaNFe } from "@/lib/nfe-compras/sync";
+import { comBatimento } from "@/lib/agentes/batimento";
 
 // Rotina das NF-e de compra (lib/nfe-compras/sync.ts). O Vercel Cron chama a
 // cada 5 minutos; cada chamada consulta as empresas cuja vez chegou
@@ -10,7 +11,7 @@ import { rodadaNFe } from "@/lib/nfe-compras/sync";
 
 export const maxDuration = 300;
 
-export async function GET(request: Request) {
+async function executar(request: Request) {
   if (!autorizarChamadaInterna(request)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
@@ -26,3 +27,6 @@ export async function GET(request: Request) {
   console.log("[nfe-compras]", JSON.stringify(resumo));
   return NextResponse.json(resumo);
 }
+
+// Prova de vida para o Heimdall (cron_batimentos).
+export const GET = comBatimento(executar);

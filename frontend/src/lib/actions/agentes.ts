@@ -1,0 +1,75 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { requireSuperAdmin, requireUser } from "@/lib/auth";
+import { rodarHeimdall } from "@/lib/agentes/heimdall";
+
+// Ações do painel /admin/agentes (só super admin, como as tabelas).
+
+const feedbackSchema = z.object({
+  id: z.string().uuid(),
+  feedback: z.enum(["PROCEDE", "NAO_PROCEDE", "JA_SABIA"]),
+  nota: z.string().max(1000).optional(),
+});
+
+/**
+ * Avaliação de um achado. "Não procede" silencia: a mesma chave não volta
+ * a aparecer (e conta contra a precisão do agente).
+ */
+export async function avaliarAchado(input: z.infer<typeof feedbackSchema>): Promise<{ error?: string }> {
+  await requireSuperAdmin();
+  const user = await requireUser();
+  const p = feedbackSchema.safeParse(input);
+  if (!p.success) return { error: "Avaliação inválida." };
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("agente_achados")
+    .update({
+      feedback: p.data.feedback,
+      feedback_por: user.id,
+      feedback_em: new Date().toISOString(),
+      feedback_nota: p.data.nota?.trim() || null,
+      ...(p.data.feedback === "NAO_PROCEDE" ? { status: "SILENCIADO", resolvido_por: "PESSOA", resolvido_em: new Date().toISOString() } : {}),
+    })
+    .eq("id", p.data.id)
+    .select("agente")
+    .single();
+  if (error) return { error: error.message };
+  revalidatePath("/admin/agentes");
+  revalidatePath(`/admin/agentes/${data.agente}`);
+  return {};
+}
+
+/** Marca como resolvido à mão (o agente também resolve sozinho quando o problema some). */
+export async function resolverAchado(id: string): Promise<{ error?: string }> {
+  await requireSuperAdmin();
+  if (!z.string().uuid().safeParse(id).success) return { error: "Achado inválido." };
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("agente_achados")
+    .update({ status: "RESOLVIDO", resolvido_por: "PESSOA", resolvido_em: new Date().toISOString() })
+    .eq("id", id)
+    .eq("status", "ABERTO")
+    .select("agente")
+    .maybeSingle();
+  if (error) return { error: error.message };
+  revalidatePath("/admin/agentes");
+  if (data) revalidatePath(`/admin/agentes/${data.agente}`);
+  return {};
+}
+
+/** "Rodar agora" — por enquanto só o Heimdall tem rodada manual. */
+export async function rodarAgenteAgora(chave: string): Promise<{ error?: string; ok?: string }> {
+  await requireSuperAdmin();
+  const user = await requireUser();
+  if (chave !== "heimdall") return { error: "Este agente ainda não roda pelo painel." };
+  const r = await rodarHeimdall(createAdminClient(), "MANUAL", user.id);
+  revalidatePath("/admin/agentes");
+  revalidatePath("/admin/agentes/heimdall");
+  if (r.status === "ERRO") return { error: "A rodada deu erro — veja a lista de execuções." };
+  const pulos = r.pulados.length ? ` · ${r.pulados.length} checagem(ns) pulada(s)` : "";
+  return { ok: `${r.achados} achado(s): ${r.novos} novo(s), ${r.resolvidos} resolvido(s)${pulos}.` };
+}

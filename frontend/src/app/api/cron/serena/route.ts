@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { autorizarChamadaInterna } from "@/lib/internal-auth";
 import { hojeBrasilia, mesAnteriorBrasilia } from "@/lib/competencia";
 import { rodarRotinaSerena } from "@/lib/serena-rotina";
+import { comBatimento } from "@/lib/agentes/batimento";
 
 export const maxDuration = 300;
 
@@ -13,7 +14,7 @@ export const maxDuration = 300;
  * transmitir, gerar DAS ou mandar mensagem — isso continua com clique.
  * `?forcar=1` roda fora da janela; `?revisoes=N&conferencias=N` limitam a rodada.
  */
-export async function GET(request: Request) {
+async function executar(request: Request) {
   if (!autorizarChamadaInterna(request)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
@@ -33,3 +34,6 @@ export async function GET(request: Request) {
   revalidatePath("/admin/tarefas", "layout");
   return NextResponse.json(resumo);
 }
+
+// Prova de vida para o Heimdall (cron_batimentos).
+export const GET = comBatimento(executar);

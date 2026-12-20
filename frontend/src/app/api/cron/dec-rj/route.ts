@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { autorizarChamadaInterna } from "@/lib/internal-auth";
 import { empresasParaLer } from "@/lib/caixa-postal";
 import { lerDecRjEmpresa } from "@/lib/dec-rj";
+import { comBatimento } from "@/lib/agentes/batimento";
 
 export const maxDuration = 300;
 
@@ -17,7 +18,7 @@ const PULAR_SE_LIDA_HA_MENOS_DE_MS = 20 * 60 * 60 * 1000;
 const PARALELO = 1;
 const ORCAMENTO_MS = 250_000;
 
-export async function GET(request: Request) {
+async function executar(request: Request) {
   if (!autorizarChamadaInterna(request)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
@@ -77,3 +78,6 @@ export async function GET(request: Request) {
     detalheFalhas: falhas.slice(0, 50),
   });
 }
+
+// Prova de vida para o Heimdall (cron_batimentos).
+export const GET = comBatimento(executar);

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { autorizarChamadaInterna } from "@/lib/internal-auth";
 import { carregarContextoCnes, empresasParaCnes, sincronizarCnesEmpresa } from "@/lib/cnes-datasus";
+import { comBatimento } from "@/lib/agentes/batimento";
 
 export const maxDuration = 300;
 
@@ -14,7 +15,7 @@ const PARALELO = 2;
 const PAUSA_MS = 500;
 const ORCAMENTO_MS = 260_000;
 
-export async function GET(request: Request) {
+async function executar(request: Request) {
   if (!autorizarChamadaInterna(request)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
@@ -66,3 +67,6 @@ export async function GET(request: Request) {
     detalheFalhas: falhas.slice(0, 30),
   });
 }
+
+// Prova de vida para o Heimdall (cron_batimentos).
+export const GET = comBatimento(executar);

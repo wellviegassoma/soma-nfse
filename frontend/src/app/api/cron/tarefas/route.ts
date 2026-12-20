@@ -5,6 +5,7 @@ import { autorizarChamadaInterna } from "@/lib/internal-auth";
 import { mesAnteriorBrasilia } from "@/lib/competencia";
 import { competenciasSemPrazo, gerarTarefas } from "@/lib/tarefas";
 import { sincronizarAutomacoes } from "@/lib/tarefas-automacao";
+import { comBatimento } from "@/lib/agentes/batimento";
 
 export const maxDuration = 120;
 
@@ -16,7 +17,7 @@ export const maxDuration = 120;
  * Só modelos ATIVOS geram (Configurações › Modelos de tarefa). Depois,
  * conclui tarefas/etapas pelo que já foi feito nas centrais (Fase 2).
  */
-export async function GET(request: Request) {
+async function executar(request: Request) {
   if (!autorizarChamadaInterna(request)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
@@ -39,3 +40,6 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }
 }
+
+// Prova de vida para o Heimdall (cron_batimentos).
+export const GET = comBatimento(executar);

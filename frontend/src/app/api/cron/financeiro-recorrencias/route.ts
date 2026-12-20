@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { autorizarChamadaInterna } from "@/lib/internal-auth";
+import { comBatimento } from "@/lib/agentes/batimento";
 
 export const maxDuration = 300;
 
@@ -12,7 +13,7 @@ export const maxDuration = 300;
  * — e como o horizonte padrão é de 12 meses, uma falha aqui não deixa ninguém
  * sem conta agendada no dia seguinte.
  */
-export async function GET(request: Request) {
+async function executar(request: Request) {
   if (!autorizarChamadaInterna(request)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
@@ -27,3 +28,6 @@ export async function GET(request: Request) {
   }
   return NextResponse.json({ criados: Number(data ?? 0) });
 }
+
+// Prova de vida para o Heimdall (cron_batimentos).
+export const GET = comBatimento(executar);

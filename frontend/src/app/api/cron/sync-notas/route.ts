@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { syncAllCompanies } from "@/lib/sync-notas";
 import { autorizarChamadaInterna } from "@/lib/internal-auth";
 import { criarTrabalho, trabalhoAtivo } from "@/lib/whatsapp-assistente/busca-notas";
+import { comBatimento } from "@/lib/agentes/batimento";
 
 export const maxDuration = 300;
 
@@ -15,7 +16,7 @@ export const maxDuration = 300;
 // saiu antes de esta encerrar).
 const TAMANHO_LOTE = 20;
 
-export async function GET(request: Request) {
+async function executar(request: Request) {
   if (!autorizarChamadaInterna(request)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
@@ -58,3 +59,6 @@ export async function GET(request: Request) {
 
   return NextResponse.json({ resultados, offset, totalEmpresas, temMais });
 }
+
+// Prova de vida para o Heimdall (cron_batimentos).
+export const GET = comBatimento(executar);
