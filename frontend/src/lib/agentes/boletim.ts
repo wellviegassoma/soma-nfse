@@ -101,7 +101,10 @@ export async function carregarBoletins(supabase: SupabaseClient, agora = new Dat
       // Pontualidade
       let pontualidade: Boletim["pontualidade"] = { cor: "CINZA", texto: ativo ? "Sem agenda definida" : "—" };
       if (ativo && a.intervalo_esperado_min) {
-        if (!ultimoSinal) pontualidade = { cor: "VERMELHO", texto: "Nunca rodou" };
+        // Agente medido só pelos batimentos dos crons: até o 1º batimento
+        // (logo depois de ligar a prova de vida) não há como cobrar.
+        if (!ultimoSinal && a.crons.length && !ultimaExecucao) pontualidade = { cor: "CINZA", texto: "Aguardando 1º sinal" };
+        else if (!ultimoSinal) pontualidade = { cor: "VERMELHO", texto: "Nunca rodou" };
         else {
           const atrasoMin = (agora.getTime() - new Date(ultimoSinal).getTime()) / 60_000;
           const limite = a.intervalo_esperado_min;
