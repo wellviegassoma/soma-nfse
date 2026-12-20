@@ -197,9 +197,24 @@ export default async function ConselhoPage(props: PageProps<"/legalizacao/consel
             {Object.entries(painel.porSigla)
               // "Sem conselho" sempre por último: é o grupo que a ideia é não usar.
               .sort((a, b) => (a[0] === "SEM" ? 1 : 0) - (b[0] === "SEM" ? 1 : 0) || b[1] - a[1])
-              .map(([s, n]) => (
-                <Chip key={s} href={u({ c: s, item: null })} ativo={p.c === s} rotulo={`${s === "SEM" ? "Sem conselho" : rotuloSigla(s)} ${n}`} />
-              ))}
+              .map(([s, total]) => {
+                const aqui = painel.porSiglaNoPasso[s] ?? 0;
+                const nome = s === "SEM" ? "Sem conselho" : rotuloSigla(s);
+                // Nada deste grupo no passo aberto: o clique mostra todas as
+                // obrigações dele (inclusive as dispensadas), em vez de uma lista vazia.
+                return aqui > 0 || p.p === "TODOS" ? (
+                  <Chip key={s} href={u({ c: s, item: null })} ativo={p.c === s} rotulo={`${nome} ${aqui}`} />
+                ) : (
+                  <Chip
+                    key={s}
+                    href={u({ c: s, p: "TODOS", item: null })}
+                    ativo={p.c === s}
+                    apagado
+                    titulo={`Nenhuma neste passo. Clique para ver as ${total} do ano (todos os passos).`}
+                    rotulo={`${nome} 0 · ${total} no ano`}
+                  />
+                );
+              })}
             <form className="ml-auto flex gap-2">
               <input type="hidden" name="ano" value={p.ano} />
               {p.p !== "ANALISE" && <input type="hidden" name="p" value={p.p.toLowerCase()} />}
@@ -268,13 +283,30 @@ function Barra({ rotulo, valor, total, cor }: { rotulo: string; valor: number; t
   );
 }
 
-function Chip({ href, ativo, rotulo }: { href: string; ativo: boolean; rotulo: string }) {
+function Chip({
+  href,
+  ativo,
+  rotulo,
+  apagado,
+  titulo,
+}: {
+  href: string;
+  ativo: boolean;
+  rotulo: string;
+  apagado?: boolean;
+  titulo?: string;
+}) {
   return (
     <Link
       href={href}
+      title={titulo}
       className={cn(
         "rounded-full border px-3 py-1 text-xs",
-        ativo ? "border-transparent bg-foreground text-background" : "border-border text-foreground/70 hover:bg-surface-muted",
+        ativo
+          ? "border-transparent bg-foreground text-background"
+          : apagado
+            ? "border-dashed border-border text-foreground/40 hover:bg-surface-muted"
+            : "border-border text-foreground/70 hover:bg-surface-muted",
       )}
     >
       {rotulo}

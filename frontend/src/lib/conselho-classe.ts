@@ -472,6 +472,8 @@ export type LinhaCiclo = {
   alertas: string[];
   pendencia: string | null;
   dispensaMotivo: string | null;
+  dispensadoEm?: string | null;
+  dispensadoPor?: string | null;
   reducaoPrevia: string | null;
   reducaoMotivos: string[];
   reducaoSituacao: string | null;
@@ -596,6 +598,31 @@ export async function carregarPainelConselho(p: ParametrosConselho) {
     };
   });
 
+  // Quem dispensou e quando (para revisar dispensas feitas por engano).
+  const idsDispensados = todas.filter((l) => l.passo === "DISPENSADO").map((l) => l.id);
+  if (idsDispensados.length) {
+    const { data: evs } = await db
+      .from("legalizacao_ciclo_eventos")
+      .select("ciclo_id, created_at, autor:profiles(full_name)")
+      .eq("acao", "DISPENSADO")
+      .in("ciclo_id", idsDispensados)
+      .order("created_at", { ascending: true });
+    const ultimo = new Map<string, { em: string; por: string | null }>();
+    for (const e of evs ?? []) {
+      ultimo.set(e.ciclo_id as string, {
+        em: e.created_at as string,
+        por: (e.autor as unknown as { full_name: string | null } | null)?.full_name ?? null,
+      });
+    }
+    for (const l of todas) {
+      const u = ultimo.get(l.id);
+      if (u) {
+        l.dispensadoEm = u.em;
+        l.dispensadoPor = u.por;
+      }
+    }
+  }
+
   // Contagens do funil (independentes do filtro de passo; respeitam o conselho).
   const doConselho = p.c ? todas.filter((l) => l.sigla === p.c || (p.c === "SEM" && !l.sigla)) : todas;
   const funil = Object.fromEntries(
@@ -609,10 +636,19 @@ export async function carregarPainelConselho(p: ParametrosConselho) {
   ) as Record<PassoOuFim, { total: number; atrasados: number }>;
   const pendencias = doConselho.filter((l) => l.pendencia && l.passo !== "CONCLUIDO" && l.passo !== "DISPENSADO").length;
 
+  const noPasso = (l: LinhaCiclo) => {
+    if (p.p === "TODOS") return true;
+    if (p.p === "PENDENCIA") return !!l.pendencia && l.passo !== "CONCLUIDO" && l.passo !== "DISPENSADO";
+    return l.passo === p.p;
+  };
+  // Filtros por conselho: total no ano (ordem) e quantos há no passo aberto
+  // (é o número que aparece — o que o clique vai mostrar).
   const porSigla: Record<string, number> = {};
+  const porSiglaNoPasso: Record<string, number> = {};
   for (const l of todas) {
     const k = l.sigla ?? "SEM";
     porSigla[k] = (porSigla[k] ?? 0) + 1;
+    if (noPasso(l)) porSiglaNoPasso[k] = (porSiglaNoPasso[k] ?? 0) + 1;
   }
 
   // Progresso por conselho (linha do tempo).
@@ -635,11 +671,7 @@ export async function carregarPainelConselho(p: ParametrosConselho) {
   const termo = p.q.toLowerCase();
   const digitos = p.q.replace(/\D/g, "");
   const linhas = doConselho
-    .filter((l) => {
-      if (p.p === "TODOS") return true;
-      if (p.p === "PENDENCIA") return !!l.pendencia && l.passo !== "CONCLUIDO" && l.passo !== "DISPENSADO";
-      return l.passo === p.p;
-    })
+    .filter(noPasso)
     .filter(
       (l) =>
         !termo ||
@@ -667,6 +699,7 @@ export async function carregarPainelConselho(p: ParametrosConselho) {
     funil,
     pendencias,
     porSigla,
+    porSiglaNoPasso,
     progresso,
     conselhosSemCalendario,
     anosExistentes,

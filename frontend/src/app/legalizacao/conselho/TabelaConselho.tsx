@@ -18,7 +18,7 @@ const PROXIMA_ACAO: Record<string, string> = {
   PAGAMENTO: "Confirmar pagamento",
   CERTIFICADO: "Anexar certificado",
   CONCLUIDO: "Ver",
-  DISPENSADO: "Ver",
+  DISPENSADO: "Revisar",
 };
 
 const hojeLocal = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
@@ -269,7 +269,17 @@ function Situacao({ l }: { l: LinhaCiclo }) {
         </span>
       );
     case "DISPENSADO":
-      return <span className="text-foreground/50">{l.dispensaMotivo}</span>;
+      return (
+        <span className="text-foreground/60">
+          {l.dispensaMotivo}
+          {(l.dispensadoPor || l.dispensadoEm) && (
+            <div className="text-[11px] text-foreground/40">
+              {l.dispensadoPor ?? "—"}
+              {l.dispensadoEm && ` · ${new Date(l.dispensadoEm).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}`}
+            </div>
+          )}
+        </span>
+      );
     default:
       return <span>{l.reducaoSituacao ? `Redução: ${REDUCAO_SITUACAO_LABEL[l.reducaoSituacao]}` : "—"}</span>;
   }
