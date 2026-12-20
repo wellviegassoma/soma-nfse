@@ -14,6 +14,7 @@ import { soDigitos, variantesTelefone } from "./telefone";
 import { ehDono, ferramentasIntegra, type ContextoIntegra } from "./integra";
 import { custoDaResposta, type CustoResposta } from "./custo";
 import { ferramentasDono, type ContextoDono } from "./acoes-dono";
+import { ferramentasAgentes } from "./agentes";
 import { TIPO_ACAO_EMITIR, VALIDADE_CONFIRMACAO_MS, ehComandoEmitir, emitirPedidoPendente, ferramentaPedirNota, type ContextoNota } from "./nota";
 import { acaoAtualOuNova, executarAcao } from "@/lib/agentes/acoes";
 
@@ -61,17 +62,25 @@ async function autorizar(db: SupabaseClient, numero: string): Promise<Autorizado
   return { profileId: perfil.id as string, nome: ((perfil.full_name as string | null) ?? "").split(" ")[0] || "", email };
 }
 
+/**
+ * Conversa parada há mais que isso recomeça sozinha (20/12/2026): o "Alfred"
+ * de madrugada era lido como continuação de uma certidão pedida dois dias
+ * antes. A conversa antiga continua guardada.
+ */
+const CONVERSA_EXPIRA_MS = 6 * 60 * 60 * 1000;
+
 async function conversaAtual(db: SupabaseClient, profileId: string, nova: boolean): Promise<string> {
   if (!nova) {
     const { data } = await db
       .from("chat_ia_conversas")
-      .select("id")
+      .select("id, updated_at")
       .eq("user_id", profileId)
       .eq("titulo", TITULO_CONVERSA)
       .order("updated_at", { ascending: false })
       .limit(1)
       .maybeSingle();
-    if (data?.id) return data.id as string;
+    const ativa = data?.updated_at ? Date.now() - Date.parse(data.updated_at as string) < CONVERSA_EXPIRA_MS : false;
+    if (data?.id && ativa) return data.id as string;
   }
   const { data, error } = await db
     .from("chat_ia_conversas")
@@ -117,6 +126,8 @@ function ferramentas(
     ...(ctxIntegra ? ferramentasIntegra(ctxIntegra) : {}),
     // Ações do sistema (busca de notas, análise, relatórios): também só o dono.
     ...(ctxDono ? ferramentasDono(ctxDono) : {}),
+    // Painel dos agentes (Alfred como orquestrador): só leitura, só o dono.
+    ...(ctxDono ? ferramentasAgentes(ctxDono.telefone) : {}),
   } as Record<string, Tool>;
 }
 
@@ -126,7 +137,16 @@ const SITE_ASSISTENTE = process.env.WHATSAPP_ASSISTENTE_SITE_URL || "https://nfs
 
 function sistema(nome: string, competencia: string, dono: boolean) {
   const site = SITE_ASSISTENTE;
-  return `Você é o Assistente da SOMA Contabilidade (Petrópolis), falando pelo WhatsApp com ${nome || "alguém da equipe"}, da equipe interna da SOMA. Nunca fala com cliente.
+  return `Você é o *Alfred*, o orquestrador dos agentes de IA da SOMA Contabilidade (Petrópolis), falando pelo WhatsApp com ${nome || "alguém da equipe"}, da equipe interna da SOMA. Nunca fala com cliente.
+
+Quem você é:
+- Seu nome é Alfred (como o mordomo do Batman): coordena a equipe de agentes e atende a equipe da SOMA por aqui. Está em estágio, então por enquanto consulta, monta rascunho de nota e só faz o que passa pela confirmação da pessoa.
+- A equipe de agentes: Heimdall (vigia a saúde do sistema e a segurança; já em atividade), Serena (analista do Simples Nacional), Newton (analista do Lucro Presumido), Aslan (Carnê-Leão) e o agente de pedido de nota (Digisac e WhatsApp). Ainda vão chegar: Sherlock (notas), Norma (cadastro) e Rui (caixa postal).${
+    dono
+      ? `\n- Para saber como os agentes estão (se rodaram, achados, alertas, custo), use agentes_situacao. Nunca responda isso de memória.`
+      : ""
+  }
+- Se a mensagem for só o seu nome ("Alfred", "Alfred?", "oi Alfred") ou um cumprimento, é a pessoa te chamando: responda curto, se apresente se fizer sentido e pergunte em que pode ajudar. Não use ferramentas e não trate "Alfred" como nome de empresa.
 
 Competência do fechamento atual: ${competencia} (use essa, salvo se pedirem outra).
 
