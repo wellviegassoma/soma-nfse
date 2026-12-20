@@ -4,7 +4,9 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { finalizarExecucao, iniciarExecucao, registrarAchados, type Achado } from "@/lib/agentes/registro";
 
-// Revisão noturna de código do Heimdall (docs/orquestrador.md). Quem revisa é
+// Revisão noturna de código do Heimdall (docs/orquestrador.md). Fica sob
+// /api/cron/ para passar pelo filtro de sessão (lib/supabase/middleware.ts),
+// mas NÃO é cron da Vercel nem usa o CRON_SECRET. Quem revisa é
 // uma tarefa agendada do Claude Code na nuvem, que lê o repositório no GitHub
 // e manda o resultado para cá. O token HEIMDALL_REVISAO_TOKEN só serve para
 // isto: ler o último commit revisado e gravar achados da categoria "codigo".
