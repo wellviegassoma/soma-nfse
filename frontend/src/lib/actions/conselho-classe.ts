@@ -244,6 +244,35 @@ async function aplicarConselhoNaAnalise(
     if (error || !novo) return { ok: false, erro: "Não foi possível cadastrar o conselho." };
     conselhoId = novo.id;
   }
+
+  // A empresa já tem a obrigação desse conselho neste ano (ex.: CNAE gerou
+  // CRM e CRO, e o CRM é engano): esta aqui é duplicada — dispensa e, se
+  // pedido, tira o conselho errado do cadastro. A outra segue normal.
+  const { data: jaExiste } = await db
+    .from("legalizacao_ciclos")
+    .select("id, passo")
+    .eq("company_id", ciclo!.company_id)
+    .eq("tipo", "CONSELHO")
+    .eq("periodo", ciclo!.periodo)
+    .eq("empresa_conselho_id", conselhoId!)
+    .neq("id", cicloId)
+    .maybeSingle();
+  if (jaExiste) {
+    const rotuloNovo = `${rotuloSigla(s.data)}-${u}`;
+    if (antigo && opcoes.tirarAntigo) {
+      await db
+        .from("empresa_conselhos")
+        .update({ ativo: false, motivo_inativo: `Engano: a empresa é ${rotuloNovo} (análise de ${ciclo!.periodo})` })
+        .eq("id", antigo.id);
+    }
+    const motivo = antigo
+      ? `Duplicada: ${rotuloSigla(antigo.sigla)}-${antigo.uf} era engano, a empresa já tem a obrigação ${rotuloNovo} deste ano${opcoes.tirarAntigo ? ` (${rotuloSigla(antigo.sigla)} tirado do cadastro)` : ""}`
+      : `Duplicada: a empresa já tem a obrigação ${rotuloNovo} deste ano`;
+    const r = await mover(db, ciclo!, user.id, "DISPENSADO", "DISPENSADO", { dispensa_motivo: motivo }, motivo);
+    if (!r.ok) return r;
+    return { ok: true, mensagem: `A empresa já tinha a obrigação ${rotuloNovo}; esta foi dispensada como duplicada.` };
+  }
+
   const { error } = await db
     .from("legalizacao_ciclos")
     .update({

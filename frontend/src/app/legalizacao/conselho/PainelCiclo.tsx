@@ -63,6 +63,7 @@ type Detalhe = {
   historico: { id: string; periodo: number; passo: string; reducao_situacao: string | null; boleto_valor: number | null; pago_em: string | null; certificado_nome_arquivo: string | null }[];
   calendario: { nome: string | null; vencimento: string; reducao_inicio: string | null; reducao_fim: string | null; link_portal: string | null } | null;
   cofre: { id: string; servico: string; usuario: string | null } | null;
+  irmas: { id: string; passo: PassoOuFim; conselho: string }[];
 };
 
 const hojeLocal = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
@@ -140,6 +141,26 @@ export function PainelCiclo({
       </div>
 
       <Regua passo={passo} pulaReducao={!ciclo.reducao_aplica} pendencia={!!pendencia} grande />
+
+      {detalhe.irmas.length > 0 && (
+        <div className="rounded-md border border-border px-3 py-2 text-xs text-foreground/70">
+          <span className="font-semibold text-foreground/80">Esta empresa também tem em {ciclo.periodo}:</span>{" "}
+          {detalhe.irmas.map((i, n) => (
+            <span key={i.id}>
+              {n > 0 && " · "}
+              <Link href={`/legalizacao/conselho?ano=${ciclo.periodo}&p=todos&item=${i.id}`} className="text-brand hover:underline">
+                {i.conselho} ({PASSO_LABEL[i.passo]})
+              </Link>
+            </span>
+          ))}
+          {passo === "ANALISE" && (
+            <div className="mt-1 text-foreground/50">
+              Se este conselho for engano, use &quot;Dispensar este ano&quot; e marque &quot;Tirar do cadastro&quot; (ou &quot;Trocar
+              conselho&quot; para o certo: se ele já existir, esta é dispensada como duplicada).
+            </div>
+          )}
+        </div>
+      )}
 
       {pendencia && passo !== "CONCLUIDO" && passo !== "DISPENSADO" && (
         <BlocoPendencia motivo={pendencia} pendente={pendente} onResolver={(obs) => executar(() => resolverPendencia(ciclo.id, obs), false)} />

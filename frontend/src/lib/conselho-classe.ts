@@ -762,7 +762,7 @@ export async function carregarDetalheCiclo(cicloId: string) {
   if (!ciclo) return null;
 
   const cons = ciclo.conselho as { id: string; sigla: string; uf: string; senha_cofre_id: string | null } | null;
-  const [{ data: eventos }, { data: historico }, { data: calendario }, { data: cofre }] = await Promise.all([
+  const [{ data: eventos }, { data: historico }, { data: calendario }, { data: cofre }, { data: irmas }] = await Promise.all([
     db
       .from("legalizacao_ciclo_eventos")
       .select("id, acao, passo_de, passo_para, detalhe, created_at, autor:profiles(full_name)")
@@ -783,6 +783,14 @@ export async function carregarDetalheCiclo(cicloId: string) {
     cons?.senha_cofre_id
       ? db.from("senhas_cofre").select("id, servico, usuario").eq("id", cons.senha_cofre_id).maybeSingle()
       : Promise.resolve({ data: null }),
+    // Outras obrigações da mesma empresa no mesmo ano (ex.: CRM e CRO).
+    db
+      .from("legalizacao_ciclos")
+      .select("id, passo, conselho:empresa_conselhos(sigla, uf, nome_outro)")
+      .eq("company_id", ciclo.company_id)
+      .eq("tipo", "CONSELHO")
+      .eq("periodo", ciclo.periodo)
+      .neq("id", cicloId),
   ]);
 
   return {
@@ -799,5 +807,9 @@ export async function carregarDetalheCiclo(cicloId: string) {
     historico: historico ?? [],
     calendario: (calendario as Calendario | null) ?? null,
     cofre: cofre as { id: string; servico: string; usuario: string | null } | null,
+    irmas: (irmas ?? []).map((i) => {
+      const c = i.conselho as unknown as { sigla: string; uf: string; nome_outro: string | null } | null;
+      return { id: i.id as string, passo: i.passo as PassoOuFim, conselho: c ? rotuloConselho(c) : "Sem conselho" };
+    }),
   };
 }
