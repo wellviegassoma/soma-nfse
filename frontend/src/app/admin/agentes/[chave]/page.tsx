@@ -46,7 +46,7 @@ export default async function AgentePage(props: PageProps<"/admin/agentes/[chave
       .eq("agente", chave)
       .eq("status", "ABERTO")
       .order("ultima_vez", { ascending: false })
-      .limit(200),
+      .limit(1000),
     supabase
       .from("agente_achados")
       .select("id, categoria, gravidade, titulo, detalhe, evidencia, status, ocorrencias, primeira_vez, ultima_vez, resolvido_em, resolvido_por, feedback")
