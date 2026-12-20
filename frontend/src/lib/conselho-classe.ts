@@ -688,6 +688,7 @@ export async function carregarPainelConselho(p: ParametrosConselho) {
     });
 
   const anosExistentes = [...new Set((anos ?? []).map((a) => a.periodo as number))].sort();
+  const cobertura = todas.length ? await coberturaCampanha(db, todas) : null;
   const total = todas.length;
   const analisados = todas.filter((l) => l.passo !== "ANALISE").length;
   const obrigatorios = todas.filter((l) => l.passo !== "DISPENSADO" && l.passo !== "ANALISE");
@@ -703,7 +704,48 @@ export async function carregarPainelConselho(p: ParametrosConselho) {
     progresso,
     conselhosSemCalendario,
     anosExistentes,
+    cobertura,
     totais: { total, analisados, obrigatorios: obrigatorios.length, concluidos },
+  };
+}
+
+export type Cobertura = {
+  pjAtivas: number;
+  /** PJ ativa sem nenhuma obrigação no ano (cliente novo depois da geração). */
+  empresasFora: { codigo: string | null; empresa: string }[];
+  /** Conselho ativo no cadastro sem obrigação no ano (acrescentado depois). */
+  conselhosFora: { codigo: string | null; empresa: string; conselho: string }[];
+  /** Empresa inativada com obrigação ainda em andamento. */
+  inativasEmAndamento: { codigo: string | null; empresa: string; conselho: string | null }[];
+};
+
+/** Confere se a campanha do ano cobre todas as PJ ativas e todos os conselhos do cadastro. */
+async function coberturaCampanha(db: Db, todas: LinhaCiclo[]): Promise<Cobertura> {
+  const [{ data: empresas }, { data: conselhos }] = await Promise.all([
+    db.from("companies").select("id, codigo_cliente, legal_name, ativa, person_type").eq("person_type", "PJ").limit(5000),
+    db.from("empresa_conselhos").select("id, company_id, sigla, uf, nome_outro").eq("ativo", true).limit(5000),
+  ]);
+  const comCiclo = new Set(todas.map((l) => l.companyId));
+  const conselhoComCiclo = new Set(todas.map((l) => l.conselhoId).filter(Boolean));
+  const emp = new Map((empresas ?? []).map((e) => [e.id as string, e]));
+  const ordem = (a: { codigo: string | null }, b: { codigo: string | null }) =>
+    (a.codigo ?? "zzzz").localeCompare(b.codigo ?? "zzzz", "pt-BR", { numeric: true });
+
+  const ativas = (empresas ?? []).filter((e) => e.ativa);
+  return {
+    pjAtivas: ativas.length,
+    empresasFora: ativas
+      .filter((e) => !comCiclo.has(e.id))
+      .map((e) => ({ codigo: e.codigo_cliente, empresa: e.legal_name }))
+      .sort(ordem),
+    conselhosFora: (conselhos ?? [])
+      .filter((c) => emp.get(c.company_id)?.ativa && comCiclo.has(c.company_id) && !conselhoComCiclo.has(c.id))
+      .map((c) => ({ codigo: emp.get(c.company_id)!.codigo_cliente, empresa: emp.get(c.company_id)!.legal_name, conselho: rotuloConselho(c) }))
+      .sort(ordem),
+    inativasEmAndamento: todas
+      .filter((l) => emp.get(l.companyId)?.ativa === false && l.passo !== "CONCLUIDO" && l.passo !== "DISPENSADO")
+      .map((l) => ({ codigo: l.codigo, empresa: l.empresa, conselho: l.conselho }))
+      .sort(ordem),
   };
 }
 

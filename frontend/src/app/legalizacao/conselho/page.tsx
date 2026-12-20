@@ -10,6 +10,7 @@ import {
   carregarPainelConselho,
   lerParametrosConselho,
   listarSiglasConselho,
+  type Cobertura,
   type FiltroPasso,
 } from "@/lib/conselho-classe";
 import { PASSOS, PASSO_LABEL, dataBr, diasAte, rotuloSigla } from "@/lib/conselho-classe-regras";
@@ -104,6 +105,8 @@ export default async function ConselhoPage(props: PageProps<"/legalizacao/consel
         </Card>
       ) : (
         <>
+          {painel.cobertura && <AvisoCobertura c={painel.cobertura} ano={p.ano} podeEditar={podeEditar} />}
+
           {/* Progresso geral + linha do tempo por conselho */}
           <Card className="flex flex-col gap-4 p-5">
             <div className="grid gap-4 sm:grid-cols-2">
@@ -261,6 +264,52 @@ export default async function ConselhoPage(props: PageProps<"/legalizacao/consel
             )}
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+function AvisoCobertura({ c, ano, podeEditar }: { c: Cobertura; ano: number; podeEditar: boolean }) {
+  const faltam = c.empresasFora.length + c.conselhosFora.length;
+  if (!faltam && !c.inativasEmAndamento.length) {
+    return (
+      <div className="rounded-lg bg-success-soft px-4 py-2 text-sm text-success">
+        Todas as {c.pjAtivas} PJ ativas e todos os conselhos do cadastro estão na campanha de {ano}.
+      </div>
+    );
+  }
+  const nome = (x: { codigo: string | null; empresa: string }) => `${x.codigo ? `#${x.codigo} ` : ""}${x.empresa}`;
+  return (
+    <div className="flex flex-col gap-2 rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">
+      {faltam > 0 && (
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <div className="font-semibold">
+              {faltam} {faltam === 1 ? "item fora" : "itens fora"} da campanha de {ano}
+            </div>
+            <ul className="mt-1 list-disc pl-5 text-xs">
+              {c.empresasFora.map((e) => (
+                <li key={`e-${nome(e)}`}>{nome(e)} — empresa sem obrigação (cliente novo?)</li>
+              ))}
+              {c.conselhosFora.map((e) => (
+                <li key={`c-${nome(e)}-${e.conselho}`}>
+                  {nome(e)} — {e.conselho} está no cadastro e não tem obrigação
+                </li>
+              ))}
+            </ul>
+          </div>
+          {podeEditar && (
+            <Link href={`/legalizacao/conselho/gerar?ano=${ano}`}>
+              <Button className="h-9">Ver e acrescentar</Button>
+            </Link>
+          )}
+        </div>
+      )}
+      {c.inativasEmAndamento.length > 0 && (
+        <div className="text-xs">
+          <span className="font-semibold">Empresa inativada com obrigação em andamento:</span>{" "}
+          {c.inativasEmAndamento.map((e) => `${nome(e)}${e.conselho ? ` (${e.conselho})` : ""}`).join("; ")}. Dispense ou conclua.
+        </div>
       )}
     </div>
   );
