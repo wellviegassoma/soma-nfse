@@ -16,6 +16,8 @@ import { custoDaResposta, type CustoResposta } from "./custo";
 import { ferramentasDono, type ContextoDono } from "./acoes-dono";
 import { ferramentasAgentes } from "./agentes";
 import { identidadeAlfred } from "@/lib/agentes/alfred-identidade";
+import { blocoMemoria, memoriasAtivas } from "@/lib/agentes/memoria";
+import { ferramentasMemoria } from "./memoria";
 import { TIPO_ACAO_EMITIR, VALIDADE_CONFIRMACAO_MS, ehComandoEmitir, emitirPedidoPendente, ferramentaPedirNota, type ContextoNota } from "./nota";
 import { acaoAtualOuNova, executarAcao } from "@/lib/agentes/acoes";
 
@@ -129,6 +131,8 @@ function ferramentas(
     ...(ctxDono ? ferramentasDono(ctxDono) : {}),
     // Painel dos agentes (Alfred como orquestrador): só leitura, só o dono.
     ...(ctxDono ? ferramentasAgentes(ctxDono.telefone) : {}),
+    // Memória do Alfred: só o Wellington ensina (docs/alfred-memoria.md).
+    ...(ctxDono ? ferramentasMemoria(ctxDono) : {}),
   } as Record<string, Tool>;
 }
 
@@ -136,10 +140,10 @@ function ferramentas(
 // (05/12/2026); o assistente usa o domínio próprio, com variável para trocar.
 const SITE_ASSISTENTE = process.env.WHATSAPP_ASSISTENTE_SITE_URL || "https://nfse.somaintegrada.com.br";
 
-function sistema(nome: string, competencia: string, dono: boolean) {
+function sistema(nome: string, competencia: string, dono: boolean, memoria = "") {
   const site = SITE_ASSISTENTE;
   return `${identidadeAlfred({ nome, dono })}
-
+${memoria ? `\n${memoria}\n` : ""}
 Você fala pelo WhatsApp só com a equipe interna da SOMA. Nunca fala com cliente.
 
 Competência do fechamento atual: ${competencia} (use essa, salvo se pedirem outra).
@@ -452,10 +456,12 @@ export async function responderMensagem(m: MensagemRecebida, t: Telemetria = {})
       const ultimo = historico[historico.length - 1];
       historico[historico.length - 1] = { ...ultimo, providerOptions: comCache } as ModelMessage;
     }
+    // Memória do Alfred: o que o Wellington ensinou (docs/alfred-memoria.md).
+    const memoria = blocoMemoria(await memoriasAtivas(db));
     const resultado = await comDb(db, () =>
       generateText({
         model: anthropic(modelo),
-        system: { role: "system", content: sistema(autorizado.nome, competencia, Boolean(ctxIntegra)), providerOptions: comCache },
+        system: { role: "system", content: sistema(autorizado.nome, competencia, Boolean(ctxIntegra), memoria), providerOptions: comCache },
         messages: [...historico, { role: "user", content: veioDeAudio ? marcaAudio(texto) : texto }],
         tools: ferramentas(db, autorizado.profileId, competencia, ctxNota, ctxIntegra, ctxDono),
         stopWhen: stepCountIs(10),

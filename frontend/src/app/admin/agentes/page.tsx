@@ -55,6 +55,12 @@ export default async function AgentesPage() {
             <Resumo rotulo="Agentes ativos" valor={ativos.length} />
             <Resumo rotulo="No vermelho" valor={vermelhos} destaque={vermelhos > 0} />
             <Resumo rotulo="Achados abertos" valor={abertos} />
+            <Link href="/admin/agentes/memoria" className="group">
+              <Card className="h-full px-4 py-3 transition-shadow group-hover:shadow-md">
+                <div className="text-xs text-foreground/55">Memória do Alfred</div>
+                <div className="text-sm font-medium text-brand">O que você ensinou →</div>
+              </Card>
+            </Link>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
