@@ -9,6 +9,7 @@ import { createClient } from "@/lib/supabase/server";
 import { requireSomaStaff, requireUser } from "@/lib/auth";
 import { listarEquipe, nomeEmpresa } from "@/lib/tarefas";
 import { STATUS_ROTULO, type StatusTarefa } from "@/lib/tarefas-comum";
+import { comentarTarefaCore, criarTarefaAvulsaCore } from "@/lib/tarefas-acoes";
 
 type Resultado = { ok: true; mensagem?: string } | { error: string };
 
@@ -120,12 +121,8 @@ export async function detalheTarefaAction(tarefaId: string): Promise<DetalheTare
 export async function comentarAction(input: { tarefaId: string; texto: string }): Promise<Resultado> {
   await requireSomaStaff();
   const user = await requireUser();
-  const texto = input.texto.trim();
-  if (!texto) return { error: "Escreva o comentário." };
-  const supabase = await createClient();
-  const { error } = await supabase.from("tarefa_eventos").insert({ tarefa_id: input.tarefaId, user_id: user.id, tipo: "COMENTARIO", comentario: texto.slice(0, 4000) });
-  if (error) return { error: error.message };
-  await supabase.from("tarefas").update({ comentario: texto.slice(0, 300) }).eq("id", input.tarefaId);
+  const r = await comentarTarefaCore(await createClient(), user.id, input);
+  if ("error" in r) return r;
   revalidar();
   return { ok: true };
 }
@@ -197,41 +194,8 @@ export async function criarTarefaAvulsaAction(input: {
 }): Promise<Resultado> {
   await requireSomaStaff();
   const user = await requireUser();
-  const titulo = input.titulo.trim();
-  if (!titulo) return { error: "Dê um título à tarefa." };
-  if (!input.companyId) return { error: "Escolha a empresa." };
-  if (!input.departamentoId) return { error: "Escolha o departamento." };
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.prazo)) return { error: "Informe o prazo." };
-  if (input.prazoLegal && !/^\d{4}-\d{2}-\d{2}$/.test(input.prazoLegal)) return { error: "Prazo legal inválido." };
-  const supabase = await createClient();
-  let responsavel = input.responsavelId;
-  if (!responsavel) {
-    const { data } = await supabase
-      .from("tarefa_responsaveis")
-      .select("user_id")
-      .eq("company_id", input.companyId)
-      .eq("departamento_id", input.departamentoId)
-      .maybeSingle();
-    responsavel = (data?.user_id as string | undefined) ?? null;
-  }
-  const { data, error } = await supabase
-    .from("tarefas")
-    .insert({
-      modelo_id: null,
-      titulo: titulo.slice(0, 200),
-      descricao: input.descricao?.trim() || null,
-      company_id: input.companyId,
-      competencia: input.prazo.slice(0, 7),
-      departamento_id: input.departamentoId,
-      responsavel_id: responsavel,
-      prazo_meta: input.prazo,
-      prazo_legal: input.prazoLegal || input.prazo,
-      criada_por: user.id,
-    })
-    .select("id")
-    .single();
-  if (error) return { error: error.message };
-  await supabase.from("tarefa_eventos").insert({ tarefa_id: data.id, user_id: user.id, tipo: "CRIADA" });
+  const r = await criarTarefaAvulsaCore(await createClient(), user.id, input);
+  if ("error" in r) return r;
   revalidar();
   return { ok: true, mensagem: "Tarefa criada." };
 }

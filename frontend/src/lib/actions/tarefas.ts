@@ -7,12 +7,18 @@ import { gerarTarefas, previaRegeracao, type PreviaRegeracao } from "@/lib/taref
 import { logAudit } from "@/lib/audit";
 import { garantirEtapas, recalcularTarefas, sincronizarAutomacoes } from "@/lib/tarefas-automacao";
 import { FONTES_PAGAMENTO, FONTES_ROTULO, type FonteAutomatica } from "@/lib/tarefas-comum";
+import {
+  comentarTarefaCore,
+  marcarEtapaAtualCore,
+  marcarEtapaCore,
+  mudarStatusTarefasCore,
+  reatribuirTarefasCore,
+} from "@/lib/tarefas-acoes";
 import type { StatusTarefa } from "@/lib/tarefas-comum";
 
 type Resultado = { ok: true; mensagem?: string } | { error: string };
 
 const COMPETENCIA = /^\d{4}-\d{2}$/;
-const STATUS: StatusTarefa[] = ["A_FAZER", "EM_ANDAMENTO", "CONCLUIDA", "NAO_SE_APLICA"];
 
 function revalidar() {
   revalidatePath("/admin/tarefas", "layout");
@@ -29,62 +35,17 @@ export async function mudarStatusTarefasAction(input: {
 }): Promise<Resultado> {
   await requireSomaStaff();
   const user = await requireUser();
-  if (!input.ids.length) return { error: "Nenhuma tarefa selecionada." };
-  if (!STATUS.includes(input.status)) return { error: "Status inválido." };
-  const comentario = input.comentario?.trim() || null;
-  if (input.status === "NAO_SE_APLICA" && !comentario) return { error: "Diga por que não se aplica." };
-
-  const supabase = await createClient();
-  const { data: antesTodas, error: e1 } = await supabase.from("tarefas").select("id, status").in("id", input.ids);
-  if (e1) return { error: e1.message };
-  // Tarefa com etapas só conclui pelas etapas (ou pela verificação de pagamento).
-  const { data: comEtapasRaw } = await supabase.from("tarefa_etapas").select("tarefa_id").in("tarefa_id", input.ids);
-  const comEtapas = new Set((comEtapasRaw ?? []).map((r) => r.tarefa_id as string));
-  const permitida = (t: { id: string; status: string }) =>
-    !comEtapas.has(t.id) || input.status === "NAO_SE_APLICA" || (input.status === "A_FAZER" && t.status === "NAO_SE_APLICA");
-  const antes = (antesTodas ?? []).filter(permitida);
-  const puladas = (antesTodas ?? []).length - antes.length;
-  if (!antes.length) {
-    return { error: "Essas tarefas têm etapas: marque as etapas (ou use Verificar pagamento) em vez de concluir direto." };
-  }
-  const ids = antes.map((t) => t.id);
-  const concluida = input.status === "CONCLUIDA";
-  const { error } = await supabase
-    .from("tarefas")
-    .update({
-      status: input.status,
-      concluida_em: concluida ? new Date().toISOString() : null,
-      concluida_por: concluida ? user.id : null,
-      ...(comentario ? { comentario } : {}),
-    })
-    .in("id", ids);
-  if (error) return { error: error.message };
-  // Reaberta de "não se aplica": volta para a etapa certa.
-  const reabertas = antes.filter((t) => comEtapas.has(t.id) && input.status === "A_FAZER").map((t) => t.id);
-  if (reabertas.length) await recalcularTarefas(supabase, reabertas);
-  const eventos = antes
-    .filter((t) => t.status !== input.status)
-    .map((t) => ({ tarefa_id: t.id, user_id: user.id, tipo: "STATUS", de: t.status, para: input.status, comentario }));
-  if (eventos.length) await supabase.from("tarefa_eventos").insert(eventos);
+  const r = await mudarStatusTarefasCore(await createClient(), user.id, input);
+  if ("error" in r) return r;
   revalidar();
-  return {
-    ok: true,
-    mensagem: puladas ? `${antes.length} atualizada(s); ${puladas} com etapas ficaram como estavam (use as etapas).` : undefined,
-  };
+  return { ok: true, mensagem: r.mensagem };
 }
 
 export async function reatribuirTarefasAction(input: { ids: string[]; responsavelId: string | null }): Promise<Resultado> {
   await requireSomaStaff();
   const user = await requireUser();
-  if (!input.ids.length) return { error: "Nenhuma tarefa selecionada." };
-  const supabase = await createClient();
-  const { data: antes } = await supabase.from("tarefas").select("id, responsavel_id").in("id", input.ids);
-  const { error } = await supabase.from("tarefas").update({ responsavel_id: input.responsavelId }).in("id", input.ids);
-  if (error) return { error: error.message };
-  const eventos = (antes ?? [])
-    .filter((t) => t.responsavel_id !== input.responsavelId)
-    .map((t) => ({ tarefa_id: t.id, user_id: user.id, tipo: "RESPONSAVEL", de: t.responsavel_id, para: input.responsavelId }));
-  if (eventos.length) await supabase.from("tarefa_eventos").insert(eventos);
+  const r = await reatribuirTarefasCore(await createClient(), user.id, input);
+  if ("error" in r) return r;
   revalidar();
   return { ok: true };
 }
@@ -92,12 +53,8 @@ export async function reatribuirTarefasAction(input: { ids: string[]; responsave
 export async function comentarTarefaAction(input: { id: string; comentario: string }): Promise<Resultado> {
   await requireSomaStaff();
   const user = await requireUser();
-  const comentario = input.comentario.trim();
-  if (!comentario) return { error: "Escreva o comentário." };
-  const supabase = await createClient();
-  const { error } = await supabase.from("tarefas").update({ comentario }).eq("id", input.id);
-  if (error) return { error: error.message };
-  await supabase.from("tarefa_eventos").insert({ tarefa_id: input.id, user_id: user.id, tipo: "COMENTARIO", comentario });
+  const r = await comentarTarefaCore(await createClient(), user.id, { tarefaId: input.id, texto: input.comentario });
+  if ("error" in r) return r;
   revalidar();
   return { ok: true };
 }
@@ -373,35 +330,8 @@ export async function etapasDaTarefaAction(tarefaId: string): Promise<{ etapas: 
 export async function marcarEtapaAction(input: { tarefaId: string; etapaId: string; feita: boolean }): Promise<Resultado> {
   await requireSomaStaff();
   const user = await requireUser();
-  const supabase = await createClient();
-  if (input.feita) {
-    const { data: def } = await supabase.from("tarefa_modelo_etapas").select("fonte_automatica").eq("id", input.etapaId).maybeSingle();
-    if (def && FONTES_PAGAMENTO.includes(def.fonte_automatica as FonteAutomatica)) {
-      return { error: "Essa etapa só se conclui pela verificação de pagamento (botão Verificar pagamento)." };
-    }
-  }
-  const { error } = await supabase
-    .from("tarefa_etapas")
-    .update(
-      input.feita
-        ? { concluida_em: new Date().toISOString(), concluida_por: user.id, automatica: false }
-        : { concluida_em: null, concluida_por: null, automatica: false },
-    )
-    .eq("tarefa_id", input.tarefaId)
-    .eq("etapa_id", input.etapaId);
-  if (error) return { error: error.message };
-  await supabase.from("tarefa_eventos").insert({
-    tarefa_id: input.tarefaId,
-    user_id: user.id,
-    tipo: "ETAPA",
-    para: input.feita ? "FEITA" : "DESFEITA",
-    comentario: input.etapaId,
-  });
-  try {
-    await recalcularTarefas(supabase, [input.tarefaId], { reabrir: !input.feita });
-  } catch (e) {
-    return { error: e instanceof Error ? e.message : String(e) };
-  }
+  const r = await marcarEtapaCore(await createClient(), user.id, input);
+  if ("error" in r) return r;
   revalidar();
   return { ok: true };
 }
@@ -544,17 +474,11 @@ export async function salvarEtapasModeloAction(input: { modeloId: string; etapas
 /** Marca a etapa atual da tarefa (botão rápido da lista). */
 export async function marcarEtapaAtualAction(tarefaId: string): Promise<Resultado> {
   await requireSomaStaff();
-  const supabase = await createClient();
-  const { data: t } = await supabase.from("tarefas").select("modelo_id, etapa_atual").eq("id", tarefaId).maybeSingle();
-  if (!t || t.etapa_atual == null) return { error: "Tarefa sem etapa pendente." };
-  const { data: e } = await supabase
-    .from("tarefa_modelo_etapas")
-    .select("id")
-    .eq("modelo_id", t.modelo_id)
-    .eq("ordem", t.etapa_atual)
-    .maybeSingle();
-  if (!e) return { error: "Etapa não encontrada." };
-  return marcarEtapaAction({ tarefaId, etapaId: e.id as string, feita: true });
+  const user = await requireUser();
+  const r = await marcarEtapaAtualCore(await createClient(), user.id, tarefaId);
+  if ("error" in r) return r;
+  revalidar();
+  return { ok: true };
 }
 
 /**

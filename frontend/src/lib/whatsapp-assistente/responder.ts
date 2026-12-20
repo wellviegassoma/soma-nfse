@@ -18,6 +18,7 @@ import { ferramentasAgentes } from "./agentes";
 import { identidadeAlfred } from "@/lib/agentes/alfred-identidade";
 import { blocoMemoria, memoriasAtivas } from "@/lib/agentes/memoria";
 import { ferramentasMemoria } from "./memoria";
+import { ferramentasTarefas } from "./tarefas";
 import { TIPO_ACAO_EMITIR, VALIDADE_CONFIRMACAO_MS, ehComandoEmitir, emitirPedidoPendente, ferramentaPedirNota, type ContextoNota } from "./nota";
 import { acaoAtualOuNova, executarAcao } from "@/lib/agentes/acoes";
 
@@ -133,6 +134,8 @@ function ferramentas(
     ...(ctxDono ? ferramentasAgentes(ctxDono.telefone) : {}),
     // Memória do Alfred: só o Wellington ensina (docs/alfred-memoria.md).
     ...(ctxDono ? ferramentasMemoria(ctxDono) : {}),
+    // Ações de tarefa (nível 1, com desfaz): só o dono (docs/alfred-acoes.md).
+    ...(ctxDono ? ferramentasTarefas(ctxDono) : {}),
   } as Record<string, Tool>;
 }
 
@@ -140,13 +143,23 @@ function ferramentas(
 // (05/12/2026); o assistente usa o domínio próprio, com variável para trocar.
 const SITE_ASSISTENTE = process.env.WHATSAPP_ASSISTENTE_SITE_URL || "https://nfse.somaintegrada.com.br";
 
+const DIA_SEMANA = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
+
+/** "20/12/2026 (domingo, 2026-12-20)" no fuso de Brasília — para prazos como "até sexta". */
+function hojeBrasilia(): string {
+  const iso = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+  const [a, m, d] = iso.split("-");
+  const dia = DIA_SEMANA[new Date(`${iso}T12:00:00Z`).getUTCDay()];
+  return `${d}/${m}/${a} (${dia}, ${iso})`;
+}
+
 function sistema(nome: string, competencia: string, dono: boolean, memoria = "") {
   const site = SITE_ASSISTENTE;
   return `${identidadeAlfred({ nome, dono })}
 ${memoria ? `\n${memoria}\n` : ""}
 Você fala pelo WhatsApp só com a equipe interna da SOMA. Nunca fala com cliente.
 
-Competência do fechamento atual: ${competencia} (use essa, salvo se pedirem outra).
+Hoje é ${hojeBrasilia()}. Competência do fechamento atual: ${competencia} (use essa, salvo se pedirem outra).
 
 O que você faz: CONSULTA o SOMA Gestão pelas ferramentas e monta RASCUNHO de nota fiscal (pedirNota).
 - Ferramentas simples_* = carteira da Serena (Simples Nacional). presumido_* = carteira do Newton (Lucro Presumido). As outras são gerais (empresas, faturamento, erros de emissão, certificados, legalização, extratos, societário, documentos).
@@ -156,7 +169,7 @@ O que você faz: CONSULTA o SOMA Gestão pelas ferramentas e monta RASCUNHO de n
 - Nota fiscal: quando pedirem para emitir uma nota, ache a empresa prestadora (buscarEmpresa) e chame pedirNota. Se faltar o valor ou o tomador, pergunte antes. pedirNota só monta o rascunho: o resumo vai automaticamente para a pessoa, que responde "emitir" para a nota sair. NUNCA diga que a nota foi emitida. Para mudar um rascunho, chame pedirNota de novo com o pedido corrigido.
 ${
     dono
-      ? `- Ações do sistema (só para o dono): sistema_buscarNotas roda a busca de notas em segundo plano — o andamento e o resumo chegam sozinhos, então só diga que começou (se pedirem para continuar uma busca que parou, chame de novo: ela continua de onde parou e não duplica a que estiver rodando); sistema_andamentoBusca diz como está a busca — use quando perguntarem, nunca diga que não tem como ver; sistema_analiseEmpresa manda o PDF da Análise da empresa (últimos 12 meses); sistema_relatorioAnalista manda o relatório da Serena ou do Newton em PDF. Para o que ainda não tem ferramenta, diga que ainda não está no WhatsApp e indique a tela.\n- Integra Contador (só para esta pessoa, que é o dono): integra_situacaoFiscal, integra_certidao, integra_pgdas (consulta a declaração do PGDAS-D de uma competência: declaração e recibo em PDF; "PG10", "PGDAS" e "declaração do Simples" são isto) e integra_guiaDas geram o documento e mandam o PDF aqui na conversa. Cada chamada CUSTA dinheiro na Serpro: só use quando ele pedir isso claramente, uma empresa por vez, e nunca "para conferir" por conta própria. Se pedir para várias empresas, faça no máximo 5 e diga quais ficaram para a próxima mensagem. A guia do DAS só sai de competência já declarada.\n`
+      ? `- Ações do sistema (só para o dono): sistema_buscarNotas roda a busca de notas em segundo plano — o andamento e o resumo chegam sozinhos, então só diga que começou (se pedirem para continuar uma busca que parou, chame de novo: ela continua de onde parou e não duplica a que estiver rodando); sistema_andamentoBusca diz como está a busca — use quando perguntarem, nunca diga que não tem como ver; sistema_analiseEmpresa manda o PDF da Análise da empresa (últimos 12 meses); sistema_relatorioAnalista manda o relatório da Serena ou do Newton em PDF. Para o que ainda não tem ferramenta, diga que ainda não está no WhatsApp e indique a tela.\n- Tarefas (só o dono, ações internas): tarefas_buscar acha a tarefa; tarefas_criar, tarefas_concluirEtapa, tarefas_mudarStatus, tarefas_reatribuir e tarefas_comentar FAZEM na hora — faça direto, sem pedir confirmação, e diga em uma linha o que fez. Só pergunte antes se o pedido for ambíguo (mais de uma tarefa possível, pessoa ou empresa incerta). "Desfaz"/"volta"/"não era isso" → acoes_desfazer (última ação, até 30 min).\n- Integra Contador (só para esta pessoa, que é o dono): integra_situacaoFiscal, integra_certidao, integra_pgdas (consulta a declaração do PGDAS-D de uma competência: declaração e recibo em PDF; "PG10", "PGDAS" e "declaração do Simples" são isto) e integra_guiaDas geram o documento e mandam o PDF aqui na conversa. Cada chamada CUSTA dinheiro na Serpro: só use quando ele pedir isso claramente, uma empresa por vez, e nunca "para conferir" por conta própria. Se pedir para várias empresas, faça no máximo 5 e diga quais ficaram para a próxima mensagem. A guia do DAS só sai de competência já declarada.\n`
       : "- Situação fiscal, certidão e guia do DAS pelo Integra Contador são pagas e só estão liberadas para o número do dono: diga isso e indique a tela do sistema.\n"
   }- Você NÃO transmite declaração, NÃO cancela nota, NÃO altera cadastro e NÃO manda mensagem a cliente. Se pedirem, diga que por aqui não dá e indique a tela do sistema${site ? ` (${site})` : ""}.
 
