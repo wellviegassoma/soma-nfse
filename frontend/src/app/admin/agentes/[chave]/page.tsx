@@ -271,7 +271,8 @@ function nomePessoa(p: unknown): string | null {
 function observacao(e: { erro?: unknown; motivo_pulo?: unknown; resumo?: unknown }): string {
   if (e.erro) return String(e.erro);
   if (e.motivo_pulo) return String(e.motivo_pulo);
-  const r = (e.resumo ?? {}) as { tipo?: string; ferramentas?: string[]; emitidas?: number; resultado?: string };
+  const r = (e.resumo ?? {}) as { tipo?: string; ferramentas?: string[]; emitidas?: number; resultado?: string; texto?: string };
+  if (r.tipo === "revisao_codigo") return `Revisão de código: ${r.texto ?? ""}`;
   if (r.tipo === "emitir") return `"emitir" · ${r.emitidas ?? 0} nota(s) emitida(s)`;
   if (r.tipo === "conversa") return r.ferramentas?.length ? `Consultou: ${[...new Set(r.ferramentas)].join(", ")}` : "Conversa sem consulta";
   if (r.tipo === "nova_conversa") return "Conversa nova";
