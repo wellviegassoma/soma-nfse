@@ -195,7 +195,8 @@ export default async function ConselhoPage(props: PageProps<"/legalizacao/consel
           <div className="flex flex-wrap items-center gap-2">
             <Chip href={u({ c: "", item: null })} ativo={!p.c} rotulo="Todos" />
             {Object.entries(painel.porSigla)
-              .sort((a, b) => b[1] - a[1])
+              // "Sem conselho" sempre por último: é o grupo que a ideia é não usar.
+              .sort((a, b) => (a[0] === "SEM" ? 1 : 0) - (b[0] === "SEM" ? 1 : 0) || b[1] - a[1])
               .map(([s, n]) => (
                 <Chip key={s} href={u({ c: s, item: null })} ativo={p.c === s} rotulo={`${s === "SEM" ? "Sem conselho" : rotuloSigla(s)} ${n}`} />
               ))}

@@ -648,19 +648,11 @@ export async function carregarPainelConselho(p: ParametrosConselho) {
         (digitos.length >= 4 && (l.cnpj ?? "").replace(/\D/g, "").includes(digitos)),
     )
     .sort((a, b) => {
-      // Pendência e atraso primeiro; depois o prazo mais curto; depois código.
-      const pa = (a.pendencia ? 0 : 1) - (b.pendencia ? 0 : 1);
-      if (pa) return pa;
-      // Na análise: verificar primeiro, depois confirmar, por último dispensar.
-      const ordemAnalise = { VERIFICAR: 0, CONFIRMAR: 1, DISPENSAR: 2 } as Record<string, number>;
-      if (a.passo === "ANALISE" && b.passo === "ANALISE") {
-        const oa = (ordemAnalise[a.analiseSugestao ?? ""] ?? 1) - (ordemAnalise[b.analiseSugestao ?? ""] ?? 1);
-        if (oa) return oa;
-      }
-      const da = a.prazoDias ?? 9999;
-      const dbb = b.prazoDias ?? 9999;
-      if (da !== dbb) return da - dbb;
-      return (a.codigo ?? "zzzz").localeCompare(b.codigo ?? "zzzz", "pt-BR", { numeric: true });
+      // Ordem do código do cliente (pedido de 21/12/2026); empresa com mais de
+      // um conselho fica junta, em ordem de sigla. Sem código vai para o fim.
+      const c = (a.codigo ?? "zzzz").localeCompare(b.codigo ?? "zzzz", "pt-BR", { numeric: true });
+      if (c) return c;
+      return (a.conselho ?? "").localeCompare(b.conselho ?? "", "pt-BR");
     });
 
   const anosExistentes = [...new Set((anos ?? []).map((a) => a.periodo as number))].sort();
