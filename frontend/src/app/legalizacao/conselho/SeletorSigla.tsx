@@ -23,7 +23,8 @@ export function SeletorSigla({
   onChange?: (sigla: string) => void;
   className?: string;
 }) {
-  const lista = siglas.includes(inicial) ? siglas : [...siglas, inicial];
+  // inicial "" = nada escolhido (mostra "Escolha o conselho…").
+  const lista = !inicial || siglas.includes(inicial) ? siglas : [...siglas, inicial];
   const [escolha, setEscolha] = useState(inicial);
   const [digitada, setDigitada] = useState("");
   const valor = escolha === NOVO ? (normalizarSigla(digitada) ?? "") : escolha;
@@ -39,6 +40,11 @@ export function SeletorSigla({
           onChange?.(e.target.value === NOVO ? (normalizarSigla(digitada) ?? "") : e.target.value);
         }}
       >
+        {!inicial && (
+          <option value="" disabled>
+            Escolha o conselho…
+          </option>
+        )}
         {lista.map((s) => (
           <option key={s} value={s}>
             {nomeSigla(s)}

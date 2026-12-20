@@ -179,6 +179,25 @@ export async function dispensar(cicloIds: string[], motivo: string, tirarDoCadas
 
 /** Linha "sem conselho": a equipe informa o conselho e a obrigação segue. */
 export async function definirConselhoNaAnalise(cicloId: string, sigla: string, uf: string): Promise<ResultadoAcao> {
+  return aplicarConselhoNaAnalise(cicloId, sigla, uf, { troca: false, tirarAntigo: false });
+}
+
+/**
+ * Conselho errado na obrigação (ex.: CRM marcado por engano): troca pelo
+ * certo e segue. Com `tirarAntigo`, o conselho anterior sai do cadastro da
+ * empresa (não volta a ser sugerido). Só na Análise — se já andou, "Voltar
+ * um passo" antes.
+ */
+export async function trocarConselhoNaAnalise(cicloId: string, sigla: string, uf: string, tirarAntigo: boolean): Promise<ResultadoAcao> {
+  return aplicarConselhoNaAnalise(cicloId, sigla, uf, { troca: true, tirarAntigo });
+}
+
+async function aplicarConselhoNaAnalise(
+  cicloId: string,
+  sigla: string,
+  uf: string,
+  opcoes: { troca: boolean; tirarAntigo: boolean },
+): Promise<ResultadoAcao> {
   await requireLegalizacaoAccess();
   const user = await requireUser();
   const s = siglaSchema.safeParse(sigla);
@@ -189,7 +208,15 @@ export async function definirConselhoNaAnalise(cicloId: string, sigla: string, u
   const { db, ciclo } = await carregar(cicloId);
   const bloqueio = exigirPasso(ciclo, "ANALISE");
   if (bloqueio) return bloqueio;
-  if (ciclo!.empresa_conselho_id) return { ok: false, erro: "Esta obrigação já tem conselho." };
+  if (!opcoes.troca && ciclo!.empresa_conselho_id) return { ok: false, erro: "Esta obrigação já tem conselho. Use \"Trocar conselho\"." };
+
+  type ConselhoAntigo = { id: string; sigla: string; uf: string };
+  let antigo: ConselhoAntigo | null = null;
+  if (opcoes.troca && ciclo!.empresa_conselho_id) {
+    const { data } = await db.from("empresa_conselhos").select("id, sigla, uf").eq("id", ciclo!.empresa_conselho_id).maybeSingle();
+    antigo = (data as ConselhoAntigo | null) ?? null;
+    if (antigo && antigo.sigla === s.data && antigo.uf === u) return { ok: false, erro: "É o mesmo conselho que já está na obrigação." };
+  }
 
   const { data: existente } = await db
     .from("empresa_conselhos")
@@ -217,11 +244,35 @@ export async function definirConselhoNaAnalise(cicloId: string, sigla: string, u
     if (error || !novo) return { ok: false, erro: "Não foi possível cadastrar o conselho." };
     conselhoId = novo.id;
   }
-  const { error } = await db.from("legalizacao_ciclos").update({ empresa_conselho_id: conselhoId }).eq("id", cicloId);
+  const { error } = await db
+    .from("legalizacao_ciclos")
+    .update({
+      empresa_conselho_id: conselhoId,
+      // A pré-classificação da redução era do conselho anterior.
+      reducao_aplica: false,
+      reducao_previa: null,
+      reducao_previa_motivos: [],
+      reducao_situacao: null,
+      reducao_protocolo: null,
+      reducao_pedido_em: null,
+    })
+    .eq("id", cicloId);
   if (error) return { ok: false, erro: "Já existe uma obrigação deste conselho para a empresa neste ano." };
+
+  if (antigo && opcoes.tirarAntigo) {
+    // Inativa (não apaga): obrigações de anos anteriores continuam apontando para ele.
+    await db
+      .from("empresa_conselhos")
+      .update({ ativo: false, motivo_inativo: `Trocado por ${rotuloSigla(s.data)}-${u} na análise de ${ciclo!.periodo}` })
+      .eq("id", antigo.id);
+  }
+
   await recalcularPreviasReducao(ciclo!.periodo, [cicloId]);
   const { ciclo: atualizado } = await carregar(cicloId);
-  return mover(db, atualizado!, user.id, "CONFIRMADO", depoisDaAnalise(atualizado!), {}, `Conselho definido: ${rotuloSigla(s.data)}-${u}`);
+  const texto = antigo
+    ? `Conselho trocado: ${rotuloSigla(antigo.sigla)}-${antigo.uf} → ${rotuloSigla(s.data)}-${u}${opcoes.tirarAntigo ? ` (${rotuloSigla(antigo.sigla)} tirado do cadastro)` : ""}`
+    : `Conselho definido: ${rotuloSigla(s.data)}-${u}`;
+  return mover(db, atualizado!, user.id, "CONFIRMADO", depoisDaAnalise(atualizado!), {}, texto);
 }
 
 // ---------------------------------------------------------------------------

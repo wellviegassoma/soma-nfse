@@ -16,12 +16,14 @@ import {
   dataBr,
   diasAte,
   rotuloConselho,
+  rotuloSigla,
   type Passo,
   type PassoOuFim,
 } from "@/lib/conselho-classe-regras";
 import {
   confirmarAnalise,
   definirConselhoNaAnalise,
+  trocarConselhoNaAnalise,
   dispensar,
   marcarPendencia,
   registrarBoleto,
@@ -302,11 +304,15 @@ function PassoAnalise({ detalhe, pendente, executar, siglas }: PropsPasso & { si
   const cons = ciclo.conselho;
   const alertas = (ciclo.analise_alertas as string[]) ?? [];
   const sugestao = s(ciclo.analise_sugestao);
-  const [sigla, setSigla] = useState("CRM");
+  // Nada pré-escolhido: o conselho tem de ser uma escolha consciente (CRM
+  // vinha marcado e um clique distraído gravava CRM em empresa sem CRM).
+  const [sigla, setSigla] = useState("");
   const [uf, setUf] = useState("RJ");
   const [motivo, setMotivo] = useState(cons ? "" : "Sem atividade que exija conselho de classe");
   const [tirar, setTirar] = useState(false);
-  const [modo, setModo] = useState<"confirmar" | "dispensar">(sugestao === "DISPENSAR" ? "dispensar" : "confirmar");
+  const [modo, setModo] = useState<"confirmar" | "trocar" | "dispensar">(sugestao === "DISPENSAR" ? "dispensar" : "confirmar");
+  const [tirarAntigo, setTirarAntigo] = useState(true);
+  const escolhido = sigla ? `${rotuloSigla(sigla)}-${uf}` : null;
 
   return (
     <div className="flex flex-col gap-3">
@@ -326,14 +332,14 @@ function PassoAnalise({ detalhe, pendente, executar, siglas }: PropsPasso & { si
       </div>
 
       <div className="flex rounded-lg border border-border p-0.5 text-xs">
-        {(["confirmar", "dispensar"] as const).map((m) => (
+        {(cons ? (["confirmar", "trocar", "dispensar"] as const) : (["confirmar", "dispensar"] as const)).map((m) => (
           <button
             key={m}
             type="button"
             onClick={() => setModo(m)}
             className={cn("flex-1 rounded-md py-1.5 font-medium", modo === m ? "bg-foreground text-background" : "text-foreground/60")}
           >
-            {m === "confirmar" ? (cons ? "Confirmar conselho" : "Precisa de conselho") : "Dispensar este ano"}
+            {m === "confirmar" ? (cons ? "Confirmar" : "Precisa de conselho") : m === "trocar" ? "Trocar conselho" : "Dispensar este ano"}
           </button>
         ))}
       </div>
@@ -341,17 +347,36 @@ function PassoAnalise({ detalhe, pendente, executar, siglas }: PropsPasso & { si
       {modo === "confirmar" && cons && (
         <Botoes pendente={pendente} rotulo={`Confirmar ${rotuloConselho(cons)}`} onSalvar={() => executar(() => confirmarAnalise([ciclo.id]))} />
       )}
-      {modo === "confirmar" && !cons && (
+      {((modo === "confirmar" && !cons) || modo === "trocar") && (
         <div className="flex flex-col gap-2">
+          {modo === "trocar" && cons && (
+            <p className="text-xs text-foreground/60">
+              Hoje está como <b>{rotuloConselho(cons)}</b>. Escolha o conselho certo:
+            </p>
+          )}
           <div className="grid grid-cols-[1fr_70px] gap-2">
             <Campo rotulo="Conselho">
-              <SeletorSigla siglas={siglas} className={inputCls} onChange={setSigla} />
+              <SeletorSigla siglas={siglas} inicial="" className={inputCls} onChange={setSigla} />
             </Campo>
             <Campo rotulo="UF">
               <input className={inputCls} maxLength={2} value={uf} onChange={(e) => setUf(e.target.value.toUpperCase())} />
             </Campo>
           </div>
-          <Botoes pendente={pendente} rotulo="Definir conselho" onSalvar={() => executar(() => definirConselhoNaAnalise(ciclo.id, sigla, uf))} />
+          {modo === "trocar" && cons && (
+            <label className="flex items-center gap-2 text-xs text-foreground/70">
+              <input type="checkbox" checked={tirarAntigo} onChange={(e) => setTirarAntigo(e.target.checked)} />
+              Tirar {rotuloConselho(cons)} do cadastro da empresa (não volta a ser sugerido)
+            </label>
+          )}
+          <Botoes
+            pendente={pendente}
+            rotulo={escolhido ? (modo === "trocar" ? `Trocar para ${escolhido}` : `Definir ${escolhido}`) : "Escolha o conselho"}
+            onSalvar={() =>
+              executar(() =>
+                modo === "trocar" ? trocarConselhoNaAnalise(ciclo.id, sigla, uf, tirarAntigo) : definirConselhoNaAnalise(ciclo.id, sigla, uf),
+              )
+            }
+          />
         </div>
       )}
       {modo === "dispensar" && (
