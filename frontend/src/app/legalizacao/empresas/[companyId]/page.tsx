@@ -16,6 +16,7 @@ import {
   type FaseParaStatus,
 } from "@/app/legalizacao/processos/status";
 import { ConsultarCnpjReceitaButton } from "./ConsultarCnpjReceitaButton";
+import { ConselhosResumo } from "./conselho/ConselhosResumo";
 
 export const metadata = { title: "Legalização — Empresa" };
 
@@ -144,6 +145,8 @@ export default async function LegalizacaoEmpresaPage(
           </div>
         </div>
       </Card>
+
+      {empresa.person_type === "PJ" && <ConselhosResumo companyId={companyId} />}
 
       <Card className="p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
