@@ -33,7 +33,9 @@ export async function GET(request: Request) {
     .select("resumo, iniciado_em")
     .eq("agente", "heimdall")
     .eq("resumo->>tipo", "revisao_codigo")
-    .eq("status", "OK")
+    // COM_FALHAS = algum commit pulado (diff grande demais etc.): o ponto de
+    // partida avança mesmo assim, senão a noite seguinte refaz tudo.
+    .in("status", ["OK", "COM_FALHAS"])
     .order("iniciado_em", { ascending: false })
     .limit(1)
     .maybeSingle();
