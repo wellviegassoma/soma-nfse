@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireSuperAdmin, requireUser } from "@/lib/auth";
 import { rodarHeimdall } from "@/lib/agentes/heimdall";
+import { rodarSherlock } from "@/lib/agentes/sherlock";
 
 // Ações do painel /admin/agentes (só super admin, como as tabelas).
 
@@ -61,10 +62,17 @@ export async function resolverAchado(id: string): Promise<{ error?: string }> {
   return {};
 }
 
-/** "Rodar agora" — por enquanto só o Heimdall tem rodada manual. */
+/** "Rodar agora" — Heimdall e Sherlock. */
 export async function rodarAgenteAgora(chave: string): Promise<{ error?: string; ok?: string }> {
   await requireSuperAdmin();
   const user = await requireUser();
+  if (chave === "sherlock") {
+    const r = await rodarSherlock(createAdminClient(), "MANUAL", user.id, 100_000);
+    revalidatePath("/admin/agentes");
+    revalidatePath("/admin/agentes/sherlock");
+    if (r.status === "ERRO") return { error: `A rodada deu erro: ${r.erro ?? "veja as execuções"}` };
+    return { ok: `${r.lidas} nota(s) lida(s), ${r.ia} pela IA · ${r.achados} achado(s): ${r.novos} novo(s), ${r.resolvidos} resolvido(s) · cobertura ${r.cobertura}.` };
+  }
   if (chave !== "heimdall") return { error: "Este agente ainda não roda pelo painel." };
   const r = await rodarHeimdall(createAdminClient(), "MANUAL", user.id);
   revalidatePath("/admin/agentes");

@@ -6,6 +6,10 @@
       "schedule": "5 * * * *"
     },
     {
+      "path": "/api/cron/sherlock",
+      "schedule": "20 * * * *"
+    },
+    {
       "path": "/api/cron/sync-notas",
       "schedule": "0 6 * * *"
     },
