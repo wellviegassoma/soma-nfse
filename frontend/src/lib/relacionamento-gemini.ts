@@ -299,7 +299,9 @@ export async function processarReuniao(admin: SupabaseClient, reuniaoId: string)
     });
 
     const principal = candidatos.find((c) => c.companyId === resposta.empresa_id) ?? null;
-    const ignorar = resposta.tipo === "EVENTO" || resposta.tipo === "INTERNA";
+    // Evento, conversa interna, ou documento sem nada aproveitável (ex.: reunião sem transcrição).
+    const vazia = resposta.tipo === "OUTRO" && resposta.itens.length === 0 && resposta.sinais.length === 0;
+    const ignorar = resposta.tipo === "EVENTO" || resposta.tipo === "INTERNA" || vazia;
 
     // Empresas da reunião: a principal + todas as dos falantes que são sócios/pessoas dela.
     const empresas = new Set<string>();
