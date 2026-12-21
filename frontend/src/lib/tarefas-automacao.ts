@@ -82,13 +82,16 @@ async function lerFonte(db: Db, fonte: FonteAutomatica, competencia: string): Pr
 
 type EtapaDef = { id: string; modelo_id: string; ordem: number; departamento_id: string | null; fonte_automatica: string | null; depende_do_cliente: boolean };
 
-async function etapasDosModelos(db: Db, modeloIds: string[]): Promise<Map<string, EtapaDef[]>> {
+async function etapasDosModelos(db: Db, modeloIds: (string | null)[]): Promise<Map<string, EtapaDef[]>> {
   const m = new Map<string, EtapaDef[]>();
-  if (!modeloIds.length) return m;
+  // Tarefa avulsa não tem modelo (nem etapas): o null ia para o banco como o
+  // texto "null" e derrubava o cron inteiro (visto em 20/12/2026).
+  const ids = modeloIds.filter((id): id is string => Boolean(id));
+  if (!ids.length) return m;
   const { data, error } = await db
     .from("tarefa_modelo_etapas")
     .select("id, modelo_id, ordem, departamento_id, fonte_automatica, depende_do_cliente")
-    .in("modelo_id", modeloIds)
+    .in("modelo_id", ids)
     .order("ordem");
   if (error) throw new Error(error.message);
   for (const e of (data ?? []) as EtapaDef[]) {
