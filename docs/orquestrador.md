@@ -182,6 +182,23 @@ estágio. Ninguém usa os achados por 30 dias → o Alfred propõe desligar.
 - `agente_escapes` (agente, descrição, gravidade, origem, caso de gabarito criado)
 - `agente_evals` + `agente_eval_resultados` (caso, resposta esperada, resposta obtida, nota)
 
+## Avisos: os agentes procuram o dono (21/12/2026, etapa 1)
+
+`lib/agentes/avisos.ts`, tabela `agente_avisos` (fase_dz). Só para o dono.
+
+- **Resumo das 8h** (dias úteis, na mesma mensagem dos combinados): o que mudou desde o último e até 3 achados
+  altos/críticos para decidir. Novos antes; faltando, completa com o estoque, sem repetir o mesmo por 7 dias.
+- **Urgente** (`/api/cron/agentes-avisos`, 8h50–20h50, de hora em hora): intimação fiscal nova, CNPJ fora de
+  ATIVA, fila travada, pico de erro de emissão, ação travada, segurança alta/crítica. Uma vez por problema; a
+  intimação é contada por mensagem, porque o achado do Rui é por empresa × tipo.
+- **Resposta por número** ("1 procede"): os itens vão como nota interna junto da mensagem da pessoa (48 h). O aviso
+  **não** entra no histórico: a última mensagem do Alfred é o que "emitir"/"confirmar" aprovam.
+- **Janela de 24 h**: conferida antes de enviar, porque a Meta aceita e descarta depois. Fechada: modelo aprovado
+  (`alfred_resumo_diario`, `alfred_alerta_urgente`) com botão "Ver…", que entrega o texto. Situação e envio dos
+  modelos em `/admin/agentes/alfred`. Último recurso: e-mail (falta SMTP_USER/SMTP_PASS na Vercel).
+
+**Etapa 2 (falta):** responsável por área, achado vira tarefa da equipe e volta para o dono só se ficar parado.
+
 ## Fora do escopo (decisão já tomada em 10/12)
 Revelar senhas, certificados, usuários/permissões e apagar dados não passam por agente nenhum.
 Atendimento a cliente continua humano no Digisac (pedido de nota segue como está).

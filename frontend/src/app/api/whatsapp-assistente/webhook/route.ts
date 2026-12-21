@@ -29,6 +29,7 @@ type MensagemMeta = {
   from?: string;
   type?: string;
   text?: { body?: string };
+  button?: { text?: string; payload?: string };
   audio?: { id?: string; mime_type?: string; voice?: boolean };
 };
 type StatusMeta = { status?: string; recipient_id?: string; errors?: { code?: number; title?: string; message?: string }[] };
@@ -68,8 +69,9 @@ export async function POST(request: Request) {
         mensagens.push({
           wamid: m.id,
           de: m.from,
-          tipo: m.type,
-          texto: m.text?.body ?? null,
+          // Toque no botão de um modelo ("Ver resumo") vale como texto escrito.
+          tipo: m.type === "button" ? "text" : m.type,
+          texto: m.text?.body ?? m.button?.text ?? null,
           audioId: m.type === "audio" ? (m.audio?.id ?? null) : null,
         });
       }

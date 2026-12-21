@@ -10,6 +10,8 @@ import { cn } from "@/lib/cn";
 import { Avatar, Indicador, Ponto, SeloCarreira, haQuanto } from "../ui";
 import { AchadosLista, type AchadoTela } from "./AchadosLista";
 import { RodarAgora } from "./RodarAgora";
+import { ModelosMeta } from "./ModelosMeta";
+import { situacaoModelos, type SituacaoModelo } from "@/lib/whatsapp-assistente/modelos";
 
 export const metadata = { title: "Agente — Painel SOMA" };
 export const maxDuration = 300;
@@ -71,6 +73,16 @@ export default async function AgentePage(props: PageProps<"/admin/agentes/[chave
       .limit(30),
   ]);
 
+  let modelos: SituacaoModelo[] = [];
+  let erroModelos: string | null = null;
+  if (chave === "alfred") {
+    try {
+      modelos = await situacaoModelos();
+    } catch (e) {
+      erroModelos = e instanceof Error ? e.message : String(e);
+    }
+  }
+
   const ordemGravidade: Record<string, number> = { CRITICA: 0, ALTA: 1, MEDIA: 2, BAIXA: 3 };
   const paraTela = (lista: typeof abertosRaw): AchadoTela[] =>
     (lista ?? []).map((a) => ({
@@ -110,6 +122,15 @@ export default async function AgentePage(props: PageProps<"/admin/agentes/[chave
         <Indicador rotulo="Precisão (30 dias)" cor={b.precisao.cor} texto={b.precisao.texto} />
         <Indicador rotulo="Custo do mês" cor={b.custo.cor} texto={b.custo.texto} />
       </Card>
+
+      {chave === "alfred" && (
+        <section className="flex flex-col gap-2">
+          <h2 className="text-sm font-semibold text-foreground">Mensagens que o Alfred começa no WhatsApp</h2>
+          <Card>
+            <ModelosMeta modelos={modelos} erro={erroModelos} />
+          </Card>
+        </section>
+      )}
 
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-semibold text-foreground">Achados abertos ({abertos.length})</h2>

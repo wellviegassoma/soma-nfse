@@ -127,6 +127,20 @@ export async function enviarDocumento(para: string, arquivo: { dados: Buffer; mi
   });
 }
 
+/** Modelo aprovado pela Meta (modelos.ts): sai mesmo fora da janela de 24 h. */
+export async function enviarModelo(para: string, nome: string, variaveis: string[]) {
+  await postarMeta({
+    to: para,
+    type: "template",
+    template: {
+      name: nome,
+      language: { code: "pt_BR" },
+      // A Meta recusa quebra de linha e variável vazia.
+      components: [{ type: "body", parameters: variaveis.map((v) => ({ type: "text", text: v.replace(/\s+/g, " ").trim().slice(0, 300) || "—" })) }],
+    },
+  });
+}
+
 export async function enviarTexto(para: string, texto: string) {
   for (const parte of dividirTexto(texto)) {
     await postarMeta({ to: para, type: "text", text: { body: parte, preview_url: false } });

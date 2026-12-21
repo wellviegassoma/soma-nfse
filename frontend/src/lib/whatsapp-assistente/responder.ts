@@ -26,6 +26,7 @@ import { ferramentasConsultaLivre } from "./consulta-livre";
 import { VALIDADE_CONFIRMAR_MS, confirmarAcao, ehComandoConfirmar } from "@/lib/agentes/confirmar";
 import { TIPO_ACAO_EMITIR, VALIDADE_CONFIRMACAO_MS, ehComandoEmitir, emitirPedidoPendente, ferramentaPedirNota, type ContextoNota } from "./nota";
 import { acaoAtualOuNova, executarAcao } from "@/lib/agentes/acoes";
+import { avisosPorEntregar, contextoAvisos, ehVerAviso, marcarEntregue } from "@/lib/agentes/avisos";
 
 // Assistente da SOMA no WhatsApp (docs/assistente-whatsapp.md).
 // Consulta o sistema e monta rascunho de nota (pedirNota). A única ação que
@@ -328,6 +329,21 @@ export async function responderMensagem(m: MensagemRecebida, t: Telemetria = {})
     return "nova_conversa";
   }
 
+  // "Ver resumo"/"Ver alerta" (botão do modelo da Meta): entrega o texto que
+  // ficou esperando, por código, sem o modelo de IA.
+  if (ehVerAviso(texto)) {
+    const avisos = await avisosPorEntregar(db, autorizado.profileId);
+    if (avisos.length) {
+      await db.from("chat_ia_mensagens").insert({ conversa_id: conversaId, role: "user", content: texto, tool_calls: { canal: "whatsapp", wamid: m.wamid } });
+      for (const a of avisos) {
+        await enviarTexto(m.de, a.texto);
+        await marcarEntregue(db, a.id);
+      }
+      t.tipo = "conversa";
+      return "aviso_entregue";
+    }
+  }
+
   // "emitir": tratado por código, sem o modelo. Só vale para o rascunho
   // mostrado na ÚLTIMA resposta do assistente, até 30 min depois.
   if (ehComandoEmitir(texto)) {
@@ -550,11 +566,13 @@ export async function responderMensagem(m: MensagemRecebida, t: Telemetria = {})
     }
     // Memória do Alfred: o que o Wellington ensinou (docs/alfred-memoria.md).
     const memoria = blocoMemoria(await memoriasAtivas(db));
+    // Avisos dos agentes das últimas 48 h, para "1 procede" achar o achado certo.
+    const avisos = ctxIntegra ? await contextoAvisos(db, autorizado.profileId).catch(() => "") : "";
     const resultado = await comDb(db, () =>
       generateText({
         model: anthropic(modelo),
         system: { role: "system", content: sistema(autorizado.nome, competencia, Boolean(ctxIntegra), memoria), providerOptions: comCache },
-        messages: [...historico, { role: "user", content: veioDeAudio ? marcaAudio(texto) : texto }],
+        messages: [...historico, { role: "user", content: avisos + (veioDeAudio ? marcaAudio(texto) : texto) }],
         tools: ferramentas(db, autorizado.profileId, competencia, ctxNota, ctxIntegra, ctxDono, ctxFabrica),
         stopWhen: stepCountIs(10),
       }),

@@ -132,7 +132,7 @@ function cobrarHoje(i: Item, hoje: string) {
   return !i.ultima_cobranca_em || i.ultima_cobranca_em.slice(0, 10) < somaDias(hoje, -2);
 }
 
-function paraHtml(texto: string): string {
+export function paraHtml(texto: string): string {
   const esc = texto.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   return `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5;color:#1f2937">${esc
     .replace(/\*(.+?)\*/g, "<b>$1</b>")
