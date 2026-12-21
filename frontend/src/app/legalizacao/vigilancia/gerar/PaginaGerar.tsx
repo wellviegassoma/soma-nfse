@@ -15,9 +15,9 @@ export async function PaginaGerar({ tipo, searchParams }: { tipo: TipoCiclo; sea
   const previa = await previaVigilancia(ano, tipo);
   const grupos = (["VERIFICAR", "CONFIRMAR", "DISPENSAR", "EM_DIA"] as const)
     .map((g) => ({ g, ls: previa.linhas.filter((l) => l.sugestao === g) }))
-    .filter((x) => x.g !== "EM_DIA" || tipo === "ALVARA");
+    .filter((x) => x.g !== "EM_DIA" || tipo !== "VIGILANCIA");
   const rot = {
-    CONFIRMAR: tipo === "ALVARA" ? "Sugestão: renovar / atualizar" : "Sugestão: precisa",
+    CONFIRMAR: tipo === "ALVARA" ? "Sugestão: renovar / atualizar" : tipo === "CNES" ? "Renovar (vencido ou vencendo)" : "Sugestão: precisa",
     VERIFICAR: "Verificar na análise",
     DISPENSAR: "Sugestão: dispensar",
     EM_DIA: "Já em dia (sem trabalho)",
@@ -32,7 +32,9 @@ export async function PaginaGerar({ tipo, searchParams }: { tipo: TipoCiclo; sea
         <h1 className="mt-1 text-xl font-semibold text-foreground">Gerar obrigações de {ano}</h1>
         <p className="text-sm text-foreground/60">
           Uma linha para cada cliente ativo, PJ e PF.{" "}
-          {tipo === "ALVARA"
+          {tipo === "CNES"
+            ? "Pela última consulta ao DataSUS: em dia nasce em dia; vencido, vencendo ou desativado vai para Renovar; sem CNES vai para a Análise."
+            : tipo === "ALVARA"
             ? "Quem já tem alvará válido nasce em dia (sem trabalho); os demais começam na Análise."
             : "Todas começam na Análise. Os CNAEs vêm da leitura da Receita feita no Conselho de Classe."}{" "}
           Gerar de novo só acrescenta quem falta.

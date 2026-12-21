@@ -6,7 +6,7 @@ import { useState, useTransition } from "react";
 import { cn } from "@/lib/cn";
 import { formatarCpfCnpj } from "@/lib/formatters";
 import type { FiltroVig, LinhaVig } from "@/lib/vigilancia";
-import { PASSOS_VIG, rotulosPassos, type TipoCiclo } from "@/lib/vigilancia-regras";
+import { passosDe, rotulosPassos, type TipoCiclo } from "@/lib/vigilancia-regras";
 import { dataBr } from "@/lib/conselho-classe-regras";
 import { confirmarAnaliseVig, dispensarVig } from "@/lib/actions/vigilancia";
 import { Regua } from "../conselho/Regua";
@@ -48,7 +48,13 @@ export function TabelaVig({
   const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
   const lote = filtro === "ANALISE";
   const PASSO_VIG_LABEL = rotulosPassos(tipo);
-  const proxima = (passo: string) => (tipo === "ALVARA" && passo === "LICENCA" ? "Anexar alvará" : PROXIMA[passo]);
+  const proxima = (passo: string) =>
+    tipo === "CNES"
+      ? ({ DOCUMENTOS: "Registrar dados", PROTOCOLO: "Registrar envio", LICENCA: "Ver" } as Record<string, string>)[passo] ?? PROXIMA[passo]
+      : tipo === "ALVARA" && passo === "LICENCA"
+        ? "Anexar alvará"
+        : PROXIMA[passo];
+  const PASSOS = passosDe(tipo);
   const ids = [...marcados];
 
   function rodar(fn: () => Promise<{ ok: true; mensagem?: string } | { ok: false; erro: string }>) {
@@ -83,7 +89,7 @@ export function TabelaVig({
               className="rounded-md border border-border bg-surface px-3 py-1.5 font-medium hover:bg-surface-muted disabled:opacity-40"
               onClick={() => rodar(() => confirmarAnaliseVig(ids))}
             >
-              {tipo === "ALVARA" ? "Precisa de alvará" : "Precisa de licença"}
+              {tipo === "ALVARA" ? "Precisa de alvará" : tipo === "CNES" ? "Precisa cadastrar" : "Precisa de licença"}
             </button>
             <button
               type="button"
@@ -172,9 +178,9 @@ export function TabelaVig({
                   <Regua
                     passo={l.passo === "EM_DIA" ? "CONCLUIDO" : l.passo}
                     pendencia={!!l.pendencia}
-                    passos={PASSOS_VIG}
+                    passos={PASSOS}
                     rotulos={PASSO_VIG_LABEL}
-                    pulados={l.passo === "EM_DIA" ? [...PASSOS_VIG].slice(1) : puladosVig(l)}
+                    pulados={l.passo === "EM_DIA" ? [...PASSOS].slice(1) : tipo === "CNES" ? [] : puladosVig(l)}
                   />
                   <div className="mt-1 text-[11px] text-foreground/50">{PASSO_VIG_LABEL[l.passo]}</div>
                 </td>
@@ -201,6 +207,7 @@ export function TabelaVig({
                     ) : (
                       <div className="text-foreground/40">{l.vencimentoOrigem ?? "—"}</div>
                     )}
+                    {l.cnesInfo && <div className="text-foreground/70">CNES {l.cnesInfo}</div>}
                     {l.processoNumero && <div className="text-foreground/50">proc. {l.processoNumero}</div>}
                     {l.docVigenteId && (
                       <a

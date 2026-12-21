@@ -36,6 +36,7 @@ type Ciclo = {
 function revalidar() {
   revalidatePath("/legalizacao/vigilancia");
   revalidatePath("/legalizacao/alvara");
+  revalidatePath("/legalizacao/cnes");
 }
 
 async function carregar(id: string) {
@@ -44,7 +45,7 @@ async function carregar(id: string) {
     .from("legalizacao_ciclos")
     .select("id, tipo, company_id, periodo, passo, taxa_aplica, exigencia_aplica, pendencia_motivo")
     .eq("id", id)
-    .in("tipo", ["VIGILANCIA", "ALVARA"])
+    .in("tipo", ["VIGILANCIA", "ALVARA", "CNES"])
     .maybeSingle();
   return { db, ciclo: c as Ciclo | null };
 }
@@ -178,7 +179,12 @@ export async function confirmarAnaliseVig(ids: string[]): Promise<Resultado> {
   for (const id of p.data) {
     const { db, ciclo } = await carregar(id);
     if (!ciclo || ciclo.passo !== "ANALISE") continue;
-    const texto = ciclo.tipo === "ALVARA" ? "Precisa de alvará (novo ou renovação)" : "Precisa de licença sanitária este ano";
+    const texto =
+      ciclo.tipo === "ALVARA"
+        ? "Precisa de alvará (novo ou renovação)"
+        : ciclo.tipo === "CNES"
+          ? "Precisa cadastrar o CNES"
+          : "Precisa de licença sanitária este ano";
     if ((await mover(db, ciclo, user.id, "CONFIRMADO", "DOCUMENTOS", {}, texto)).ok) n++;
   }
   return { ok: true, mensagem: `${n} confirmada(s).` };
@@ -548,5 +554,40 @@ export async function reabrirPorAlteracao(id: string, motivo: string): Promise<R
     "ANALISE",
     { motivo_abertura: "ALTERACAO", analise_sugestao: "CONFIRMAR", analise_alertas: [`Alteração contratual: ${m}`], dispensa_motivo: null },
     `Reaberta por alteração contratual: ${m}`,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// CNES: atualização enviada (pela SOMA ou pela empresa parceira)
+
+export async function registrarEnvioCnes(
+  id: string,
+  executor: "SOMA" | "PARCEIRO",
+  parceiro: string,
+  em: string,
+  protocolo: string,
+): Promise<Resultado> {
+  await requireLegalizacaoAccess();
+  const user = await requireUser();
+  if (executor !== "SOMA" && executor !== "PARCEIRO") return { ok: false, erro: "Diga quem fez a atualização." };
+  if (executor === "PARCEIRO" && parceiro.trim().length < 2) return { ok: false, erro: "Informe a empresa parceira." };
+  if (!data.safeParse(em).success) return { ok: false, erro: "Informe a data do envio." };
+  const { db, ciclo } = await carregar(id);
+  const b = exigir(ciclo, "PROTOCOLO");
+  if (b) return b;
+  if (ciclo!.tipo !== "CNES") return { ok: false, erro: "Só no CNES." };
+  return mover(
+    db,
+    ciclo!,
+    user.id,
+    "PROTOCOLO",
+    "LICENCA",
+    {
+      cnes_executor: executor,
+      cnes_parceiro: executor === "PARCEIRO" ? parceiro.trim() : null,
+      protocolado_em: em,
+      processo_numero: protocolo.trim() || null,
+    },
+    `Atualização enviada em ${br(em)} ${executor === "SOMA" ? "pela SOMA" : `pela ${parceiro.trim()}`}${protocolo.trim() ? ` (protocolo ${protocolo.trim()})` : ""}`,
   );
 }

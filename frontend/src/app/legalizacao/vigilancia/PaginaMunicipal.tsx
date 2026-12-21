@@ -6,7 +6,8 @@ import { cn } from "@/lib/cn";
 import { temPermissao } from "@/lib/auth";
 import { anoCampanhaPadrao } from "@/lib/conselho-classe";
 import { carregarDetalheVig, carregarPainelVig, lerParametrosVig, type FiltroVig } from "@/lib/vigilancia";
-import { CFG, PASSOS_VIG, descreverRegra, rotulosPassos, type TipoCiclo } from "@/lib/vigilancia-regras";
+import { CFG, descreverRegra, passosDe, rotulosPassos, type TipoCiclo } from "@/lib/vigilancia-regras";
+import { ConsultarTodosCnesButton } from "../cnes/ConsultarCnesButton";
 import { urlVig } from "./url";
 import { TabelaVig } from "./TabelaVig";
 import { PainelVig } from "./PainelVig";
@@ -40,7 +41,7 @@ export async function PaginaMunicipal({
   const proximo = idx >= 0 ? painel.linhas[idx + 1] ?? null : painel.linhas[0] ?? null;
 
   const blocos: { k: FiltroVig; label: string; total: number; alerta?: string; perigo?: boolean }[] = [
-    ...PASSOS_VIG.map((k, i) => ({
+    ...passosDe(tipo).map((k, i) => ({
       k,
       label: `${i + 1} ${PASSO_VIG_LABEL[k]}`,
       total: painel.funil[k].total,
@@ -55,7 +56,9 @@ export async function PaginaMunicipal({
         <div>
           <h1 className="text-xl font-semibold text-foreground">{cfg.nome}</h1>
           <p className="text-sm text-foreground/60">
-            {tipo === "ALVARA"
+            {tipo === "CNES"
+              ? "Todos os clientes (PJ e PF). Consulta diária ao DataSUS: vence 6 meses depois da última atualização; 30 dias antes a linha volta para a fila, e quando o DataSUS mostra a atualização ela volta sozinha para Em dia."
+              : tipo === "ALVARA"
               ? "Todos os clientes (PJ e PF), ano a ano. Onde o alvará não vence, quem já tem fica em dia; alteração contratual (endereço, atividade, denominação) reabre."
               : "Todos os clientes (PJ e PF), ano a ano. O vencimento depende do município. Passos: análise, documentos, taxa, protocolo, exigência e licença."}
           </p>
@@ -72,10 +75,16 @@ export async function PaginaMunicipal({
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {!naoGerado && <SincronizarSeiButton ano={p.ano} tipo={tipo} />}
-          <Link href={`${cfg.rota}/calendarios`}>
-            <Button variant="secondary">Calendários</Button>
-          </Link>
+          {tipo === "CNES" ? (
+            <ConsultarTodosCnesButton />
+          ) : (
+            <>
+              {!naoGerado && <SincronizarSeiButton ano={p.ano} tipo={tipo} />}
+              <Link href={`${cfg.rota}/calendarios`}>
+                <Button variant="secondary">Calendários</Button>
+              </Link>
+            </>
+          )}
           {podeEditar && (
             <Link href={`${cfg.rota}/gerar?ano=${p.ano}`}>
               <Button variant={naoGerado ? "primary" : "secondary"}>{naoGerado ? `Gerar obrigações de ${p.ano}` : "Gerar / acrescentar clientes"}</Button>
@@ -117,7 +126,7 @@ export async function PaginaMunicipal({
             <div className="grid gap-4 sm:grid-cols-2">
               <Barra rotulo="Análise feita" valor={painel.totais.analisados} total={painel.totais.total} cor="bg-brand" />
               <Barra
-                rotulo={tipo === "ALVARA" ? "Alvarás em dia ou emitidos" : "Licenças emitidas (concluídas)"}
+                rotulo={tipo === "ALVARA" ? "Alvarás em dia ou emitidos" : tipo === "CNES" ? "CNES em dia" : "Licenças emitidas (concluídas)"}
                 valor={painel.totais.concluidos}
                 total={painel.totais.obrigatorios}
                 cor="bg-success"
@@ -127,8 +136,10 @@ export async function PaginaMunicipal({
               <div className="flex flex-col gap-2 border-t border-border pt-4">
                 {painel.timeline.map((t) => (
                   <div key={t.regra.id} className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="w-36 shrink-0 font-semibold text-foreground">{t.regra.municipality_name}</span>
-                    <span className="rounded-md bg-surface-muted px-2 py-1 text-foreground/70">{descreverRegra(t.regra)}</span>
+                    <span className="w-36 shrink-0 font-semibold text-foreground">{t.regra.municipality_name ?? "Todos os clientes"}</span>
+                    <span className="rounded-md bg-surface-muted px-2 py-1 text-foreground/70">
+                      {tipo === "CNES" ? `${t.regra.meses ?? 6} meses após a atualização · fila ${t.regra.antecedencia_dias} dias antes` : descreverRegra(t.regra)}
+                    </span>
                     {t.emDia > 0 && <span className="rounded-md bg-success-soft px-2 py-1 font-medium text-success">{t.emDia} em dia</span>}
                     {t.vencidas > 0 && <span className="rounded-md bg-danger-soft px-2 py-1 font-medium text-danger">{t.vencidas} vencida(s)</span>}
                     {t.em30 > 0 && <span className="rounded-md bg-warning-soft px-2 py-1 font-medium text-warning">{t.em30} em 30 dias</span>}
@@ -136,13 +147,16 @@ export async function PaginaMunicipal({
                     {t.em90 > 0 && <span className="rounded-md bg-surface-muted px-2 py-1 text-foreground/70">{t.em90} em 61–90 dias</span>}
                     {t.semVencimento > 0 && (
                       <span className="rounded-md bg-surface-muted px-2 py-1 text-foreground/70">
-                        {t.semVencimento} {tipo === "ALVARA" ? "a analisar (sem alvará ou sem data)" : "sem vencimento conhecido"}
+                        {t.semVencimento}{" "}
+                        {tipo === "ALVARA" ? "a analisar (sem alvará ou sem data)" : tipo === "CNES" ? "sem CNES no DataSUS" : "sem vencimento conhecido"}
                       </span>
                     )}
                     {t.regra.tem_taxa && <span className="rounded-md bg-surface-muted px-2 py-1 text-foreground/70">tem taxa</span>}
-                    <span className="ml-auto text-foreground/50">
-                      {t.concluidas} de {t.total} concluída(s)
-                    </span>
+                    {tipo !== "CNES" && (
+                      <span className="ml-auto text-foreground/50">
+                        {t.concluidas} de {t.total} concluída(s)
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>
@@ -161,7 +175,7 @@ export async function PaginaMunicipal({
             ))}
           </div>
           <div className="-mt-2 flex flex-wrap items-center gap-3 text-xs text-foreground/60">
-            {tipo === "ALVARA" && (
+            {tipo !== "VIGILANCIA" && (
               <Link href={u({ p: "EM_DIA", item: null })} className={cn("hover:underline", p.p === "EM_DIA" && "font-semibold text-foreground")}>
                 Em dia {painel.funil.EM_DIA.total}
               </Link>

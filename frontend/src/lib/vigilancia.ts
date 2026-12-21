@@ -2,6 +2,7 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { hojeSaoPaulo } from "@/app/legalizacao/processos/status";
 import { diasAte } from "@/lib/conselho-classe-regras";
+import { urlFichaCnes } from "@/lib/cnes-datasus";
 import {
   CFG,
   ITENS_ALTERACAO_ALVARA,
@@ -9,6 +10,7 @@ import {
   calcularVencimento,
   naoVence,
   sugerirVigilancia,
+  temCnaeSaude as temSaude,
   type LicencaAnterior,
   type PassoVig,
   type PassoVigOuFim,
@@ -38,9 +40,22 @@ type Empresa = {
   ativa: boolean;
 };
 
-type Estab = { alvara_numero: string | null; alvara_emissao: string | null; cnes: string; desativado: boolean };
+type Estab = {
+  alvara_numero: string | null;
+  alvara_emissao: string | null;
+  cnes: string;
+  id?: string;
+  desativado: boolean;
+  ultima_atualizacao?: string | null;
+};
 type SeiProc = { id: string; company_id: string; numero: string; situacao: string; data_geracao: string | null; ultimo_andamento_em: string | null };
-type Passado = { licenca_emissao: string | null; licenca_validade: string | null; concluido_em: string | null };
+type Passado = {
+  licenca_emissao: string | null;
+  licenca_validade: string | null;
+  concluido_em: string | null;
+  cnes_executor?: string | null;
+  cnes_parceiro?: string | null;
+};
 type Alteracao = { company_id: string; id: string; data_conclusao: string; alteracao_itens: string[] };
 
 export async function tipoDocId(db: Db, tipo: TipoCiclo = "VIGILANCIA"): Promise<string | null> {
@@ -192,6 +207,107 @@ function situacaoAlvara(ctx: Ctx, e: Empresa, ano: number, anoPassado: Passado |
   return { passo, motivo, sugestao, alertas: [...new Set(alertas)], vence, origem, alt: desatualizado ? alt! : null, regra };
 }
 
+/**
+ * CNES: a situação vem do DataSUS (cnes_consultas + licença CNES que a
+ * consulta mantém, com última atualização e vencimento = +6 meses).
+ */
+function situacaoCnes(ctx: Ctx, e: Empresa) {
+  const regra = ctx.regraDe(e.municipality_ibge_code);
+  const antecedencia = regra?.antecedencia_dias ?? 30;
+  const c = ctx.cnes.get(e.id);
+  const doc = ctx.licenca.get(e.id);
+  const ult = (doc?.data_emissao as string | null) ?? null;
+  const vence = (doc?.data_vencimento as string | null) ?? null;
+  const estab = c?.estab ?? [];
+  const desativado = estab.length > 0 && estab.every((x) => x.desativado);
+  const hoje = hojeSaoPaulo();
+  const br = (d: string) => d.split("-").reverse().join("/");
+
+  if (c?.encontrado && estab.length) {
+    if (desativado)
+      return { passo: "DOCUMENTOS" as const, motivo: "RENOVACAO", sugestao: "CONFIRMAR", alertas: ["Desativado no DataSUS: reativar"], vence, ult, origem: "CNES desativado" };
+    const dias = vence ? diasAte(hoje, vence) : null;
+    if (dias != null && dias > antecedencia)
+      return { passo: "EM_DIA" as const, motivo: "EM_DIA", sugestao: "CONFIRMAR", alertas: [`Atualizado em ${ult ? br(ult) : "—"}`], vence, ult, origem: "6 meses após a atualização" };
+    return {
+      passo: "DOCUMENTOS" as const,
+      motivo: "RENOVACAO",
+      sugestao: "CONFIRMAR",
+      alertas: [vence ? (dias! < 0 ? `Vencido em ${br(vence)}` : `Vence em ${br(vence)}`) : "Sem data de atualização no DataSUS"],
+      vence,
+      ult,
+      origem: "6 meses após a atualização",
+    };
+  }
+  if (!c || c.encontrado == null)
+    return { passo: "ANALISE" as const, motivo: "ANALISE", sugestao: "VERIFICAR", alertas: ["Ainda não consultado no DataSUS"], vence: null, ult: null, origem: "Não consultado" };
+  if (e.person_type === "PF")
+    return { passo: "ANALISE" as const, motivo: "SEM_ALVARA", sugestao: "VERIFICAR", alertas: ["Sem CNES no DataSUS (PF) — conferir"], vence: null, ult: null, origem: "Sem CNES" };
+  const r = ctx.receita.get(e.id);
+  if (!r || r.erro || temSaude(cnaesDe(ctx, e.id)))
+    return { passo: "ANALISE" as const, motivo: "SEM_ALVARA", sugestao: "VERIFICAR", alertas: ["Saúde sem CNES: cadastrar ou dispensar"], vence: null, ult: null, origem: "Sem CNES" };
+  return { passo: "ANALISE" as const, motivo: "ANALISE", sugestao: "DISPENSAR", alertas: ["Nenhum CNAE de saúde"], vence: null, ult: null, origem: "Sem CNES" };
+}
+
+/**
+ * Giro diário do CNES (depois da consulta ao DataSUS):
+ * - em andamento e o DataSUS mostra atualização nova → Em dia (novo vencimento);
+ * - Em dia e entrou na antecedência (ou foi desativado) → Dados do cliente.
+ * Recebe o cliente do banco (a rotina das 7h usa o admin).
+ */
+export async function girarCnes(db: Db): Promise<number> {
+  const hoje = hojeSaoPaulo();
+  const ano = +hoje.slice(5, 7) >= 10 ? +hoje.slice(0, 4) + 1 : +hoje.slice(0, 4);
+  const ctx = await contexto(db, "CNES");
+  const { data: ciclos } = await db
+    .from("legalizacao_ciclos")
+    .select("id, company_id, passo, cnes_base, vence_em, municipio_ibge")
+    .eq("tipo", "CNES")
+    .in("periodo", [ano - 1, ano])
+    .not("passo", "in", "(CONCLUIDO,DISPENSADO)");
+  const br = (d: string) => d.split("-").reverse().join("/");
+  let n = 0;
+  for (const c of ciclos ?? []) {
+    const doc = ctx.licenca.get(c.company_id);
+    const ult = (doc?.data_emissao as string | null) ?? null;
+    const vence = (doc?.data_vencimento as string | null) ?? null;
+    const estab = ctx.cnes.get(c.company_id)?.estab ?? [];
+    const desativado = estab.length > 0 && estab.every((x) => x.desativado);
+    const antecedencia = ctx.regraDe(c.municipio_ibge)?.antecedencia_dias ?? 30;
+    let para: string | null = null;
+    let campos: Record<string, unknown> = {};
+    let detalhe = "";
+
+    if (c.passo !== "EM_DIA" && ult && !desativado && (!c.cnes_base || ult > c.cnes_base)) {
+      para = "EM_DIA";
+      campos = { vence_em: vence, cnes_base: ult, motivo_abertura: "EM_DIA", vencimento_origem: "6 meses após a atualização", pendencia_motivo: null, pendencia_desde: null };
+      detalhe = c.cnes_base ? `DataSUS confirmou a atualização de ${br(ult)}` : `CNES apareceu no DataSUS (atualizado em ${br(ult)})`;
+    } else if (c.passo === "EM_DIA" && (desativado || (vence && diasAte(hoje, vence) <= antecedencia))) {
+      para = "DOCUMENTOS";
+      campos = {
+        vence_em: vence,
+        cnes_base: ult,
+        motivo_abertura: "RENOVACAO",
+        analise_alertas: [desativado ? "Desativado no DataSUS: reativar" : `Vence em ${vence ? br(vence) : "—"}`],
+        docs_pedidos_em: null,
+        docs_recebidos_em: null,
+        processo_numero: null,
+        protocolado_em: null,
+      };
+      detalhe = desativado ? "CNES desativado no DataSUS: reativar" : `CNES vence em ${br(vence!)}: renovar`;
+    } else if (c.passo === "EM_DIA" && vence !== c.vence_em) {
+      await db.from("legalizacao_ciclos").update({ vence_em: vence }).eq("id", c.id);
+      continue;
+    }
+    if (!para) continue;
+    const { error } = await db.from("legalizacao_ciclos").update({ ...campos, passo: para }).eq("id", c.id).eq("passo", c.passo);
+    if (error) continue;
+    await db.from("legalizacao_ciclo_eventos").insert({ ciclo_id: c.id, acao: "DATASUS", passo_de: c.passo, passo_para: para, detalhe });
+    n++;
+  }
+  return n;
+}
+
 function linhaGerada(ctx: Ctx, e: Empresa, ano: number, anoPassado: Passado | null) {
   const base = {
     company_id: e.id,
@@ -200,6 +316,22 @@ function linhaGerada(ctx: Ctx, e: Empresa, ano: number, anoPassado: Passado | nu
     municipio_ibge: e.municipality_ibge_code,
     municipio_nome: e.municipality_name,
   };
+  if (ctx.tipo === "CNES") {
+    const s = situacaoCnes(ctx, e);
+    return {
+      ...base,
+      passo: s.passo,
+      motivo_abertura: s.motivo,
+      analise_sugestao: s.sugestao,
+      analise_alertas: s.alertas,
+      vence_em: s.vence,
+      vencimento_origem: s.origem,
+      cnes_base: s.ult,
+      cnes_executor: anoPassado?.cnes_executor ?? null,
+      cnes_parceiro: anoPassado?.cnes_parceiro ?? null,
+      taxa_aplica: false,
+    };
+  }
   if (ctx.tipo === "ALVARA") {
     const s = situacaoAlvara(ctx, e, ano, anoPassado);
     return {
@@ -250,7 +382,7 @@ export type PreviaVigilancia = {
 async function anoAnterior(db: Db, tipo: TipoCiclo, ano: number) {
   const { data } = await db
     .from("legalizacao_ciclos")
-    .select("company_id, licenca_emissao, licenca_validade, concluido_em")
+    .select("company_id, licenca_emissao, licenca_validade, concluido_em, cnes_executor, cnes_parceiro")
     .eq("tipo", tipo)
     .eq("periodo", ano - 1);
   return new Map((data ?? []).map((p) => [p.company_id as string, p as Passado]));
@@ -277,7 +409,7 @@ export async function previaVigilancia(ano: number, tipo: TipoCiclo = "VIGILANCI
       empresa: e.legal_name,
       pf: e.person_type === "PF",
       municipio: mun,
-      sugestao: "passo" in g && g.passo === "EM_DIA" ? "EM_DIA" : g.analise_sugestao,
+      sugestao: "passo" in g && g.passo === "EM_DIA" ? "EM_DIA" : "passo" in g && g.passo === "DOCUMENTOS" ? "CONFIRMAR" : g.analise_sugestao,
       motivo: g.analise_alertas.join("; "),
       vence: g.vence_em,
     });
@@ -309,7 +441,7 @@ export async function gerarVigilancia(ano: number, autor: string, tipo: TipoCicl
           acao: "GERADO",
           passo_para: d.passo,
           autor,
-          detalhe: `Campanha ${ano} (${CFG[tipo].nome})${d.passo === "EM_DIA" ? ": já tem alvará válido" : ""}`,
+          detalhe: `Campanha ${ano} (${CFG[tipo].nome})${d.passo === "EM_DIA" ? (tipo === "CNES" ? ": CNES em dia" : ": já tem alvará válido") : d.passo === "DOCUMENTOS" ? ": renovar" : ""}`,
         })),
       );
   }
@@ -576,6 +708,8 @@ export type LinhaVig = {
   motivoAbertura: string | null;
   /** Documento vigente do cliente (licença/alvará com arquivo), para abrir direto. */
   docVigenteId: string | null;
+  /** CNES: números no DataSUS e a última atualização. */
+  cnesInfo: string | null;
 };
 
 export async function carregarPainelVig(p: ParametrosVig, tipo: TipoCiclo = "VIGILANCIA") {
@@ -603,6 +737,20 @@ export async function carregarPainelVig(p: ParametrosVig, tipo: TipoCiclo = "VIG
   const docVigente = new Map((docs ?? []).map((d) => [d.company_id as string, d.id as string]));
 
   const regraPorIbge = new Map(((regras ?? []) as RegraMunicipio[]).filter((r) => r.municipality_ibge_code).map((r) => [r.municipality_ibge_code!, r]));
+  // Regra sem município = padrão do tipo (o CNES só tem essa: 6 meses, 30 dias antes).
+  const regraPadrao = ((regras ?? []) as RegraMunicipio[]).find((r) => !r.municipality_ibge_code);
+  const cnesDe = new Map(
+    (cnes ?? []).map((c) => {
+      const est = (c.estabelecimentos ?? []) as Estab[];
+      return [
+        c.company_id as string,
+        est.length
+          ? est.map((x) => `${x.cnes}${x.desativado ? " (desativado)" : ""}`).join(", ") +
+            (est[0]?.ultima_atualizacao ? ` · atualizado ${est.map((x) => x.ultima_atualizacao ?? "").sort()[0].split("-").reverse().join("/")}` : "")
+          : null,
+      ];
+    }),
+  );
   const alvaraDe = new Map(
     (cnes ?? []).map((c) => {
       const a = ((c.estabelecimentos ?? []) as Estab[]).filter((e) => e.alvara_numero).sort((x, y) => (y.alvara_emissao ?? "").localeCompare(x.alvara_emissao ?? ""))[0];
@@ -614,11 +762,11 @@ export async function carregarPainelVig(p: ParametrosVig, tipo: TipoCiclo = "VIG
   type E = { codigo_cliente: string | null; legal_name: string; person_type: string; cnpj: string | null; cpf: string | null; ativa: boolean };
   const todas: LinhaVig[] = (ciclos ?? []).map((r) => {
     const e = r.company as unknown as E;
-    const regra = r.municipio_ibge ? regraPorIbge.get(r.municipio_ibge) : undefined;
+    const regra = (r.municipio_ibge ? regraPorIbge.get(r.municipio_ibge) : undefined) ?? regraPadrao;
     const dias = r.vence_em ? diasAte(hoje, r.vence_em) : null;
     const alertas = r.passo === "ANALISE" ? [...((r.analise_alertas as string[]) ?? [])] : [];
     if (!regra && r.passo !== "DISPENSADO" && !alertas.some((x) => x.includes("a definir"))) alertas.push("Calendário do município a definir");
-    if (regra?.modo === "MESES_APOS_EMISSAO" && !r.vence_em && !["DISPENSADO", "CONCLUIDO", "EM_DIA"].includes(r.passo))
+    if (tipo !== "CNES" && regra?.modo === "MESES_APOS_EMISSAO" && !r.vence_em && !["DISPENSADO", "CONCLUIDO", "EM_DIA"].includes(r.passo))
       alertas.push(`Sem ${CFG[tipo].doc} anterior: confira se está vencida`);
     if (r.sei_processo_id && seiSit.get(r.sei_processo_id) === "LICENCA_EMITIDA" && r.passo === "LICENCA") alertas.push("SEI: licença emitida — anexe");
     if (e && !e.ativa && !["DISPENSADO", "CONCLUIDO", "EM_DIA"].includes(r.passo)) alertas.push("Cliente inativado");
@@ -650,6 +798,7 @@ export async function carregarPainelVig(p: ParametrosVig, tipo: TipoCiclo = "VIG
       seiSituacao: r.sei_processo_id ? seiSit.get(r.sei_processo_id) ?? null : null,
       motivoAbertura: (r.motivo_abertura as string | null) ?? null,
       docVigenteId: docVigente.get(r.company_id) ?? null,
+      cnesInfo: tipo === "CNES" ? (cnesDe.get(r.company_id) ?? null) : null,
     };
   });
 
@@ -686,9 +835,9 @@ export async function carregarPainelVig(p: ParametrosVig, tipo: TipoCiclo = "VIG
 
   // Linha do tempo por município com calendário.
   const timeline = ((regras ?? []) as RegraMunicipio[])
-    .filter((r) => r.municipality_ibge_code)
+    .filter((r) => (tipo === "CNES" ? !r.municipality_ibge_code : !!r.municipality_ibge_code))
     .map((r) => {
-      const ls = todas.filter((l) => l.municipioIbge === r.municipality_ibge_code && l.passo !== "DISPENSADO");
+      const ls = todas.filter((l) => (tipo === "CNES" || l.municipioIbge === r.municipality_ibge_code) && l.passo !== "DISPENSADO");
       const abertas = ls.filter((l) => !resolvido(l));
       return {
         regra: r,
@@ -804,6 +953,15 @@ export async function carregarDetalheVig(cicloId: string, tipo: TipoCiclo = "VIG
       situacao: s.situacao as string,
       data: (s.data_geracao as string | null) ?? null,
     })),
+    cnesEstab:
+      tipo === "CNES"
+        ? ((cnes?.estabelecimentos ?? []) as Estab[]).map((e) => ({
+            cnes: e.cnes,
+            url: e.id ? urlFichaCnes(e.id) : null,
+            desativado: !!e.desativado,
+            ultima: e.ultima_atualizacao ?? null,
+          }))
+        : [],
     alvaras: (tipo === "VIGILANCIA" ? ((cnes?.estabelecimentos ?? []) as Estab[]).filter((e) => e.alvara_numero) : []).map((e) => ({
       cnes: e.cnes,
       numero: e.alvara_numero,

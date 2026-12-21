@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { autorizarChamadaInterna } from "@/lib/internal-auth";
 import { carregarContextoCnes, empresasParaCnes, sincronizarCnesEmpresa } from "@/lib/cnes-datasus";
 import { comBatimento } from "@/lib/agentes/batimento";
+import { girarCnes } from "@/lib/vigilancia";
 
 export const maxDuration = 300;
 
@@ -54,6 +55,14 @@ async function executar(request: Request) {
     }
   }
   await Promise.all(Array.from({ length: PARALELO }, trabalhador));
+  // Aba CNES: quem o DataSUS confirmou volta para Em dia; quem entrou nos 30
+  // dias antes de vencer vai para a fila (docs/cnes-v2.md).
+  let girados = 0;
+  try {
+    girados = await girarCnes(admin);
+  } catch (e) {
+    console.error("[cnes] giro das obrigações falhou:", e);
+  }
 
   return NextResponse.json({
     carteira: empresas.length,
@@ -61,6 +70,7 @@ async function executar(request: Request) {
     consultadas,
     comCnes: encontradas,
     licencasAtualizadas: atualizadas,
+    obrigacoesGiradas: girados,
     desativadas,
     falhas: falhas.length,
     restantes: Math.max(0, fila.length - consultadas - falhas.length),

@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { requireLegalizacaoAccess } from "@/lib/auth";
 import { uuidLike } from "@/lib/zod-helpers";
 import { carregarContextoCnes, empresasParaCnes, sincronizarCnesEmpresa } from "@/lib/cnes-datasus";
+import { girarCnes } from "@/lib/vigilancia";
 
 export type ConsultarCnesState = { error?: string; ok?: string } | undefined;
 
@@ -33,6 +34,7 @@ export async function consultarCnesAgora(_prev: ConsultarCnesState, formData: Fo
   if (!empresa) return { error: "Empresa não encontrada." };
 
   const r = await sincronizarCnesEmpresa(supabase, empresa, ctx);
+  await girarCnes(supabase).catch(() => 0);
   revalidar(companyId);
   if (!r.ok) return { error: r.erro };
   if (!r.encontrado) return { ok: "Nenhum CNES no DataSUS para este CNPJ/CPF." };
@@ -59,6 +61,7 @@ export async function consultarTodosCnes(): Promise<ConsultarCnesState> {
     }
   }
   await Promise.all([trabalhador(), trabalhador(), trabalhador()]);
+  await girarCnes(supabase).catch(() => 0);
   revalidar();
   const faltaram = empresas.length - consultadas - falhas;
   return {

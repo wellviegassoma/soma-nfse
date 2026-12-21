@@ -5,7 +5,7 @@ import { CNAE_AMBIGUO, CNAE_CONSELHO } from "@/lib/conselho-classe-regras";
 
 // Os dois módulos por município (Vigilância Sanitária e Alvará de
 // Funcionamento) usam o mesmo chassi; o que muda fica neste CFG.
-export type TipoCiclo = "VIGILANCIA" | "ALVARA";
+export type TipoCiclo = "VIGILANCIA" | "ALVARA" | "CNES";
 
 export const CFG: Record<
   TipoCiclo,
@@ -30,7 +30,21 @@ export const CFG: Record<
     // "ALVARÁ / …" no SEI mistura inscrição, paralisação etc.: só o processo vinculado à mão.
     seiAuto: null,
   },
+  CNES: {
+    tipo: "CNES",
+    nome: "CNES",
+    tipoDocNome: "CNES",
+    rota: "/legalizacao/cnes",
+    doc: "CNES",
+    Doc: "CNES",
+    seiAuto: null,
+  },
 };
+
+/** Passos de cada tipo. O CNES reaproveita os nomes: dados do cliente, atualização enviada, aguardando DataSUS. */
+export function passosDe(tipo: TipoCiclo): readonly PassoVig[] {
+  return tipo === "CNES" ? (["ANALISE", "DOCUMENTOS", "PROTOCOLO", "LICENCA"] as const) : PASSOS_VIG;
+}
 
 /** Mudanças contratuais que pedem alvará novo (decisão de 21/12/2026). */
 export const ITENS_ALTERACAO_ALVARA = ["ENDERECO", "ATIVIDADE", "DENOMINACAO"];
@@ -52,10 +66,18 @@ export const PASSO_VIG_LABEL: Record<PassoVigOuFim, string> = {
 };
 
 export function rotulosPassos(tipo: TipoCiclo): Record<PassoVigOuFim, string> {
+  if (tipo === "CNES")
+    return { ...PASSO_VIG_LABEL, DOCUMENTOS: "Dados do cliente", PROTOCOLO: "Atualização enviada", LICENCA: "Aguardando DataSUS" };
   return tipo === "ALVARA" ? { ...PASSO_VIG_LABEL, LICENCA: "Alvará" } : PASSO_VIG_LABEL;
 }
 
 export function instrucao(tipo: TipoCiclo, passo: PassoVig): string {
+  if (tipo === "CNES") {
+    if (passo === "ANALISE") return "O cliente não tem CNES no DataSUS. Confirme se precisa cadastrar ou dispense (ex.: atende só em hospital, que tem o CNES).";
+    if (passo === "DOCUMENTOS") return "Peça ao cliente o que mudou (profissionais, horários, equipamentos, endereço) e registre quando chegar.";
+    if (passo === "PROTOCOLO") return "Faça a atualização (ou o cadastro) no CNES, ou mande para a empresa parceira, e registre o envio.";
+    if (passo === "LICENCA") return "Aguardando o DataSUS mostrar a atualização. A consulta é diária: quando aparecer, a linha volta para Em dia sozinha.";
+  }
   if (tipo === "ALVARA") {
     if (passo === "ANALISE")
       return "Confira se o cliente precisa de alvará (estabelecimento, endereço, atividade). Se já tem alvará válido, marque em dia ou anexe o existente.";

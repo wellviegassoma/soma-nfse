@@ -6,12 +6,14 @@ import { useState, useTransition } from "react";
 import { cn } from "@/lib/cn";
 import { formatarCpfCnpj } from "@/lib/formatters";
 import { dataBr } from "@/lib/conselho-classe-regras";
-import { CFG, PASSOS_VIG, instrucao, rotulosPassos, type PassoVig, type PassoVigOuFim, type TipoCiclo } from "@/lib/vigilancia-regras";
+import { CFG, instrucao, passosDe, rotulosPassos, type PassoVig, type PassoVigOuFim, type TipoCiclo } from "@/lib/vigilancia-regras";
+import { ConsultarCnesButton } from "../cnes/ConsultarCnesButton";
 import {
   anexarExistente,
   confirmarAnaliseVig,
   marcarEmDia,
   reabrirPorAlteracao,
+  registrarEnvioCnes,
   desvincularSeiVig,
   dispensarVig,
   vincularSeiVig,
@@ -46,6 +48,7 @@ type Detalhe = {
   seiOpcoes: { id: string; numero: string; tipo: string | null; situacao: string; data: string | null }[];
   alvaras: { cnes: string; numero: string | null; emissao: string | null }[];
   docVigente: { id: string; numero: string | null; data_emissao: string | null; data_vencimento: string | null; nome_arquivo: string } | null;
+  cnesEstab: { cnes: string; url: string | null; desativado: boolean; ultima: string | null }[];
 };
 
 const MOTIVOS_VIG = [
@@ -86,8 +89,10 @@ export function PainelVig({
   const passo = ciclo.passo;
   const cfg = CFG[tipo];
   const PASSO_VIG_LABEL = rotulosPassos(tipo);
+  const PASSOS = passosDe(tipo);
+  const cnes = tipo === "CNES";
   const pendencia = s(ciclo.pendencia_motivo);
-  const pulados = [...(ciclo.taxa_aplica ? [] : ["TAXA"]), ...(ciclo.exigencia_aplica ? [] : ["EXIGENCIA"])];
+  const pulados = tipo === "CNES" ? [] : [...(ciclo.taxa_aplica ? [] : ["TAXA"]), ...(ciclo.exigencia_aplica ? [] : ["EXIGENCIA"])];
 
   function executar(fn: () => Promise<Resultado>, irProximo = true) {
     setErro(null);
@@ -136,12 +141,40 @@ export function PainelVig({
         passo={passo === "EM_DIA" ? "CONCLUIDO" : passo}
         pendencia={!!pendencia}
         grande
-        passos={PASSOS_VIG}
+        passos={PASSOS}
         rotulos={PASSO_VIG_LABEL}
-        pulados={passo === "EM_DIA" ? [...PASSOS_VIG].slice(1) : pulados}
+        pulados={passo === "EM_DIA" ? [...PASSOS].slice(1) : pulados}
       />
 
-      {(s(ciclo.municipio_ibge) === "3303906" || detalhe.sei || detalhe.seiOpcoes.length > 0) &&
+      {cnes && (
+        <div className="flex flex-col gap-1 rounded-md border border-border px-3 py-2 text-xs text-foreground/70">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-foreground/80">No DataSUS</span>
+            <ConsultarCnesButton companyId={ciclo.company_id} />
+          </div>
+          {detalhe.cnesEstab.length === 0 && <span className="text-foreground/50">Nenhum CNES encontrado para este CNPJ/CPF.</span>}
+          {detalhe.cnesEstab.map((e) => (
+            <span key={e.cnes}>
+              {e.url ? (
+                <a href={e.url} target="_blank" rel="noopener noreferrer" className="font-medium text-brand hover:underline">
+                  CNES {e.cnes} ↗
+                </a>
+              ) : (
+                `CNES ${e.cnes}`
+              )}
+              {e.ultima && ` · atualizado em ${dataBr(e.ultima)}`}
+              {e.desativado && <span className="text-danger"> · desativado</span>}
+            </span>
+          ))}
+          {s(ciclo.cnes_executor) && (
+            <span className="text-foreground/50">
+              Quem atualiza: {s(ciclo.cnes_executor) === "SOMA" ? "SOMA" : `${s(ciclo.cnes_parceiro) ?? "parceira"} (parceira)`}
+            </span>
+          )}
+        </div>
+      )}
+
+      {!cnes && (s(ciclo.municipio_ibge) === "3303906" || detalhe.sei || detalhe.seiOpcoes.length > 0) &&
         passo !== "DISPENSADO" && (
           <ProcessoSei
             detalhe={detalhe}
@@ -175,10 +208,24 @@ export function PainelVig({
       {passo === "ANALISE" && <Analise tipo={tipo} ciclo={ciclo} pendente={pendente} executar={executar} />}
       {passo === "DOCUMENTOS" && <Documentos ciclo={ciclo} pendente={pendente} executar={executar} />}
       {passo === "TAXA" && <Taxa tipo={tipo} ciclo={ciclo} pendente={pendente} executar={executar} />}
-      {passo === "PROTOCOLO" && <Protocolo ciclo={ciclo} pendente={pendente} executar={executar} />}
+      {passo === "PROTOCOLO" && !cnes && <Protocolo ciclo={ciclo} pendente={pendente} executar={executar} />}
+      {passo === "PROTOCOLO" && cnes && <EnvioCnes ciclo={ciclo} pendente={pendente} executar={executar} />}
       {passo === "EXIGENCIA" && <Exigencia ciclo={ciclo} pendente={pendente} executar={executar} />}
-      {passo === "LICENCA" && <Licenca tipo={tipo} ciclo={ciclo} pendente={pendente} executar={executar} />}
-      {passo === "EM_DIA" && (
+      {passo === "LICENCA" && !cnes && <Licenca tipo={tipo} ciclo={ciclo} pendente={pendente} executar={executar} />}
+      {passo === "LICENCA" && cnes && (
+        <div className="rounded-md border border-border px-3 py-2 text-xs text-foreground/70">
+          Atualização enviada em {dataBr(s(ciclo.protocolado_em))}
+          {s(ciclo.processo_numero) ? ` (protocolo ${s(ciclo.processo_numero)})` : ""}. Quando o DataSUS mostrar a data nova, a linha volta para Em
+          dia sozinha. Para conferir agora, use &quot;Consultar&quot; acima.
+        </div>
+      )}
+      {passo === "EM_DIA" && cnes && (
+        <div className="rounded-md bg-success-soft px-3 py-2 text-xs text-success">
+          <span className="font-semibold">CNES em dia</span>
+          {s(ciclo.vence_em) ? ` — vence em ${dataBr(s(ciclo.vence_em))}. Volta para a fila 30 dias antes.` : ""}
+        </div>
+      )}
+      {passo === "EM_DIA" && !cnes && (
         <div className="rounded-md bg-success-soft px-3 py-2 text-xs text-success">
           <span className="font-semibold">Alvará em dia</span> — {s(ciclo.vencimento_origem) ?? "não vence"}. Sem trabalho este ano, a não ser que
           haja alteração contratual.
@@ -287,7 +334,13 @@ function Analise({ tipo, ciclo, pendente, executar }: PropsPasso & { tipo: TipoC
   const alvara = tipo === "ALVARA";
   const [modo, setModo] = useState<"confirmar" | "dispensar" | "emdia">(sugestao === "DISPENSAR" ? "dispensar" : "confirmar");
   const [motivo, setMotivo] = useState(
-    sugestao === "DISPENSAR" ? (alvara ? "Não tem estabelecimento próprio" : "Não exerce atividade sujeita à Vigilância Sanitária") : "",
+    sugestao === "DISPENSAR"
+      ? alvara
+        ? "Não tem estabelecimento próprio"
+        : tipo === "CNES"
+          ? "Não presta serviço de saúde"
+          : "Não exerce atividade sujeita à Vigilância Sanitária"
+      : "",
   );
   const [obs, setObs] = useState("");
   return (
@@ -313,7 +366,15 @@ function Analise({ tipo, ciclo, pendente, executar }: PropsPasso & { tipo: TipoC
             onClick={() => setModo(m)}
             className={cn("flex-1 rounded-md py-1.5 font-medium", modo === m ? "bg-foreground text-background" : "text-foreground/60")}
           >
-            {m === "confirmar" ? (alvara ? "Precisa de alvará" : "Precisa de licença") : m === "emdia" ? "Já tem alvará" : "Dispensar este ano"}
+            {m === "confirmar"
+              ? alvara
+                ? "Precisa de alvará"
+                : tipo === "CNES"
+                  ? "Precisa cadastrar"
+                  : "Precisa de licença"
+              : m === "emdia"
+                ? "Já tem alvará"
+                : "Dispensar este ano"}
           </button>
         ))}
       </div>
@@ -593,6 +654,41 @@ function ReabrirAlteracao({ pendente, onReabrir }: { pendente: boolean; onReabri
       <button type="button" disabled={pendente} onClick={() => onReabrir(motivo)} className="h-8 rounded-md bg-warning-soft font-medium text-warning">
         Reabrir a obrigação
       </button>
+    </div>
+  );
+}
+
+function EnvioCnes({ ciclo, pendente, executar }: PropsPasso) {
+  const [executor, setExecutor] = useState<"SOMA" | "PARCEIRO">(s(ciclo.cnes_executor) === "PARCEIRO" ? "PARCEIRO" : "SOMA");
+  const [parceiro, setParceiro] = useState(s(ciclo.cnes_parceiro) ?? "");
+  const [em, setEm] = useState(hojeLocal());
+  const [protocolo, setProtocolo] = useState("");
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1 text-sm">
+        <label className="flex items-center gap-2">
+          <input type="radio" checked={executor === "SOMA"} onChange={() => setExecutor("SOMA")} />A SOMA fez a atualização
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="radio" checked={executor === "PARCEIRO"} onChange={() => setExecutor("PARCEIRO")} />
+          Mandamos para a empresa parceira
+        </label>
+      </div>
+      {executor === "PARCEIRO" && (
+        <Campo rotulo="Empresa parceira">
+          <input className={inputCls} value={parceiro} onChange={(e) => setParceiro(e.target.value)} placeholder="Nome da empresa que faz o CNES" />
+        </Campo>
+      )}
+      <div className="grid grid-cols-[130px_1fr] gap-2">
+        <Campo rotulo="Enviado em">
+          <input type="date" className={inputCls} value={em} onChange={(e) => setEm(e.target.value)} />
+        </Campo>
+        <Campo rotulo="Protocolo (se houver)">
+          <input className={inputCls} value={protocolo} onChange={(e) => setProtocolo(e.target.value)} />
+        </Campo>
+      </div>
+      <p className="text-[11px] text-foreground/50">O próximo ano já começa lembrando quem faz o CNES deste cliente.</p>
+      <Botoes pendente={pendente} onSalvar={() => executar(() => registrarEnvioCnes(ciclo.id, executor, parceiro, em, protocolo))} />
     </div>
   );
 }

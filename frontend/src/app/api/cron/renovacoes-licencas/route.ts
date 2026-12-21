@@ -26,6 +26,11 @@ async function executar(request: Request) {
   if (!autorizarChamadaInterna(request)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
+  // Desligada em 21/12/2026: CNES, Conselho, Vigilância e Alvará têm aba
+  // própria com a obrigação de cada período (docs/cnes-v2.md).
+  if (!new URL(request.url).searchParams.get("forcar")) {
+    return NextResponse.json({ desligada: true, motivo: "Renovações agora são as obrigações das abas da Legalização." });
+  }
 
   const admin = createAdminClient();
   const [{ data: empresas }, { data: tipos }, { data: excecoes }, { data: regras }, { data: abertas }] =
