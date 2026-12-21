@@ -61,6 +61,16 @@ modelo só esperava a reunião "chegar" pelo Gemini. Decidido em 21/12:
   empresa e a pauta/data em "Para a próxima reunião".
 - PDF escaneado (imagem) ainda não é lido: a tela pede para colar o texto.
 
+**Ajustes de 21/12/2026:**
+- "Para a próxima reunião" (e a contagem da carteira) não mostra mais a rotina do mês (apurar,
+  enviar guia…): só tarefas avulsas (de reunião ou criadas à mão) e o que está esperando o cliente.
+- **Classe do cliente** (definida pelo Wellington; ícone "i" ao lado de Classe no cabeçalho,
+  texto em `_componentes/classe.ts`):
+  - **A — Estratégico:** honorário alto ou grande potencial (holding, várias empresas, sucessão).
+    Atenção direta do sócio e reunião pelo menos a cada 3 meses.
+  - **B — Regular:** cliente estável, com reunião a cada 6 meses.
+  - **C — Básico:** contato anual ou quando o cliente procura.
+
 ## Objetivo em uma frase
 
 Antes de toda reunião, o Wellington abre **uma página do cliente** e em 30 segundos sabe com quem

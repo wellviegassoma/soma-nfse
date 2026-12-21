@@ -3,12 +3,13 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowUpRight, Eye, EyeOff, Pencil } from "lucide-react";
+import { ArrowUpRight, Eye, EyeOff, Info, Pencil } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { salvarFichaEmpresa } from "@/lib/actions/relacionamento";
 import type { EmpresaCompleta } from "@/lib/relacionamento";
 import type { Termometro } from "@/lib/relacionamento-reunioes";
 import { BotaoTexto, campo, Erro, iniciais } from "./ui";
+import { CLASSE_INFO } from "./classe";
 import { SeloTermometro } from "./Parecer";
 
 const CLASSE_COR: Record<string, string> = {
@@ -16,6 +17,34 @@ const CLASSE_COR: Record<string, string> = {
   B: "border-brand bg-brand-soft text-brand",
   C: "border-warning bg-warning-soft text-warning",
 };
+
+function ExplicacaoClasse() {
+  return (
+    <span className="group relative inline-flex">
+      <button
+        type="button"
+        className="cursor-help rounded-full text-foreground/35 outline-none hover:text-brand focus-visible:text-brand"
+        aria-label="O que significa a classe A, B e C"
+      >
+        <Info className="h-3.5 w-3.5" />
+      </button>
+      <span
+        role="tooltip"
+        className="pointer-events-none absolute -left-12 top-full z-30 mt-2 w-72 max-w-[calc(100vw-2rem)] md:left-auto md:right-0 rounded-lg border border-border bg-surface p-3 text-left text-xs leading-relaxed text-foreground/75 opacity-0 shadow-lg transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+      >
+        <span className="mb-2 block font-semibold text-foreground">Classe do cliente</span>
+        {(["A", "B", "C"] as const).map((c) => (
+          <span key={c} className="mb-1.5 flex gap-2 last:mb-0">
+            <span className={cn("flex h-5 w-5 shrink-0 items-center justify-center rounded border text-[11px] font-semibold", CLASSE_COR[c])}>{c}</span>
+            <span>
+              <span className="font-medium text-foreground">{CLASSE_INFO[c].nome}.</span> {CLASSE_INFO[c].texto}
+            </span>
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
 
 export function Cabecalho({
   empresa,
@@ -105,7 +134,9 @@ export function Cabecalho({
 
         {ficha && !modoReuniao && (
           <div className="flex flex-col items-center gap-1 rounded-xl border border-border px-3 py-2">
-            <span className="text-[11px] font-medium text-foreground/50">Classe</span>
+            <span className="flex items-center gap-1 text-[11px] font-medium text-foreground/50">
+              Classe <ExplicacaoClasse />
+            </span>
             <div className="flex gap-1">
               {(["A", "B", "C"] as const).map((c) => (
                 <button
@@ -113,7 +144,7 @@ export function Cabecalho({
                   type="button"
                   disabled={pendente}
                   onClick={() => salvar({ classe: ficha.classe === c ? null : c })}
-                  title={ficha.classe === c ? "Clique para tirar a classe" : `Marcar como classe ${c}`}
+                  title={ficha.classe === c ? `Classe ${c} — ${CLASSE_INFO[c].nome}. Clique para tirar.` : `Marcar como classe ${c} — ${CLASSE_INFO[c].nome}`}
                   className={cn(
                     "h-7 w-7 cursor-pointer rounded-md border text-sm font-semibold transition-colors",
                     ficha.classe === c ? CLASSE_COR[c] : "border-transparent text-foreground/30 hover:bg-surface-muted hover:text-foreground/60",

@@ -5,6 +5,7 @@ import { cn } from "@/lib/cn";
 import { listarCarteira } from "@/lib/relacionamento";
 import { contarParaRevisar } from "@/lib/relacionamento-reunioes";
 import { FiltroCarteira } from "./_componentes/FiltroCarteira";
+import { CLASSE_INFO, CLASSE_RESUMO } from "./_componentes/classe";
 
 export const metadata = { title: "Relacionamento — Painel SOMA" };
 
@@ -58,7 +59,9 @@ export default async function RelacionamentoCarteiraPage(props: PageProps<"/admi
           <div className={cn("grid gap-4 border-b border-border bg-surface-muted px-5 py-2.5 text-xs font-medium text-foreground/50", grade)}>
             <span>Empresa</span>
             <span className="hidden md:block">Responsável</span>
-            <span>Classe</span>
+            <span className="cursor-help" title={CLASSE_RESUMO}>
+              Classe
+            </span>
             <span className="hidden md:block">Última reunião</span>
             <span className="hidden md:block">Pessoas</span>
             <span>Tarefas abertas</span>
@@ -75,7 +78,7 @@ export default async function RelacionamentoCarteiraPage(props: PageProps<"/admi
                 <p className="truncate text-xs text-foreground/55">{c.codigo ? `#${c.codigo}` : ""}</p>
               </div>
               <span className="hidden truncate text-sm text-foreground/70 md:block">{c.responsavel ?? "—"}</span>
-              <span className={cn("font-semibold", c.classe ? CLASSE_COR[c.classe] : "text-foreground/30")}>{c.classe ?? "—"}</span>
+              <span className={cn("font-semibold", c.classe ? CLASSE_COR[c.classe] : "text-foreground/30")} title={c.classe ? CLASSE_INFO[c.classe as "A" | "B" | "C"]?.nome : undefined}>{c.classe ?? "—"}</span>
               <span className="hidden text-sm text-foreground/70 md:block">
                 {c.ultimaReuniao ? (
                   <>
