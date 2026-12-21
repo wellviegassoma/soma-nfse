@@ -18,15 +18,15 @@ function origem(r: ReuniaoDaEmpresa) {
 
 const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 const ROTULO: Record<string, string> = {
-  TAREFA_EQUIPE: "Tarefa da equipe",
-  PENDENCIA_CLIENTE: "Pendência do cliente",
-  COMPROMISSO_SOCIO: "Compromisso nosso",
+  TAREFA_EQUIPE: "Nós prometemos · equipe",
+  PENDENCIA_CLIENTE: "Cliente ficou de fazer",
+  COMPROMISSO_SOCIO: "Nós prometemos · sócio",
   DECISAO: "Decisão",
 };
 
 function aberto(i: ReuniaoDaEmpresa["itens"][number]) {
   if (i.tipo === "DECISAO") return false;
-  if (i.tarefaStatus) return i.tarefaStatus === "A_FAZER" || i.tarefaStatus === "EM_ANDAMENTO";
+  if (i.status === "APROVADO") return i.situacao === "ABERTO";
   return i.status === "PROPOSTO";
 }
 

@@ -38,9 +38,9 @@ import { BlocoParecer } from "../../_componentes/Parecer";
 const FORMATO: Record<string, string> = { PRESENCIAL: "Presencial", MEET: "Google Meet", VIDEO: "Chamada de vídeo", TELEFONE: "Telefone" };
 
 const TIPO_ITEM: Record<ItemReuniao["tipo"], { rotulo: string; cor: string }> = {
-  TAREFA_EQUIPE: { rotulo: "Tarefa da equipe", cor: "bg-brand-soft text-brand" },
-  COMPROMISSO_SOCIO: { rotulo: "Compromisso nosso", cor: "bg-brand-soft text-brand" },
-  PENDENCIA_CLIENTE: { rotulo: "Pendência do cliente", cor: "bg-warning-soft text-warning" },
+  TAREFA_EQUIPE: { rotulo: "Nós · equipe", cor: "bg-brand-soft text-brand" },
+  COMPROMISSO_SOCIO: { rotulo: "Nós · sócio", cor: "bg-brand-soft text-brand" },
+  PENDENCIA_CLIENTE: { rotulo: "Cliente ficou de fazer", cor: "bg-warning-soft text-warning" },
   DECISAO: { rotulo: "Decisão", cor: "bg-surface-muted text-foreground/60" },
 };
 
@@ -86,12 +86,13 @@ function LinhaItem({ item, opcoes, editavel }: { item: ItemReuniao; opcoes: Opco
         ...(patch.responsavelId !== undefined && { responsavelId: patch.responsavelId }),
         ...(patch.prazo !== undefined && { prazo: patch.prazo }),
         ...(patch.status !== undefined && patch.status !== "APROVADO" && { status: patch.status }),
+        ...(patch.acompanhamento && { acompanhamento: patch.acompanhamento }),
       });
       if (r.error) setErro(r.error);
     });
   }
 
-  const falta = !descartado && i.tipo !== "DECISAO" && (!i.companyId || !i.departamentoId);
+  const falta = !descartado && i.tipo !== "DECISAO" && !i.companyId;
   const travado = !editavel || aprovado;
 
   return (
@@ -117,7 +118,8 @@ function LinhaItem({ item, opcoes, editavel }: { item: ItemReuniao; opcoes: Opco
         />
         {aprovado ? (
           <span className="inline-flex items-center gap-1 rounded-md bg-success-soft px-2 py-1 text-xs font-medium text-success">
-            <Check className="h-3.5 w-3.5" /> {i.tarefaId ? "Virou tarefa" : "Registrada"}
+            <Check className="h-3.5 w-3.5" />{" "}
+            {i.tipo === "DECISAO" ? "Registrada" : i.situacao === "CONCLUIDO" ? "Concluído" : i.situacao === "CANCELADO" ? "Cancelado" : "Combinado aberto"}
           </span>
         ) : (
           editavel && (
@@ -143,16 +145,22 @@ function LinhaItem({ item, opcoes, editavel }: { item: ItemReuniao; opcoes: Opco
               </option>
             ))}
           </select>
-          <select disabled={travado} value={i.departamentoId ?? ""} onChange={(e) => salvar({ departamentoId: e.target.value || null })} className={campo(cn("h-8 text-xs", !i.departamentoId && "border-warning"))}>
-            <option value="">Departamento…</option>
-            {opcoes.departamentos.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.nome}
-              </option>
-            ))}
-          </select>
+          {i.tipo === "PENDENCIA_CLIENTE" ? (
+            <select
+              disabled={travado}
+              value={i.acompanhamento ?? "COBRAR"}
+              onChange={(e) => salvar({ acompanhamento: e.target.value as "COBRAR" | "ACOMPANHAR" })}
+              className={campo("h-8 text-xs")}
+              title="Cobrar: entra na fila de cobrança. Só acompanhar: é coisa do cliente; perguntar na próxima reunião."
+            >
+              <option value="COBRAR">Cobrar o cliente</option>
+              <option value="ACOMPANHAR">Só acompanhar</option>
+            </select>
+          ) : (
+            <span className="flex h-8 items-center text-xs text-foreground/45">Nós entregamos</span>
+          )}
           <select disabled={travado} value={i.responsavelId ?? ""} onChange={(e) => salvar({ responsavelId: e.target.value || null })} className={campo("h-8 text-xs")}>
-            <option value="">Responsável da carteira</option>
+            <option value="">Dono: você, ao aprovar</option>
             {opcoes.equipe.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.nome}
@@ -165,7 +173,7 @@ function LinhaItem({ item, opcoes, editavel }: { item: ItemReuniao; opcoes: Opco
             value={i.prazo ?? ""}
             onChange={(e) => salvar({ prazo: e.target.value || null })}
             className={campo("h-8 text-xs")}
-            title="Sem prazo: 5 dias úteis a partir da aprovação"
+            title="Sem prazo: data da reunião + 7 dias (nosso) ou + 10 dias (do cliente)"
           />
         </div>
       )}
@@ -277,13 +285,13 @@ export function RevisaoReuniao({
     startTransition(async () => {
       const r = await aprovarReuniao(reuniao.id);
       if (r.error) return setErro(r.error);
-      setAviso(`Reunião aprovada. ${r.tarefas ?? 0} tarefa(s) criada(s).`);
+      setAviso(`Reunião aprovada. ${r.combinados ?? 0} combinado(s) aberto(s) — acompanhe em Relacionamento › Combinados.`);
       router.refresh();
     });
   }
 
   function descartar() {
-    if (!confirm("Descartar esta reunião? Nada vira tarefa nem ficha.")) return;
+    if (!confirm("Descartar esta reunião? Nada vira combinado nem ficha.")) return;
     startTransition(async () => {
       const r = await descartarReuniao(reuniao.id);
       if (r.error) return setErro(r.error);
@@ -349,7 +357,7 @@ export function RevisaoReuniao({
         {reuniao.status === "ERRO" && <p className="mt-3 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">Falhou: {reuniao.erro}</p>}
         {reuniao.status === "APROVADA" && (
           <p className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-success-soft px-3 py-2 text-sm text-success">
-            <CheckCircle2 className="h-4 w-4" /> Aprovada — itens viraram tarefas e sinais foram para a ficha.
+            <CheckCircle2 className="h-4 w-4" /> Aprovada — os itens viraram combinados e os sinais foram para a ficha.
           </p>
         )}
         {reuniao.resumo && <p className="mt-4 border-t border-border pt-4 text-sm leading-relaxed text-foreground/80">{reuniao.resumo}</p>}
@@ -444,7 +452,7 @@ export function RevisaoReuniao({
       </Secao>
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
-        <Secao titulo={`Itens (${acoes.length} viram tarefa)`} icone={ListChecks}>
+        <Secao titulo={`Combinados (${acoes.length})`} icone={ListChecks}>
           {reuniao.itens.length === 0 ? (
             <p className="text-sm text-foreground/50">A IA não encontrou nada combinado nesta reunião.</p>
           ) : (
@@ -455,7 +463,8 @@ export function RevisaoReuniao({
             </ul>
           )}
           <p className="mt-3 text-[11px] text-foreground/45">
-            Pendência do cliente vira tarefa “Cobrar do cliente” marcada como aguardando o cliente. Sem prazo: 5 dias úteis.
+            Nada vai para o Módulo de Tarefas: os combinados ficam no Relacionamento, com dono e prazo. Sem dono: você, ao aprovar. Sem prazo:
+            reunião + 7 dias (nosso) ou + 10 (do cliente).
           </p>
         </Secao>
 
@@ -497,7 +506,7 @@ export function RevisaoReuniao({
             className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-brand px-4 text-sm font-medium text-brand-foreground hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
             title={reuniao.empresas.length === 0 ? "Escolha a empresa primeiro" : undefined}
           >
-            <Check className="h-4 w-4" /> {pendente ? "Aprovando…" : "Aprovar e criar tarefas"}
+            <Check className="h-4 w-4" /> {pendente ? "Aprovando…" : "Aprovar e abrir os combinados"}
           </button>
           <button type="button" disabled={pendente} onClick={descartar} className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg px-3 text-sm font-medium text-foreground/60 hover:bg-surface-muted">
             Descartar reunião

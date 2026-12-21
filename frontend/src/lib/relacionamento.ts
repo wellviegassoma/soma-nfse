@@ -6,6 +6,7 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { temPermissao, requireUser } from "@/lib/auth";
+import { contagemCombinados } from "@/lib/relacionamento-combinados";
 
 export type EmpresaResumo = { id: string; codigo: string | null; nome: string };
 
@@ -37,17 +38,6 @@ export type Particularidade = {
   criadaEm: string;
 };
 
-export type TarefaAberta = {
-  id: string;
-  titulo: string;
-  empresa: string;
-  companyId: string;
-  reuniaoId: string | null;
-  prazo: string | null;
-  status: string;
-  responsavel: string | null;
-  aguardandoCliente: boolean;
-};
 
 export type EmpresaCompleta = {
   id: string;
@@ -65,7 +55,6 @@ export type EmpresaCompleta = {
   pessoas: PessoaEmpresa[];
   /** Outras empresas da carteira dos mesmos sócios/pessoas. `ligada`: pela pessoa cadastrada (não só pelo QSA). */
   relacionadas: (EmpresaResumo & { via: string; ligada: boolean })[];
-  tarefas: TarefaAberta[];
   /** null = o usuário não pode ver a ficha estratégica desta empresa. */
   ficha: { classe: "A" | "B" | "C" | null; contexto: string | null; particularidades: Particularidade[] } | null;
   /** Pode editar pessoas e a ficha (relacionamento.editar ou responsável). */
@@ -120,7 +109,7 @@ export async function carregarEmpresa(companyId: string): Promise<EmpresaComplet
     .maybeSingle();
   if (!c) return null;
 
-  const [{ data: fichaRow }, { data: qsaRows }, { data: vinculos }, { data: tarefasRows }, podeEditarGlobal, podeFichaGlobal] =
+  const [{ data: fichaRow }, { data: qsaRows }, { data: vinculos }, podeEditarGlobal, podeFichaGlobal] =
     await Promise.all([
       supabase
         .from("rel_empresa_ficha")
@@ -132,18 +121,6 @@ export async function carregarEmpresa(companyId: string): Promise<EmpresaComplet
         .from("rel_pessoa_empresas")
         .select("papel, principal, rel_pessoas(id, nome, telefone, email, canal_preferido, origem)")
         .eq("company_id", companyId),
-      supabase
-        .from("tarefas")
-        .select(
-          "id, titulo, prazo_meta, status, aguardando_cliente, company_id, reuniao_id, tarefa_modelos(nome), profiles!tarefas_responsavel_id_fkey(full_name)",
-        )
-        .eq("company_id", companyId)
-        .in("status", ["A_FAZER", "EM_ANDAMENTO"])
-        // A rotina do mês (apurar, enviar guia…) não é assunto de reunião: só as avulsas
-        // (de reunião ou criadas à mão) e o que está esperando o cliente.
-        .or("modelo_id.is.null,aguardando_cliente.eq.true")
-        .order("prazo_meta", { nullsFirst: false })
-        .limit(30),
       temPermissao("relacionamento.editar"),
       temPermissao("relacionamento.ficha"),
     ]);
@@ -244,29 +221,6 @@ export async function carregarEmpresa(companyId: string): Promise<EmpresaComplet
     })
     .sort((a, b) => Number(b.principal) - Number(a.principal) || a.nome.localeCompare(b.nome));
 
-  const rotulo = c.codigo_cliente ? `#${c.codigo_cliente}` : nomeEmpresa(c);
-  const tarefas: TarefaAberta[] = ((tarefasRows ?? []) as unknown as {
-    id: string;
-    titulo: string | null;
-    prazo_meta: string | null;
-    status: string;
-    aguardando_cliente: boolean | null;
-    company_id: string;
-    reuniao_id: string | null;
-    tarefa_modelos: { nome: string } | null;
-    profiles: { full_name: string | null } | null;
-  }[]).map((t) => ({
-    id: t.id,
-    titulo: t.titulo || t.tarefa_modelos?.nome || "Tarefa",
-    empresa: rotulo,
-    companyId: t.company_id,
-    reuniaoId: t.reuniao_id,
-    prazo: t.prazo_meta,
-    status: t.status,
-    responsavel: t.profiles?.full_name ?? null,
-    aguardandoCliente: !!t.aguardando_cliente,
-  }));
-
   const ehResponsavel = !!ficha?.responsavel_id && ficha.responsavel_id === user.id;
   let fichaVisivel: EmpresaCompleta["ficha"] = null;
   if (podeFichaGlobal || ehResponsavel) {
@@ -329,7 +283,6 @@ export async function carregarEmpresa(companyId: string): Promise<EmpresaComplet
     qsaAtualizadoEm: qsa[0]?.atualizadoEm ?? null,
     pessoas,
     relacionadas,
-    tarefas,
     ficha: fichaVisivel,
     podeEditar: podeEditarGlobal || ehResponsavel,
   };
@@ -345,7 +298,8 @@ export type LinhaCarteira = {
   pessoas: number;
   ultimaReuniao: string | null;
   reunioes: number;
-  tarefasAbertas: number;
+  /** Combinados abertos: nós devemos / o cliente deve / atrasados. */
+  combinados: { nos: number; cliente: number; atrasados: number };
 };
 
 /**
@@ -401,16 +355,7 @@ export async function listarCarteira(busca: string): Promise<LinhaCarteira[]> {
     lista = data ?? [];
   }
 
-  const abertas = new Map<string, number>();
-  if (lista.length) {
-    const { data: tt } = await supabase
-      .from("tarefas")
-      .select("company_id")
-      .in("company_id", lista.map((e) => e.id))
-      .in("status", ["A_FAZER", "EM_ANDAMENTO"])
-      .or("modelo_id.is.null,aguardando_cliente.eq.true");
-    for (const row of (tt ?? []) as { company_id: string }[]) abertas.set(row.company_id, (abertas.get(row.company_id) ?? 0) + 1);
-  }
+  const contagem = await contagemCombinados(lista.map((e) => e.id));
 
   return lista
     .map((e) => {
@@ -426,7 +371,7 @@ export async function listarCarteira(busca: string): Promise<LinhaCarteira[]> {
         pessoas: pessoasPor.get(e.id) ?? 0,
         ultimaReuniao: r?.ultima ?? null,
         reunioes: r?.n ?? 0,
-        tarefasAbertas: abertas.get(e.id) ?? 0,
+        combinados: contagem.get(e.id) ?? { nos: 0, cliente: 0, atrasados: 0 },
       };
     })
     .sort((a, b) => (b.ultimaReuniao ?? "").localeCompare(a.ultimaReuniao ?? "") || a.nome.localeCompare(b.nome));

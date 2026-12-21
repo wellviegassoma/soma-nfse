@@ -39,7 +39,7 @@ export default async function ReunioesPage(props: PageProps<"/admin/relacionamen
       <div>
         <h1 className="text-xl font-semibold text-foreground">Reuniões</h1>
         <p className="text-sm text-foreground/60">
-          Chegam sozinhas das Anotações do Gemini. A IA identifica o cliente e propõe tarefas e notas; nada entra sem a sua revisão.
+          Chegam das Anotações do Gemini ou são registradas na página do cliente. A IA propõe os combinados e as notas da ficha; nada entra sem a sua revisão.
         </p>
       </div>
       <nav className="flex gap-1 border-b border-border">

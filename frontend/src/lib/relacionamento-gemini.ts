@@ -274,7 +274,7 @@ export async function lerReuniaoComIA(params: {
 export async function processarReuniao(admin: SupabaseClient, reuniaoId: string): Promise<void> {
   const { data: reuniao } = await admin
     .from("reunioes")
-    .select("id, titulo_original, texto, realizada_em, origem, company_principal_id, participantes")
+    .select("id, titulo_original, texto, realizada_em, origem, company_principal_id, participantes, criada_por")
     .eq("id", reuniaoId)
     .single();
   if (!reuniao?.texto) return;
@@ -350,13 +350,18 @@ export async function processarReuniao(admin: SupabaseClient, reuniaoId: string)
       return equipe.find((e) => normalizar(e.nome).split(" ")[0] === q)?.id ?? null;
     };
 
+    // Prazo padrão do combinado: data da reunião + 7 dias (nosso) ou + 10 dias (do cliente).
+    const base = reuniao.realizada_em ? new Date(reuniao.realizada_em) : new Date();
+    const mais = (dias: number) => new Date(base.getTime() + dias * 86_400_000).toISOString().slice(0, 10);
+    const criador = (reuniao.criada_por as string | null) ?? null;
+
     const itens = [];
     for (const [ordem, item] of resposta.itens.entries()) {
       const companyId = item.empresa_id && empresas.has(item.empresa_id) ? item.empresa_id : (principal?.companyId ?? null);
       const departamentoId = item.departamento ? (deptoPorNome.get(normalizar(item.departamento)) ?? null) : null;
       let responsavelId: string | null = null;
       if (item.tipo === "COMPROMISSO_SOCIO" || item.tipo === "TAREFA_EQUIPE") responsavelId = membro(item.quem);
-      if (!responsavelId && companyId && departamentoId && item.tipo !== "DECISAO") {
+      if (!responsavelId && companyId && departamentoId && item.tipo === "TAREFA_EQUIPE") {
         const { data: tr } = await admin
           .from("tarefa_responsaveis")
           .select("user_id")
@@ -365,7 +370,9 @@ export async function processarReuniao(admin: SupabaseClient, reuniaoId: string)
           .maybeSingle();
         responsavelId = (tr?.user_id as string | undefined) ?? null;
       }
-      if (!responsavelId && item.tipo === "PENDENCIA_CLIENTE" && companyId) responsavelId = respPorEmpresa.get(companyId) ?? null;
+      // Dono: quem foi citado → responsável do cliente → quem registrou (ao aprovar, quem aprovou).
+      if (!responsavelId && item.tipo !== "DECISAO" && companyId) responsavelId = respPorEmpresa.get(companyId) ?? null;
+      if (!responsavelId && item.tipo !== "DECISAO") responsavelId = criador;
       itens.push({
         reuniao_id: reuniao.id,
         tipo: item.tipo,
@@ -374,7 +381,14 @@ export async function processarReuniao(admin: SupabaseClient, reuniaoId: string)
         company_id: item.tipo === "DECISAO" ? null : companyId,
         departamento_id: departamentoId,
         responsavel_id: responsavelId,
-        prazo: item.prazo && /^\d{4}-\d{2}-\d{2}$/.test(item.prazo) ? item.prazo : null,
+        prazo:
+          item.tipo === "DECISAO"
+            ? null
+            : item.prazo && /^\d{4}-\d{2}-\d{2}$/.test(item.prazo)
+              ? item.prazo
+              : mais(item.tipo === "PENDENCIA_CLIENTE" ? 10 : 7),
+        acompanhamento: item.tipo === "PENDENCIA_CLIENTE" ? "COBRAR" : null,
+        situacao: item.tipo === "DECISAO" ? null : "ABERTO",
         trecho: item.trecho.slice(0, 500),
         minuto: item.minuto,
         ordem,

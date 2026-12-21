@@ -77,6 +77,7 @@ const itemSchema = z.object({
   responsavelId: uuidLike.nullable().optional(),
   prazo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   status: z.enum(["PROPOSTO", "DESCARTADO"]).optional(),
+  acompanhamento: z.enum(["COBRAR", "ACOMPANHAR"]).optional(),
 });
 
 export async function atualizarItemReuniao(input: z.input<typeof itemSchema>): Promise<Resultado> {
@@ -92,8 +93,9 @@ export async function atualizarItemReuniao(input: z.input<typeof itemSchema>): P
   if (d.responsavelId !== undefined) patch.responsavel_id = d.responsavelId;
   if (d.prazo !== undefined) patch.prazo = d.prazo;
   if (d.status !== undefined) patch.status = d.status;
+  if (d.acompanhamento !== undefined) patch.acompanhamento = d.acompanhamento;
   const supabase = await createClient();
-  // Item já aprovado virou tarefa: muda-se pela tarefa, não aqui.
+  // Item já aprovado é um combinado: muda-se pela central de combinados, não aqui.
   const { data, error } = await supabase.from("reuniao_itens").update(patch).eq("id", d.itemId).neq("status", "APROVADO").select("id");
   if (error || !data?.length) return { error: "Você não pode revisar esta reunião." };
   return {};
@@ -123,23 +125,13 @@ export async function atualizarSinalReuniao(input: z.input<typeof sinalSchema>):
 
 // ---------------------------------------------------------------- aprovar
 
-function maisDiasUteis(base: Date, dias: number): string {
-  const d = new Date(base);
-  let n = 0;
-  while (n < dias) {
-    d.setDate(d.getDate() + 1);
-    if (d.getDay() !== 0 && d.getDay() !== 6) n++;
-  }
-  return d.toISOString().slice(0, 10);
-}
-
 function mesmaPessoa(a: string, b: string): boolean {
   const x = normalizarNome(a).split(" ");
   const y = normalizarNome(b).split(" ");
   return x[0] === y[0] && (x.length === 1 || y.length === 1 || x[x.length - 1] === y[y.length - 1]);
 }
 
-export async function aprovarReuniao(reuniaoId: string): Promise<Resultado & { tarefas?: number }> {
+export async function aprovarReuniao(reuniaoId: string): Promise<Resultado & { combinados?: number }> {
   await requirePermissao("relacionamento.ver");
   const user = await requireUser();
   if (!uuidLike.safeParse(reuniaoId).success) return { error: "Reunião inválida." };
@@ -153,51 +145,39 @@ export async function aprovarReuniao(reuniaoId: string): Promise<Resultado & { t
   if (empresas.length === 0) return { error: "Escolha pelo menos uma empresa antes de aprovar." };
 
   const [{ data: itens }, { data: sinais }] = await Promise.all([
-    supabase.from("reuniao_itens").select("id, tipo, texto, quem, company_id, departamento_id, responsavel_id, prazo, trecho, minuto").eq("reuniao_id", reuniaoId).eq("status", "PROPOSTO").order("ordem"),
+    supabase.from("reuniao_itens").select("id, tipo, texto, company_id, responsavel_id, prazo, acompanhamento").eq("reuniao_id", reuniaoId).eq("status", "PROPOSTO").order("ordem"),
     supabase.from("reuniao_sinais").select("id, tipo, texto, etiqueta, pessoa_nome, minuto").eq("reuniao_id", reuniaoId).eq("status", "PROPOSTO").order("ordem"),
   ]);
 
   const acoes = (itens ?? []).filter((i) => i.tipo !== "DECISAO");
-  const faltando = acoes.filter((i) => !i.company_id || !i.departamento_id);
-  if (faltando.length) {
-    return { error: `Falta empresa ou departamento em ${faltando.length} item(ns). Complete ou descarte antes de aprovar.` };
+  const semEmpresa = acoes.filter((i) => !i.company_id);
+  if (semEmpresa.length) {
+    return { error: `Falta a empresa em ${semEmpresa.length} combinado(s). Complete ou descarte antes de aprovar.` };
   }
 
-  const dataReuniao = r.realizada_em ? new Date(r.realizada_em).toLocaleDateString("pt-BR") : "";
-  const padrao = maisDiasUteis(new Date(), 5);
-  let criadas = 0;
+  // Combinados: ficam no Relacionamento (nada vai para o Módulo de Tarefas — decisão de 21/12/2026).
+  // Sem dono: quem aprovou. Sem prazo: data da reunião + 7 dias (nosso) ou + 10 (do cliente).
+  const base = r.realizada_em ? new Date(r.realizada_em) : new Date();
+  const mais = (dias: number) => new Date(base.getTime() + dias * 86_400_000).toISOString().slice(0, 10);
+  let abertos = 0;
   for (const i of itens ?? []) {
-    if (i.tipo === "DECISAO") {
-      await supabase.from("reuniao_itens").update({ status: "APROVADO" }).eq("id", i.id);
-      continue;
-    }
-    const prazo = (i.prazo as string | null) ?? padrao;
-    const titulo = i.tipo === "PENDENCIA_CLIENTE" ? `Cobrar do cliente: ${i.texto}` : (i.texto as string);
-    const descricao = [`Saiu da reunião de ${dataReuniao} (${r.titulo ?? "Relacionamento"}).`, i.trecho ? `Trecho: “${i.trecho}”${i.minuto ? ` (${i.minuto})` : ""}` : null]
-      .filter(Boolean)
-      .join("\n");
-    const { data: t, error } = await supabase
-      .from("tarefas")
-      .insert({
-        modelo_id: null,
-        titulo: titulo.slice(0, 200),
-        descricao,
-        company_id: i.company_id,
-        competencia: prazo.slice(0, 7),
-        departamento_id: i.departamento_id,
-        responsavel_id: i.tipo === "COMPROMISSO_SOCIO" ? (i.responsavel_id ?? user.id) : i.responsavel_id,
-        prazo_meta: prazo,
-        prazo_legal: prazo,
-        criada_por: user.id,
-        reuniao_id: reuniaoId,
-        aguardando_cliente: i.tipo === "PENDENCIA_CLIENTE",
-      })
-      .select("id")
-      .single();
-    if (error || !t) return { error: `Não foi possível criar a tarefa "${(i.texto as string).slice(0, 40)}": ${error?.message ?? ""}` };
-    await supabase.from("tarefa_eventos").insert({ tarefa_id: t.id, user_id: user.id, tipo: "CRIADA" });
-    await supabase.from("reuniao_itens").update({ status: "APROVADO", tarefa_id: t.id }).eq("id", i.id);
-    criadas++;
+    const decisao = i.tipo === "DECISAO";
+    const { error } = await supabase
+      .from("reuniao_itens")
+      .update(
+        decisao
+          ? { status: "APROVADO", situacao: null, prazo: null, responsavel_id: null }
+          : {
+              status: "APROVADO",
+              situacao: "ABERTO",
+              responsavel_id: (i.responsavel_id as string | null) ?? user.id,
+              prazo: (i.prazo as string | null) ?? mais(i.tipo === "PENDENCIA_CLIENTE" ? 10 : 7),
+              acompanhamento: i.tipo === "PENDENCIA_CLIENTE" ? ((i.acompanhamento as string | null) ?? "COBRAR") : null,
+            },
+      )
+      .eq("id", i.id);
+    if (error) return { error: `Não foi possível aprovar "${(i.texto as string).slice(0, 40)}": ${error.message}` };
+    if (!decisao) abertos++;
   }
 
   // Sinais → ficha. Sobre uma pessoa: fica na pessoa (vale em todas as empresas dela).
@@ -248,8 +228,8 @@ export async function aprovarReuniao(reuniaoId: string): Promise<Resultado & { t
   const { error } = await supabase.from("reunioes").update({ status: "APROVADA", revisada_por: user.id, revisada_em: new Date().toISOString() }).eq("id", reuniaoId);
   if (error) return { error: "Não foi possível concluir a aprovação." };
   await revalidar(reuniaoId);
-  revalidatePath("/admin/tarefas");
-  return { tarefas: criadas };
+  revalidatePath("/admin/relacionamento/combinados");
+  return { combinados: abertos };
 }
 
 export async function descartarReuniao(reuniaoId: string): Promise<Resultado> {

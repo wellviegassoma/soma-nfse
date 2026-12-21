@@ -71,6 +71,30 @@ modelo só esperava a reunião "chegar" pelo Gemini. Decidido em 21/12:
   - **B — Regular:** cliente estável, com reunião a cada 6 meses.
   - **C — Básico:** contato anual ou quando o cliente procura.
 
+**Combinados (21/12/2026)** (migration `fase_dy_combinados`). Decisão do Wellington: o que sai da
+reunião **não vai para o Módulo de Tarefas** — mistura com a rotina do mês e some no meio de 300
+clientes. Tudo é tratado no Relacionamento.
+- Combinado = item aprovado da reunião (`reuniao_itens` com `status = APROVADO`), com `situacao`
+  ABERTO · CONCLUIDO · CANCELADO ("Atrasado" é calculado: aberto e prazo vencido).
+- Tipos: **Nós prometemos** (TAREFA_EQUIPE e COMPROMISSO_SOCIO), **Cliente ficou de fazer**
+  (PENDENCIA_CLIENTE, com `acompanhamento` COBRAR ou ACOMPANHAR — "só acompanhar" é coisa dele,
+  para perguntar na próxima reunião) e **Decisão** (sem ação; vira histórico de decisões do cliente).
+- Nenhum combinado sem dono e prazo. Dono padrão: quem foi citado na conversa (equipe) → responsável
+  do cliente → quem aprovou. Prazo padrão: o falado; senão data da reunião + 7 dias (nosso) ou + 10
+  dias (do cliente). Departamento deixa de ser exigido.
+- `combinado_eventos`: cobrança (canal + nota), adiamento (prazo antigo → novo + motivo),
+  conclusão, cancelamento, reabertura. O dono do combinado também pode mexer nele (RLS), além de
+  sócios e responsável do cliente.
+- Central **`/admin/relacionamento/combinados`**: abre em "Meus"; grupos Atrasados · Esta semana ·
+  Próximos · Concluídos recentes; filtros Nós/Cliente, Cobrar/Só acompanhar, responsável, classe,
+  cliente; ações na linha (Concluir, Registrei cobrança, Adiar). Contador no topo.
+- Página do cliente: "Para a próxima reunião" passa a ser montado com os combinados abertos
+  (devemos / cliente deve), decisões recentes, sinais e a pauta do parecer. A carteira mostra
+  "devemos X · deve Y · atrasados".
+- As 7 tarefas criadas antes desta mudança (1 reunião do Gemini + 1 registrada à mão) foram
+  convertidas em combinados e apagadas do Módulo de Tarefas.
+- Depois (fora da v1): resumo matinal do Alfred no WhatsApp e lembrete ao cliente com OK do sócio.
+
 ## Objetivo em uma frase
 
 Antes de toda reunião, o Wellington abre **uma página do cliente** e em 30 segundos sabe com quem

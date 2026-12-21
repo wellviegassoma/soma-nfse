@@ -134,8 +134,9 @@ export type ItemReuniao = {
   trecho: string | null;
   minuto: string | null;
   status: "PROPOSTO" | "APROVADO" | "DESCARTADO";
-  tarefaId: string | null;
-  tarefaStatus: string | null;
+  /** Combinado (item aprovado): ABERTO, CONCLUIDO ou CANCELADO; decisão = null. */
+  situacao: "ABERTO" | "CONCLUIDO" | "CANCELADO" | null;
+  acompanhamento: "COBRAR" | "ACOMPANHAR" | null;
 };
 
 export type SinalReuniao = {
@@ -178,7 +179,7 @@ export type ReuniaoCompleta = {
 };
 
 const SELECT_ITENS =
-  "id, tipo, texto, quem, company_id, departamento_id, responsavel_id, prazo, trecho, minuto, status, tarefa_id, ordem, tarefas(status)";
+  "id, tipo, texto, quem, company_id, departamento_id, responsavel_id, prazo, trecho, minuto, status, situacao, acompanhamento, ordem";
 
 type ItemRow = {
   id: string;
@@ -192,8 +193,8 @@ type ItemRow = {
   trecho: string | null;
   minuto: string | null;
   status: ItemReuniao["status"];
-  tarefa_id: string | null;
-  tarefas: { status: string } | null;
+  situacao: ItemReuniao["situacao"];
+  acompanhamento: ItemReuniao["acompanhamento"];
 };
 
 function mapItem(i: ItemRow): ItemReuniao {
@@ -209,8 +210,8 @@ function mapItem(i: ItemRow): ItemReuniao {
     trecho: i.trecho,
     minuto: i.minuto,
     status: i.status,
-    tarefaId: i.tarefa_id,
-    tarefaStatus: i.tarefas?.status ?? null,
+    situacao: i.situacao,
+    acompanhamento: i.acompanhamento,
   };
 }
 
