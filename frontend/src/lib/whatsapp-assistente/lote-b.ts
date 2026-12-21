@@ -22,6 +22,7 @@ import {
   trocarResponsavelProcessoCore,
   type StatusManualFase,
 } from "@/lib/legalizacao-acoes";
+import { restaurarEntrega, type Regime } from "@/lib/fechamento-acoes";
 import { ehDono } from "./integra";
 import { nivel1 } from "./tarefas";
 import type { ContextoDono } from "./acoes-dono";
@@ -80,6 +81,8 @@ export async function desfazerLoteB(db: SupabaseClient, userId: string, tipo: st
       const r = await trocarResponsavelProcessoCore(db, d.processoId as string, (d.antes as string | null) ?? null, userId);
       return r.error ?? null;
     }
+    case "FECHAMENTO_ENTREGUE":
+      return restaurarEntrega(db, d.regime as Regime, d.competencia as string, d.antes as Parameters<typeof restaurarEntrega>[3], d.guiasIss as Parameters<typeof restaurarEntrega>[4]);
     default:
       return "desconhecido";
   }

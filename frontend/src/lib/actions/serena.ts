@@ -6,15 +6,12 @@ import { revalidatePath } from "next/cache";
 import { get, put } from "@vercel/blob";
 import { createClient } from "@/lib/supabase/server";
 import { requireSomaStaff, requireUser } from "@/lib/auth";
-import { revisarComIa } from "@/lib/serena-revisor";
 import { aprovarConferenciaSimplesLote } from "@/lib/actions/conferencia-simples";
+import { enviarMensagensCore, gerarGuiaCore, marcarEntregueCore, revisarFechamentoCore, textoMensagemSerena, vencimentoDas } from "@/lib/fechamento-acoes";
 import { conferirPetropolis } from "@/lib/serena-rotina";
 import { carregarEsteira } from "@/lib/serena";
-import { IBGE_PETROPOLIS } from "@/lib/tarefas-comum";
-import { enviarTexto, servicoDoContato } from "@/lib/digisac/client";
 import { listarEquipe } from "@/lib/tarefas";
-import { casaObrigacao } from "@/lib/tarefas";
-import { somarMeses, rotuloCompetencia } from "@/lib/tarefas-comum";
+import { rotuloCompetencia } from "@/lib/tarefas-comum";
 
 type Resultado = { ok: true; mensagem?: string } | { error: string };
 const COMPETENCIA = /^\d{4}-\d{2}$/;
@@ -23,10 +20,6 @@ function revalidar() {
   revalidatePath("/admin/serena");
   revalidatePath("/admin/fechamento/simples");
   revalidatePath("/admin/tarefas", "layout");
-}
-
-function brl(v: number) {
-  return v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
 
 // ------------------------------------------------------------- revisores
@@ -60,30 +53,11 @@ export async function revisarSerenaAction(input: { competencia: string; companyI
 > {
   await requireSomaStaff();
   const user = await requireUser();
-  if (!COMPETENCIA.test(input.competencia)) return { error: "Competência inválida." };
-  const supabase = await createClient();
   try {
-    const ids = input.companyIds.slice(0, 10);
-    // Antes de revisar, a Serena resolve o que é seguro sozinha: confere com a
-    // Prefeitura de Petrópolis quem ainda não foi conferido (só consulta).
-    const [{ data: emp }, { data: conf }] = await Promise.all([
-      supabase.from("companies").select("id, municipality_ibge_code").in("id", ids),
-      supabase.from("conferencia_prefeitura").select("company_id").eq("competencia", input.competencia).in("company_id", ids),
-    ]);
-    const jaConferidas = new Set((conf ?? []).map((c) => c.company_id as string));
-    for (const e of emp ?? []) {
-      if (e.municipality_ibge_code === IBGE_PETROPOLIS && !jaConferidas.has(e.id as string)) {
-        await conferirPetropolis(supabase, e.id as string, input.competencia, user.id).catch(() => null);
-      }
-    }
-    const res = await revisarComIa(supabase, input.competencia, ids);
+    const r = await revisarFechamentoCore(await createClient(), user.id, "SIMPLES", input.competencia, input.companyIds);
+    if ("error" in r) return r;
     revalidar();
-    return {
-      ok: true,
-      aprovadas: res.filter((r) => r.decisao === "APROVAR").length,
-      escaladas: res.filter((r) => r.decisao === "ESCALAR").length,
-      custoUsd: res.reduce((t, r) => t + (r.custoUsd ?? 0), 0),
-    };
+    return { ok: true, aprovadas: r.aprovadas, escaladas: r.escaladas, custoUsd: r.custoUsd };
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }
@@ -116,75 +90,23 @@ export async function aprovarRecomendacoesAction(input: {
 /** Gera o DAS na Receita (GERARDAS12, cobrado) uma vez e guarda no Blob privado. */
 export async function gerarDasSerenaAction(input: { companyId: string; competencia: string }): Promise<Resultado> {
   await requireSomaStaff();
-  if (!COMPETENCIA.test(input.competencia)) return { error: "Competência inválida." };
-  const supabase = await createClient();
-  const { data: ja } = await supabase
-    .from("serena_fechamentos")
-    .select("das_blob_pathname")
-    .eq("company_id", input.companyId)
-    .eq("competencia", input.competencia)
-    .maybeSingle();
-  if (ja?.das_blob_pathname) return { ok: true, mensagem: "DAS já estava salvo." };
-  const { data: company } = await supabase.from("companies").select("cnpj").eq("id", input.companyId).single();
-  if (!company?.cnpj) return { error: "Empresa sem CNPJ." };
-  const periodo = input.competencia.replace("-", "");
-  let body: { resposta?: { dados?: string }; detail?: string } | null = null;
-  try {
-    const r = await fetch(`${process.env.INTEGRA_CONTADOR_URL}/contribuintes/${company.cnpj}/simples/pgdas-d/das/${periodo}`, {
-      headers: { "X-Internal-Token": process.env.INTEGRA_CONTADOR_INTERNAL_TOKEN ?? "" },
-      cache: "no-store",
-      signal: AbortSignal.timeout(60_000),
-    });
-    body = await r.json().catch(() => null);
-    if (!r.ok) return { error: body?.detail ?? `Integra Contador respondeu HTTP ${r.status}.` };
-  } catch {
-    return { error: "Não foi possível gerar o DAS agora." };
-  }
-  const dados = body?.resposta?.dados ? JSON.parse(body.resposta.dados) : null;
-  const das = Array.isArray(dados) ? dados[0] : dados;
-  if (!das?.pdf) return { error: "A Receita não devolveu o PDF do DAS (a competência foi transmitida?)." };
-  const pathname = `serena/das/${input.competencia}/${input.companyId}.pdf`;
-  await put(pathname, Buffer.from(das.pdf, "base64"), { access: "private", contentType: "application/pdf", allowOverwrite: true });
-  const { error } = await supabase.from("serena_fechamentos").upsert(
-    { company_id: input.companyId, competencia: input.competencia, das_blob_pathname: pathname, das_gerado_em: new Date().toISOString(), atualizado_em: new Date().toISOString() },
-    { onConflict: "company_id,competencia" },
-  );
-  if (error) return { error: error.message };
+  const r = await gerarGuiaCore(await createClient(), "SIMPLES", input.companyId, input.competencia);
+  if ("error" in r) return r;
   revalidar();
-  return { ok: true };
+  return r.jaExistia ? { ok: true, mensagem: "DAS já estava salvo." } : { ok: true };
 }
 
 /** Marca como entregue no eContador (depois de subir o ZIP). */
 export async function marcarEntregueAction(input: { competencia: string; companyIds: string[] }): Promise<Resultado> {
   await requireSomaStaff();
   const user = await requireUser();
-  const supabase = await createClient();
-  const agora = new Date().toISOString();
-  const { error } = await supabase.from("serena_fechamentos").upsert(
-    input.companyIds.map((id) => ({ company_id: id, competencia: input.competencia, entregue_em: agora, entregue_por: user.id, atualizado_em: agora })),
-    { onConflict: "company_id,competencia" },
-  );
-  if (error) return { error: error.message };
-  // Guias de ISS do Rio emitidas que foram no mesmo ZIP.
-  await supabase
-    .from("serena_guias_iss")
-    .update({ entregue_em: agora })
-    .in("company_id", input.companyIds)
-    .eq("status", "EMITIDA")
-    .is("entregue_em", null);
+  const r = await marcarEntregueCore(await createClient(), user.id, "SIMPLES", input.competencia, input.companyIds);
+  if ("error" in r) return r;
   revalidar();
   return { ok: true, mensagem: `${input.companyIds.length} marcada(s) como entregue(s) no eContador.` };
 }
 
 // ---------------------------------------------------------------- Digisac
-
-async function vencimentoDas(supabase: Awaited<ReturnType<typeof createClient>>, competencia: string): Promise<string> {
-  const mes = somarMeses(competencia, 1);
-  const { data } = await supabase.from("agenda_tributaria_itens").select("tipo, codigo, descricao, vencimento").eq("mes", `${mes}-01`);
-  const item = (data ?? []).find((i) => i.vencimento && casaObrigacao(i as never, "DECLARACAO:pgdas-d"));
-  const iso = (item?.vencimento as string | undefined) ?? `${mes}-20`;
-  return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
-}
 
 export type MensagemPrevia = { companyId: string; empresa: string; grupo: string | null; texto: string };
 
@@ -202,16 +124,12 @@ export async function previaMensagensAction(input: {
     .select("company_id, origem_contact_id, grupo_nome")
     .in("company_id", input.itens.map((i) => i.companyId));
   const grupo = new Map((vinc ?? []).map((v) => [v.company_id as string, (v.grupo_nome as string | null) ?? "grupo"]));
-  const comp = rotuloCompetencia(input.competencia);
   return {
     mensagens: input.itens.map((i) => ({
       companyId: i.companyId,
       empresa: i.empresa,
       grupo: grupo.get(i.companyId) ?? null,
-      texto:
-        input.tipo === "GUIA"
-          ? `Olá! O DAS do Simples Nacional de ${comp} da ${i.empresa} já está disponível no eContador. Valor: ${brl(i.das)} · vencimento ${venc}. Qualquer dúvida, estamos à disposição. — SOMA`
-          : `Olá! Ainda não identificamos o pagamento do DAS do Simples Nacional de ${comp} da ${i.empresa} (${brl(i.das)}), que vence em ${venc}. A guia está no eContador. Se já pagou, pode desconsiderar. — SOMA`,
+      texto: textoMensagemSerena(input.tipo, input.competencia, i.empresa, i.das, venc),
     })),
   };
 }
@@ -223,34 +141,9 @@ export async function enviarMensagensAction(input: {
   mensagens: { companyId: string; texto: string }[];
 }): Promise<Resultado> {
   await requireSomaStaff();
-  const supabase = await createClient();
-  const { data: vinc } = await supabase
-    .from("pedido_nota_vinculos")
-    .select("company_id, origem_contact_id")
-    .in("company_id", input.mensagens.map((m) => m.companyId));
-  const contato = new Map<string, string>();
-  for (const v of vinc ?? []) if (!contato.has(v.company_id as string)) contato.set(v.company_id as string, v.origem_contact_id as string);
-  let enviadas = 0;
-  const falhas: string[] = [];
-  const campo = input.tipo === "GUIA" ? "mensagem_guia_em" : "mensagem_cobranca_em";
-  for (const m of input.mensagens) {
-    const contactId = contato.get(m.companyId);
-    if (!contactId) {
-      falhas.push(m.companyId);
-      continue;
-    }
-    try {
-      await enviarTexto({ contactId, serviceId: await servicoDoContato(contactId), texto: m.texto.slice(0, 2000) });
-      await supabase
-        .from("serena_fechamentos")
-        .upsert({ company_id: m.companyId, competencia: input.competencia, [campo]: new Date().toISOString(), atualizado_em: new Date().toISOString() }, { onConflict: "company_id,competencia" });
-      enviadas++;
-    } catch {
-      falhas.push(m.companyId);
-    }
-  }
+  const r = await enviarMensagensCore(await createClient(), "SIMPLES", input.competencia, input.tipo, input.mensagens);
   revalidar();
-  return { ok: true, mensagem: `${enviadas} mensagem(ns) enviada(s)${falhas.length ? `; ${falhas.length} sem grupo do Digisac ou com erro` : ""}.` };
+  return { ok: true, mensagem: `${r.enviadas.length} mensagem(ns) enviada(s)${r.falhas.length ? `; ${r.falhas.length} sem grupo do Digisac ou com erro` : ""}.` };
 }
 
 // ------------------------------------------------------------- carteira

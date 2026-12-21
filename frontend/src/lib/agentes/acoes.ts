@@ -98,7 +98,12 @@ export async function cancelarAcoes(db: SupabaseClient, tipo: string, entidadeId
 }
 
 /** `por` nulo = ação de nível 0–1 feita pelo próprio agente (rotina), sem pessoa aprovando. */
-export type Aprovacao = { por: string | null; via: ViaAprovacao };
+/**
+ * donoNivel3: o dono liberou nível 3 pelo WhatsApp com "confirmar" (decisão de
+ * 20/12/2026, docs/alfred-poderes.md). Só quem já conferiu o número do dono
+ * pode passar true; a via continua registrada como WHATSAPP_PALAVRA.
+ */
+export type Aprovacao = { por: string | null; via: ViaAprovacao; donoNivel3?: boolean };
 
 export type ResultadoExecutor = {
   /** true = a ação aconteceu (mesmo que parcialmente). */
@@ -123,7 +128,7 @@ export async function executarAcao<T>(
 ): Promise<ResultadoAcao<T>> {
   if (acao.status === "EXECUTANDO") return { estado: "EM_ANDAMENTO" };
   if (acao.status !== "PENDENTE") return { estado: "NAO_PENDENTE" };
-  if (acao.nivel >= 3 && aprovacao.via !== "SISTEMA") return { estado: "APROVACAO_INSUFICIENTE" };
+  if (acao.nivel >= 3 && aprovacao.via !== "SISTEMA" && !aprovacao.donoNivel3) return { estado: "APROVACAO_INSUFICIENTE" };
   // Nível 2+ sai do escritório: sempre precisa de uma pessoa aprovando.
   if (acao.nivel >= 2 && !aprovacao.por) return { estado: "APROVACAO_INSUFICIENTE" };
   if (acao.expira_em && Date.parse(acao.expira_em) < Date.now()) {

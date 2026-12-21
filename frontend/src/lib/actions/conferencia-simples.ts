@@ -1,18 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireSomaStaff, requireUser } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import {
-  COLUNAS_EMPRESA_SIMPLES,
-  buscarExtrasConferencia,
-  calcularSimplesEmpresa,
-  type EmpresaSimples,
-} from "@/lib/simples-linha";
+import { aprovarConferenciaUmaCore } from "@/lib/simples-aprovacao";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Supa = SupabaseClient<any, any, any>;
 
 const COMPETENCIA_REGEX = /^\d{4}-\d{2}$/;
 const MAX_LOTE = 400;
@@ -40,7 +32,7 @@ export async function aprovarConferenciaSimples(
   if (!COMPETENCIA_REGEX.test(competencia)) return { ok: false, erro: "Competência inválida." };
 
   const supabase = await createClient();
-  const resultado = await aprovarUma(supabase, user.id, companyId, competencia, assinaturaVista, observacao);
+  const resultado = await aprovarConferenciaUmaCore(supabase, user.id, companyId, competencia, assinaturaVista, observacao);
   if (resultado.ok) revalidatePath("/admin/fechamento/simples");
   return resultado;
 }
@@ -71,7 +63,7 @@ export async function aprovarConferenciaSimplesLote(
   for (let i = 0; i < itens.length; i += BLOCO) {
     const bloco = itens.slice(i, i + BLOCO);
     const resultados = await Promise.all(
-      bloco.map((item) => aprovarUma(supabase, user.id, item.companyId, competencia, item.assinatura, observacao)),
+      bloco.map((item) => aprovarConferenciaUmaCore(supabase, user.id, item.companyId, competencia, item.assinatura, observacao)),
     );
     resultados.forEach((r, j) => {
       if (r.ok) aprovadas += 1;
@@ -102,50 +94,3 @@ export async function desfazerAprovacaoConferenciaSimples(
   return { ok: true };
 }
 
-async function aprovarUma(
-  supabase: Supa,
-  userId: string,
-  companyId: string,
-  competencia: string,
-  assinaturaVista: string,
-  observacao: string,
-): Promise<ResultadoAprovacao> {
-  const { data: company, error } = await supabase
-    .from("companies")
-    .select(COLUNAS_EMPRESA_SIMPLES)
-    .eq("id", companyId)
-    .eq("tax_regime", "SIMPLES_NACIONAL")
-    .single<EmpresaSimples>();
-  if (error || !company) return { ok: false, erro: "Empresa não encontrada no Simples Nacional." };
-
-  const extras = await buscarExtrasConferencia(supabase, competencia, [companyId]);
-  const calculo = await calcularSimplesEmpresa(supabase, company, competencia, {
-    prefeitura: extras.prefeitura.get(companyId) ?? null,
-    aprovacao: null,
-  });
-
-  if (calculo.conferencia.status === "BLOQUEADO") {
-    return { ok: false, erro: "Bloqueada — corrija o problema antes; bloqueio não pode ser aprovado." };
-  }
-  if (calculo.conferencia.status === "OK") {
-    return { ok: false, erro: "Não tem nada a revisar — já está liberada." };
-  }
-  if (calculo.assinatura !== assinaturaVista) {
-    return { ok: false, erro: "Os números mudaram desde que a tela foi aberta. Atualize a página e confira de novo." };
-  }
-
-  const { error: erroGravar } = await supabase.from("simples_conferencia_aprovacoes").upsert(
-    {
-      company_id: companyId,
-      competencia,
-      assinatura: calculo.assinatura,
-      motivos: calculo.conferencia.motivos,
-      observacao: observacao.trim() || null,
-      aprovado_em: new Date().toISOString(),
-      aprovado_por: userId,
-    },
-    { onConflict: "company_id,competencia" },
-  );
-  if (erroGravar) return { ok: false, erro: `Não foi possível gravar a aprovação: ${erroGravar.message}` };
-  return { ok: true };
-}
