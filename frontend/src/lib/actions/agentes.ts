@@ -65,6 +65,47 @@ export async function resolverAchado(id: string): Promise<{ error?: string }> {
   return {};
 }
 
+/**
+ * Desfaz "Marcar resolvido" ou "Não procede" clicado por engano. O "Não
+ * procede" é apagado junto (senão seguiria contando contra a precisão).
+ * O que o próprio agente resolveu não reabre: ele fecharia de novo na
+ * próxima rodada, porque o problema sumiu.
+ */
+export async function reabrirAchado(id: string): Promise<{ error?: string }> {
+  await requireSuperAdmin();
+  if (!z.string().uuid().safeParse(id).success) return { error: "Achado inválido." };
+  const supabase = await createClient();
+  const { data: atual, error: erroLeitura } = await supabase
+    .from("agente_achados")
+    .select("agente, status, resolvido_por, feedback")
+    .eq("id", id)
+    .maybeSingle();
+  if (erroLeitura) return { error: erroLeitura.message };
+  if (!atual) return { error: "Achado não encontrado." };
+  if (atual.status === "ABERTO") return { error: "Esse achado já está aberto." };
+  if (atual.resolvido_por !== "PESSOA") return { error: "Esse achado foi resolvido pelo próprio agente: o problema sumiu." };
+
+  const { data, error } = await supabase
+    .from("agente_achados")
+    .update({
+      status: "ABERTO",
+      resolvido_por: null,
+      resolvido_em: null,
+      ...(atual.feedback === "NAO_PROCEDE" ? { feedback: null, feedback_por: null, feedback_em: null, feedback_nota: null } : {}),
+    })
+    .eq("id", id)
+    .eq("status", atual.status)
+    .select("id")
+    .maybeSingle();
+  // Índice único: só um achado aberto por problema.
+  if (error?.code === "23505") return { error: "O agente já abriu esse problema de novo — veja em Achados abertos." };
+  if (error) return { error: error.message };
+  if (!data) return { error: "Esse achado mudou enquanto a tela estava aberta. Atualize a página." };
+  revalidatePath("/admin/agentes");
+  revalidatePath(`/admin/agentes/${atual.agente}`);
+  return {};
+}
+
 /** "Rodar agora" — Heimdall e Sherlock. */
 export async function rodarAgenteAgora(chave: string): Promise<{ error?: string; ok?: string }> {
   await requireSuperAdmin();

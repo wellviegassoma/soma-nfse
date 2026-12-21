@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState, useTransition } from "react";
-import { avaliarAchado, resolverAchado } from "@/lib/actions/agentes";
+import { avaliarAchado, reabrirAchado, resolverAchado } from "@/lib/actions/agentes";
 import { aplicarDadoReceita } from "@/lib/actions/norma";
 import { cn } from "@/lib/cn";
 
@@ -144,6 +144,19 @@ function LinhaAchado({ a }: { a: AchadoTela }) {
             </BotaoFeedback>
           )}
           {ok && <span className="text-xs text-success">{ok}</span>}
+          {erro && <span className="text-xs text-danger">{erro}</span>}
+        </div>
+      )}
+      {!aberto && a.resolvido_por === "PESSOA" && (
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <BotaoFeedback
+            ativo={false}
+            disabled={pendente}
+            title={a.status === "SILENCIADO" ? "Desfaz o “Não procede”: volta para os achados abertos" : "Volta para os achados abertos"}
+            onClick={() => executar(() => reabrirAchado(a.id))}
+          >
+            Reabrir
+          </BotaoFeedback>
           {erro && <span className="text-xs text-danger">{erro}</span>}
         </div>
       )}
