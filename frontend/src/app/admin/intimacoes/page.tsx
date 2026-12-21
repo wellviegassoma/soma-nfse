@@ -201,8 +201,9 @@ export default async function IntimacoesPage({ searchParams }: PageProps<"/admin
         <div>
           <h1 className="text-xl font-semibold text-foreground">Intimações e mensagens oficiais</h1>
           <p className="text-sm text-foreground/60">
-            Caixa Postal do e-CAC e DeC da SEFAZ-RJ de toda a carteira lidos sozinhos toda segunda-feira (próxima:{" "}
-            {proximaSegunda}, a partir das 7h); situação do CNPJ todo dia às 8h30.
+            Caixa Postal do e-CAC de toda a carteira lida sozinha toda segunda-feira (próxima:{" "}
+            {proximaSegunda}, a partir das 7h); DeC da SEFAZ-RJ uma vez por semana por empresa, em rodadas espalhadas
+            pelos dias úteis; situação do CNPJ todo dia às 8h30.
           </p>
         </div>
         <LerCaixaPostalButton

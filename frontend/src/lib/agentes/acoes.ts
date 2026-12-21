@@ -97,7 +97,8 @@ export async function cancelarAcoes(db: SupabaseClient, tipo: string, entidadeId
     .eq("status", "PENDENTE");
 }
 
-export type Aprovacao = { por: string; via: ViaAprovacao };
+/** `por` nulo = ação de nível 0–1 feita pelo próprio agente (rotina), sem pessoa aprovando. */
+export type Aprovacao = { por: string | null; via: ViaAprovacao };
 
 export type ResultadoExecutor = {
   /** true = a ação aconteceu (mesmo que parcialmente). */
@@ -123,6 +124,8 @@ export async function executarAcao<T>(
   if (acao.status === "EXECUTANDO") return { estado: "EM_ANDAMENTO" };
   if (acao.status !== "PENDENTE") return { estado: "NAO_PENDENTE" };
   if (acao.nivel >= 3 && aprovacao.via !== "SISTEMA") return { estado: "APROVACAO_INSUFICIENTE" };
+  // Nível 2+ sai do escritório: sempre precisa de uma pessoa aprovando.
+  if (acao.nivel >= 2 && !aprovacao.por) return { estado: "APROVACAO_INSUFICIENTE" };
   if (acao.expira_em && Date.parse(acao.expira_em) < Date.now()) {
     await db.from("acoes_pendentes").update({ status: "CANCELADA", erro: "Venceu sem aprovação." }).eq("id", acao.id).eq("status", "PENDENTE");
     return { estado: "VENCIDA" };

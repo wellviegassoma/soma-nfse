@@ -10,12 +10,17 @@ export const maxDuration = 300;
 // DeC da SEFAZ-RJ pela Infosimples — sem abrir mensagem não lida (não dá
 // ciência; ver lib/dec-rj.ts). Uma consulta paga por empresa. Empresa que
 // respondeu "sem DeC" (sem ICMS-RJ ou sem e-Procuração) fica com ativo=false
-// e sai das próximas rodadas. Pula quem já foi lido nas últimas 20h, então as
-// rodadas seguidas do vercel.json terminam a carteira sem pagar duas vezes.
-const PULAR_SE_LIDA_HA_MENOS_DE_MS = 20 * 60 * 60 * 1000;
-// Uma por vez: com 4 em paralelo a SEFAZ-RJ barrou a maioria com
-// "Tentativas de consultar o site ... excedidas" (Infosimples 609), 19/11/2026.
-const PARALELO = 1;
+// e sai das próximas rodadas.
+//
+// Ritmo (21/12/2026, conserto do Rui — docs/rui.md): em dez/26, 158 de 238
+// leituras falhavam com "Tentativas de consultar o site ... excedidas"
+// (Infosimples 609): a SEFAZ-RJ bloqueia consultas em sequência. Agora:
+// cada empresa é lida 1x por semana (pula quem leu com sucesso há < 6 dias),
+// as rodadas são espalhadas pelos dias úteis (vercel.json, de 2 em 2 horas),
+// há pausa entre consultas e a rodada PARA no primeiro 609 (insistir só gasta
+// consulta) — o resto fica para a próxima rodada.
+const PULAR_SE_LIDA_HA_MENOS_DE_MS = 6 * 24 * 60 * 60 * 1000;
+const PAUSA_ENTRE_CONSULTAS_MS = 15_000;
 const ORCAMENTO_MS = 250_000;
 
 async function executar(request: Request) {
@@ -52,20 +57,30 @@ async function executar(request: Request) {
   let lidas = 0;
   let novas = 0;
   let semDec = 0;
+  let semCertificado = 0;
+  let bloqueada = false;
   const falhas: { empresa: string; erro: string }[] = [];
-  let i = 0;
-  async function trabalhador() {
-    while (i < fila.length && Date.now() - inicio < ORCAMENTO_MS) {
-      const e = fila[i++];
-      const r = await lerDecRjEmpresa(admin, { ...e, ie });
-      if (r.ok) {
-        lidas += 1;
-        novas += r.novas;
-      } else if (r.semDec) semDec += 1;
-      else falhas.push({ empresa: e.nome, erro: r.erro });
+  let consultou = false;
+  for (const e of fila) {
+    if (Date.now() - inicio > ORCAMENTO_MS) break;
+    // Pausa só entre consultas de verdade (sem certificado não consulta).
+    if (consultou) await new Promise((res) => setTimeout(res, PAUSA_ENTRE_CONSULTAS_MS));
+    if (Date.now() - inicio > ORCAMENTO_MS) break;
+    const r = await lerDecRjEmpresa(admin, { ...e, ie });
+    consultou = r.ok || !/sem certificado digital/i.test(r.erro);
+    if (r.ok) {
+      lidas += 1;
+      novas += r.novas;
+    } else if (r.semDec) semDec += 1;
+    else if (!consultou) semCertificado += 1;
+    else {
+      falhas.push({ empresa: e.nome, erro: r.erro });
+      if (/Infosimples 609/.test(r.erro)) {
+        bloqueada = true;
+        break;
+      }
     }
   }
-  await Promise.all(Array.from({ length: PARALELO }, trabalhador));
 
   return NextResponse.json({
     carteira: empresas.length,
@@ -73,8 +88,10 @@ async function executar(request: Request) {
     lidas,
     novas,
     semDec,
+    semCertificado,
+    bloqueadaPelaSefaz: bloqueada,
     falhas: falhas.length,
-    restantes: Math.max(0, fila.length - lidas - semDec - falhas.length),
+    restantes: Math.max(0, fila.length - lidas - semDec - semCertificado - falhas.length),
     detalheFalhas: falhas.slice(0, 50),
   });
 }

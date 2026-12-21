@@ -9,6 +9,7 @@ import { rodarHeimdall } from "@/lib/agentes/heimdall";
 import { rodarAgente } from "@/lib/agentes/fabrica";
 import { rodarSherlock } from "@/lib/agentes/sherlock";
 import { rodarNorma } from "@/lib/agentes/norma";
+import { rodarRui } from "@/lib/agentes/rui";
 
 // Ações do painel /admin/agentes (só super admin, como as tabelas).
 
@@ -68,6 +69,14 @@ export async function resolverAchado(id: string): Promise<{ error?: string }> {
 export async function rodarAgenteAgora(chave: string): Promise<{ error?: string; ok?: string }> {
   await requireSuperAdmin();
   const user = await requireUser();
+  if (chave === "rui") {
+    // Botão: classifica e julga; a Situação Fiscal (paga) fica com o cron dos dias 1 a 4.
+    const r = await rodarRui(createAdminClient(), "MANUAL", { pedidoPor: user.id, orcamentoMs: 100_000 });
+    revalidatePath("/admin/agentes");
+    revalidatePath("/admin/agentes/rui");
+    if (r.status === "ERRO") return { error: `A rodada deu erro: ${r.erro ?? "veja as execuções"}` };
+    return { ok: `${r.classificadas} mensagem(ns) classificada(s), ${r.informativosResolvidos} informativa(s) resolvida(s) · ${r.achados} achado(s): ${r.novos} novo(s), ${r.resolvidos} resolvido(s).` };
+  }
   if (chave === "norma") {
     const r = await rodarNorma(createAdminClient(), "MANUAL", user.id, 100_000);
     revalidatePath("/admin/agentes");
