@@ -8,6 +8,7 @@ import { requireSuperAdmin, requireUser } from "@/lib/auth";
 import { rodarHeimdall } from "@/lib/agentes/heimdall";
 import { rodarAgente } from "@/lib/agentes/fabrica";
 import { rodarSherlock } from "@/lib/agentes/sherlock";
+import { rodarNorma } from "@/lib/agentes/norma";
 
 // Ações do painel /admin/agentes (só super admin, como as tabelas).
 
@@ -67,6 +68,14 @@ export async function resolverAchado(id: string): Promise<{ error?: string }> {
 export async function rodarAgenteAgora(chave: string): Promise<{ error?: string; ok?: string }> {
   await requireSuperAdmin();
   const user = await requireUser();
+  if (chave === "norma") {
+    const r = await rodarNorma(createAdminClient(), "MANUAL", user.id, 100_000);
+    revalidatePath("/admin/agentes");
+    revalidatePath("/admin/agentes/norma");
+    if (r.status === "ERRO") return { error: `A rodada deu erro: ${r.erro ?? "veja as execuções"}` };
+    const rec = r.receita.naFila ? ` · Receita: ${r.receita.ok} atualizada(s)${r.receita.restantes ? `, ${r.receita.restantes} na próxima` : ""}` : "";
+    return { ok: `${r.achados} achado(s): ${r.novos} novo(s), ${r.resolvidos} resolvido(s)${rec}.` };
+  }
   if (chave === "sherlock") {
     const r = await rodarSherlock(createAdminClient(), "MANUAL", user.id, 100_000);
     revalidatePath("/admin/agentes");

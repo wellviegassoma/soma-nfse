@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useState, useTransition } from "react";
 import { avaliarAchado, resolverAchado } from "@/lib/actions/agentes";
+import { aplicarDadoReceita } from "@/lib/actions/norma";
 import { cn } from "@/lib/cn";
 
 export type AchadoTela = {
@@ -47,6 +49,11 @@ function LinhaAchado({ a }: { a: AchadoTela }) {
   const [pendente, iniciar] = useTransition();
   const [erro, setErro] = useState<string | null>(null);
   const aberto = a.status === "ABERTO";
+  const [ok, setOk] = useState<string | null>(null);
+  const ev = (a.evidencia ?? {}) as { aplicar?: { itens?: unknown[] }; empresas?: { id: string; codigo: string | null; nome: string }[] };
+  const qtdAplicar = ev.aplicar?.itens?.length ?? 0;
+  // Achado consolidado (Norma): lista legível das empresas em vez do JSON.
+  const listaEmpresas = (ev.empresas?.length ?? 0) > 1 ? ev.empresas! : null;
 
   function executar(acao: () => Promise<{ error?: string }>) {
     setErro(null);
@@ -77,6 +84,21 @@ function LinhaAchado({ a }: { a: AchadoTela }) {
         )}
         {a.feedback && <span className="font-medium text-foreground/70">Avaliação: {FEEDBACK_TEXTO[a.feedback]}</span>}
       </div>
+      {listaEmpresas && (
+        <details className="text-xs">
+          <summary className="cursor-pointer text-foreground/60 hover:text-foreground">Ver as {listaEmpresas.length} empresa(s)</summary>
+          <ul className="mt-2 max-h-64 columns-1 overflow-auto rounded-lg bg-surface-muted p-3 text-[12px] text-foreground/80 sm:columns-2 lg:columns-3">
+            {listaEmpresas.map((e) => (
+              <li key={e.id} className="break-inside-avoid">
+                <Link href={`/admin/empresas/${e.id}`} className="hover:text-brand hover:underline">
+                  {e.codigo ? `#${e.codigo} ` : ""}
+                  {e.nome}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <details className="text-xs">
         <summary className="cursor-pointer text-foreground/50 hover:text-foreground/80">Evidência</summary>
         <pre className="mt-2 max-h-64 overflow-auto rounded-lg bg-surface-muted p-3 font-mono text-[11px] text-foreground/80">
@@ -103,6 +125,25 @@ function LinhaAchado({ a }: { a: AchadoTela }) {
           <BotaoFeedback ativo={false} disabled={pendente} onClick={() => executar(() => resolverAchado(a.id))}>
             Marcar resolvido
           </BotaoFeedback>
+          {qtdAplicar > 0 && (
+            <BotaoFeedback
+              ativo
+              disabled={pendente}
+              title="Copia para o cadastro o dado que está na Receita (fica registrado quem aplicou)"
+              onClick={() => {
+                if (!window.confirm(`Aplicar o dado da Receita no cadastro de ${qtdAplicar} empresa(s)?`)) return;
+                setOk(null);
+                executar(async () => {
+                  const r = await aplicarDadoReceita(a.id);
+                  if (r.ok) setOk(r.ok);
+                  return r;
+                });
+              }}
+            >
+              Aplicar dado da Receita{qtdAplicar > 1 ? ` (${qtdAplicar})` : ""}
+            </BotaoFeedback>
+          )}
+          {ok && <span className="text-xs text-success">{ok}</span>}
           {erro && <span className="text-xs text-danger">{erro}</span>}
         </div>
       )}

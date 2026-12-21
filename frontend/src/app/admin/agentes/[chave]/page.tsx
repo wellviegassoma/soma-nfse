@@ -101,7 +101,7 @@ export default async function AgentePage(props: PageProps<"/admin/agentes/[chave
             <p className="mt-1 text-xs text-foreground/45">Último sinal {haQuanto(b.ultimoSinal, agora)}</p>
           </div>
         </div>
-        {(chave === "heimdall" || chave === "sherlock" || fabrica?.configuravel) && <RodarAgora chave={chave} />}
+        {(chave === "heimdall" || chave === "sherlock" || chave === "norma" || fabrica?.configuravel) && <RodarAgora chave={chave} />}
       </div>
 
       <Card className="grid gap-x-8 gap-y-2 p-4 sm:grid-cols-2 lg:grid-cols-4">
