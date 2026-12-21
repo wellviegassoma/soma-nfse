@@ -9,7 +9,7 @@ import { ferramentasSerena } from "@/lib/serena-chat";
 import { ferramentasNewton } from "@/lib/newton-chat";
 import { mesAnteriorBrasilia } from "@/lib/competencia";
 import { baixarMidia, enviarTexto, marcarLidaDigitando } from "./meta";
-import { transcreverAudio, transcricaoAtiva } from "./transcrever";
+import { transcreverAudio, transcricaoAtiva, ultimaTranscricao } from "./transcrever";
 import { soDigitos, variantesTelefone } from "./telefone";
 import { ehDono, ferramentasIntegra, type ContextoIntegra } from "./integra";
 import { custoDaResposta, type CustoResposta } from "./custo";
@@ -257,6 +257,7 @@ async function textoDoAudio(m: MensagemRecebida, t: Telemetria): Promise<string 
     if (!m.audioId) throw new Error("áudio sem id");
     const { dados, mime } = await baixarMidia(m.audioId);
     const texto = await transcreverAudio(dados, mime);
+    t.transcricao = { modelo: ultimaTranscricao.modelo, ms: ultimaTranscricao.ms };
     if (!texto) {
       t.erro = "Áudio: a transcrição voltou vazia.";
       await enviarTexto(m.de, "Não consegui entender o áudio. Pode mandar de novo ou escrever?");
@@ -283,6 +284,7 @@ export type Telemetria = {
   modelo?: string;
   emitidas?: number;
   erro?: string;
+  transcricao?: { modelo: string | null; ms: number | null };
 };
 
 export async function responderMensagem(m: MensagemRecebida, t: Telemetria = {}): Promise<string> {

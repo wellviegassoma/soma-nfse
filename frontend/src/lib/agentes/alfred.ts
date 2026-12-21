@@ -39,6 +39,7 @@ async function registrar(t: Telemetria, inicio: Date, resultado: string, erro: s
       ferramentas: t.ferramentas ?? [],
       modelo: t.modelo ?? null,
       ...(t.emitidas != null ? { emitidas: t.emitidas } : {}),
+      ...(t.transcricao ? { transcricao: t.transcricao } : {}),
     },
     erro,
   });

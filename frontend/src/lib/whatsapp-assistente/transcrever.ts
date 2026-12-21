@@ -34,7 +34,14 @@ const GEMINI_API = "https://generativelanguage.googleapis.com/v1beta";
 // Apelidos que o Google mantém apontando para o modelo atual (21/12/2026: o
 // gemini-2.5-flash saiu de linha para contas novas; o próprio erro indicou o
 // gemini-3.5-flash-lite). Tenta nesta ordem; depois, os modelos da conta.
-const GEMINI_PREFERIDOS = ["gemini-flash-latest", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"];
+// 21/12 (2º áudio): flash-latest sobrecarregado (503) fez a transcrição levar
+// ~80 s; o lite vem primeiro (mais leve, indicado pelo Google) e cada
+// tentativa tem teto de tempo.
+const GEMINI_PREFERIDOS = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest"];
+const TEMPO_MAX_TENTATIVA_MS = 20_000;
+
+/** Último áudio transcrito: modelo e tempo (vai para o registro do Alfred). */
+export const ultimaTranscricao: { modelo: string | null; ms: number | null } = { modelo: null, ms: null };
 const MAX_TENTATIVAS = 8;
 let geminiModeloQueFunciona: string | null = null;
 
@@ -55,6 +62,7 @@ async function modelosCandidatos(chave: string): Promise<string[]> {
 async function chamarGemini(chave: string, modelo: string, dados: Buffer, tipo: string) {
   return fetch(`${GEMINI_API}/models/${encodeURIComponent(modelo)}:generateContent`, {
     method: "POST",
+    signal: AbortSignal.timeout(TEMPO_MAX_TENTATIVA_MS),
     headers: { "x-goog-api-key": chave, "Content-Type": "application/json" },
     body: JSON.stringify({
       contents: [
@@ -78,16 +86,22 @@ async function transcreverComGemini(chave: string, dados: Buffer, tipo: string):
   let fila: string[] = fixo ? [fixo] : [...new Set([...(geminiModeloQueFunciona ? [geminiModeloQueFunciona] : []), ...GEMINI_PREFERIDOS])];
   let listou = Boolean(fixo);
   const falhas: string[] = [];
+  const inicio = Date.now();
+  // Tempo esgotado vira uma resposta 504 para seguir a fila.
+  const chamar = (m: string) =>
+    chamarGemini(chave, m, dados, tipo).catch((e: unknown) => new Response(e instanceof Error ? e.message : String(e), { status: 504 }));
   for (let i = 0; i < MAX_TENTATIVAS && fila.length; i++) {
     const modelo = fila.shift()!;
-    let r = await chamarGemini(chave, modelo, dados, tipo);
-    if (r.status === 503 || r.status === 500) {
+    let r = await chamar(modelo);
+    if ((r.status === 503 || r.status === 500) && Date.now() - inicio < 30_000) {
       // Sobrecarga momentânea: uma segunda chance no mesmo modelo.
-      await new Promise((ok) => setTimeout(ok, 1500));
-      r = await chamarGemini(chave, modelo, dados, tipo);
+      await new Promise((ok) => setTimeout(ok, 1000));
+      r = await chamar(modelo);
     }
     if (r.ok) {
       geminiModeloQueFunciona = modelo;
+      ultimaTranscricao.modelo = modelo;
+      ultimaTranscricao.ms = Date.now() - inicio;
       const j = (await r.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
       return (j.candidates?.[0]?.content?.parts ?? [])
         .map((p) => p.text ?? "")
@@ -99,7 +113,7 @@ async function transcreverComGemini(chave: string, dados: Buffer, tipo: string):
     if (geminiModeloQueFunciona === modelo) geminiModeloQueFunciona = null;
     // Fora de linha (404), sem cota (429), sobrecarregado (500/503) ou recusa
     // do modelo (400/403): passa para o próximo. Chave inválida (401) para.
-    if (![400, 403, 404, 429, 500, 503].includes(r.status)) break;
+    if (![400, 403, 404, 429, 500, 503, 504].includes(r.status)) break;
     if (!listou) {
       // Depois dos preferidos, os modelos da conta que aceitam áudio.
       listou = true;
