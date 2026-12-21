@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireSuperAdmin, requireUser } from "@/lib/auth";
 import { rodarHeimdall } from "@/lib/agentes/heimdall";
+import { rodarAgente } from "@/lib/agentes/fabrica";
 import { rodarSherlock } from "@/lib/agentes/sherlock";
 
 // Ações do painel /admin/agentes (só super admin, como as tabelas).
@@ -72,6 +73,15 @@ export async function rodarAgenteAgora(chave: string): Promise<{ error?: string;
     revalidatePath("/admin/agentes/sherlock");
     if (r.status === "ERRO") return { error: `A rodada deu erro: ${r.erro ?? "veja as execuções"}` };
     return { ok: `${r.lidas} nota(s) lida(s), ${r.ia} pela IA · ${r.achados} achado(s): ${r.novos} novo(s), ${r.resolvidos} resolvido(s) · cobertura ${r.cobertura}.` };
+  }
+  // Agente da fábrica do Alfred (docs/alfred-poderes.md, C).
+  const admin = createAdminClient();
+  const { data: fab } = await admin.from("agentes").select("configuravel").eq("chave", chave).maybeSingle();
+  if (fab?.configuravel) {
+    const r = await rodarAgente(admin, chave, { origem: "MANUAL", pedidoPor: user.id });
+    revalidatePath("/admin/agentes");
+    revalidatePath(`/admin/agentes/${chave}`);
+    return r.ok ? { ok: r.texto.slice(0, 600) } : { error: r.texto };
   }
   if (chave !== "heimdall") return { error: "Este agente ainda não roda pelo painel." };
   const r = await rodarHeimdall(createAdminClient(), "MANUAL", user.id);
