@@ -19,6 +19,19 @@ Depois de mudar os arquivos da extensão: botão ↻ no card dela em `chrome://e
 3. Clicar no ícone → **Sincronizar agora**. A primeira carga baixa todos os documentos;
    as seguintes só o que for novo.
 
+## Automático (desde a 0.4.0)
+- A extensão sincroniza **sozinha 1x por dia**: a cada 30 min, e sempre que uma página do SEI termina
+  de carregar, ela confere se já houve uma sincronização completa nas últimas 20 h. Se não houve e
+  existe uma aba do SEI logada neste Chrome, abre a página de sincronização em segundo plano, roda e
+  fecha. Sincronizar à mão também conta como a do dia.
+- O SEI só funciona com alguém logado (gov.br; a sessão cai em menos de 1 h parada), então não há
+  horário fixo: a rodada do dia acontece na primeira vez que o SEI estiver logado.
+- Selo no ícone: **SEI** (laranja) = falta a do dia e não há aba do SEI logada; **!** (vermelho) = a
+  última rodada teve problema; sem selo = em dia.
+- Liga/desliga na própria página ("Sincronizar sozinho 1x por dia"). Ao fim de cada rodada o SOMA
+  também atualiza as obrigações da Vigilância Sanitária ligadas aos processos.
+- Depois de atualizar os arquivos: ↻ no card da extensão em `chrome://extensions`.
+
 ## Como funciona
 - Parte do link "Controle de Acessos Externos" do menu da aba do SEI aberta
   (os links do SEI levam um `infra_hash` da sessão; não dá para montar a URL).

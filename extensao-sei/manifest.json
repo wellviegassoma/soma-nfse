@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
   "name": "SOMA · SEI",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Sincroniza os processos do SEI de Petrópolis (acesso externo) com o SOMA Gestão.",
   "action": { "default_title": "SOMA · SEI — sincronizar" },
   "background": { "service_worker": "background.js" },
-  "permissions": ["tabs", "storage", "scripting"],
+  "permissions": ["tabs", "storage", "scripting", "alarms"],
   "host_permissions": [
     "https://sei.petropolis.rj.gov.br/*",
     "https://nfse.somaintegrada.com.br/*",

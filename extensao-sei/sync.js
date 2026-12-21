@@ -16,6 +16,8 @@ const $ = (id) => document.getElementById(id);
 let parar = false;
 let rodando = false;
 let abaSeiId = null;
+// Aberta pelo agendamento (background.js) em segundo plano: roda e se fecha.
+const AUTO = new URLSearchParams(location.search).get("auto") === "1";
 
 // ---------------------------------------------------------------- utilidades
 
@@ -557,8 +559,10 @@ function nomeArquivo(cd, numeroSei, mime) {
 
 // ---------------------------------------------------------------- sincronização
 
-async function sincronizar() {
+async function sincronizar(origem = "manual") {
+  if (rodando) return;
   rodando = true;
+  await chrome.storage.local.set({ rodandoDesde: Date.now() });
   parar = false;
   $("btnSync").disabled = true;
   $("btnParar").disabled = false;
@@ -625,6 +629,9 @@ async function sincronizar() {
     const fim = `${parar ? "Interrompida" : "Concluída"}: ${tot.processos} processos, ${tot.andamentos_novos} andamentos novos, ${tot.documentos_novos} documentos baixados, ${tot.sem_acesso || 0} sem acesso no SEI, ${tot.arquivados || 0} arquivado(s) pulado(s), ${tot.erros.length} erro(s).`;
     $("resumo").textContent = fim;
     log(fim, tot.erros.length ? "err" : "ok");
+    // Rodada boa = chegou ao fim sem erro geral e leu ao menos um processo.
+    const boa = !parar && tot.processos > 0 && !tot.erros.some((e) => e.onde === "geral");
+    await registrarRodada(origem, boa, fim);
     rodando = false;
     $("btnParar").disabled = true;
     $("btnSync").disabled = false;
@@ -761,6 +768,60 @@ async function sincronizarProcesso(sincronizacaoId, numero, acessos, tot) {
   return { andamentos_novos: resp.andamentos_novos, baixados: baixadosAgora, vinculo: resp.vinculo };
 }
 
+// ---------------------------------------------------------------- automático
+
+async function registrarRodada(origem, boa, texto) {
+  const agora = Date.now();
+  const dados = { rodandoDesde: 0, ultimaTentativa: agora, ultimaOrigem: origem, ultimoResultado: texto };
+  if (boa) dados.ultimoOk = agora;
+  await chrome.storage.local.set(dados);
+  await chrome.action.setBadgeText({ text: boa ? "" : "!" });
+  if (!boa) await chrome.action.setBadgeBackgroundColor({ color: "#b91c1c" });
+  await chrome.action.setTitle({ title: boa ? "SOMA · SEI — em dia" : "SOMA · SEI — a última sincronização teve problema" });
+  mostrarUltima();
+}
+
+async function mostrarUltima() {
+  const { ultimoOk = 0, ultimaTentativa = 0, ultimaOrigem, ultimoResultado, autoLigado = true } = await chrome.storage.local.get([
+    "ultimoOk",
+    "ultimaTentativa",
+    "ultimaOrigem",
+    "ultimoResultado",
+    "autoLigado",
+  ]);
+  $("auto").checked = autoLigado;
+  const quando = (ms) => (ms ? new Date(ms).toLocaleString("pt-BR") : "nunca");
+  $("ultima").textContent =
+    `Última sincronização completa: ${quando(ultimoOk)}` +
+    (ultimaTentativa && ultimaTentativa !== ultimoOk
+      ? ` · última tentativa: ${quando(ultimaTentativa)} (${ultimaOrigem === "auto" ? "automática" : "manual"}) — ${ultimoResultado || ""}`
+      : "");
+}
+
+/** Fecha esta aba (só quando foi aberta pelo agendamento). */
+async function fecharSeAuto() {
+  if (!AUTO) return;
+  const aba = await chrome.tabs.getCurrent();
+  if (aba) setTimeout(() => chrome.tabs.remove(aba.id), 3000);
+}
+
+async function rodarAutomatico() {
+  log("Sincronização automática (1x por dia).", "dim");
+  const ok = await verificar();
+  if (!ok) {
+    log("Automática: SEI ou SOMA sem login — fica para quando você logar.", "err");
+    await chrome.action.setBadgeText({ text: "SEI" });
+    await chrome.action.setBadgeBackgroundColor({ color: "#b45309" });
+    return;
+  }
+  await sincronizar("auto");
+}
+
+// O agendamento pede uma rodada com esta página já aberta.
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg?.tipo === "auto-sincronizar" && !rodando) rodarAutomatico();
+});
+
 // ---------------------------------------------------------------- tela
 
 (async () => {
@@ -771,10 +832,20 @@ async function sincronizarProcesso(sincronizacaoId, numero, acessos, tot) {
     verificar();
   });
   $("btnVerificar").addEventListener("click", verificar);
-  $("btnSync").addEventListener("click", sincronizar);
+  $("btnSync").addEventListener("click", () => sincronizar("manual"));
+  $("auto").addEventListener("change", async () => {
+    await chrome.storage.local.set({ autoLigado: $("auto").checked });
+    log($("auto").checked ? "Sincronização automática ligada." : "Sincronização automática desligada.", "dim");
+  });
   $("btnParar").addEventListener("click", () => {
     parar = true;
     log("Parando depois do documento atual…", "dim");
   });
-  verificar();
+  mostrarUltima();
+  if (AUTO) {
+    await rodarAutomatico();
+    await fecharSeAuto();
+  } else {
+    verificar();
+  }
 })();
