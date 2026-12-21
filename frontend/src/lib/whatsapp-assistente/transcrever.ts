@@ -24,25 +24,29 @@ export function transcricaoAtiva() {
 // ---------------------------------------------------------------- Gemini
 // Opção escolhida em 21/12/2026 (conta Google do Wellington, plano gratuito):
 //   WHATSAPP_TRANSCRICAO_GEMINI_KEY     chave do Google AI Studio (tem prioridade)
-//   WHATSAPP_TRANSCRICAO_GEMINI_MODELO  opcional; padrão abaixo. Se o modelo
-//                                       sair de linha, usa o "flash" mais novo
-//                                       que a conta tiver.
+//   WHATSAPP_TRANSCRICAO_GEMINI_MODELO  opcional: força um modelo.
+// Sem modelo fixo, tenta os modelos da conta que aceitam áudio, do "flash"
+// estável ao "lite", e guarda o primeiro que responder. Modelo fora de linha
+// (404) ou sem cota no plano (429) passa para o próximo — 21/12/2026: o
+// gemini-2.5-flash saiu de linha e o flash mais novo não tinha cota grátis.
 
 const GEMINI_API = "https://generativelanguage.googleapis.com/v1beta";
 const GEMINI_MODELO_PADRAO = "gemini-2.5-flash";
-let geminiModeloDescoberto: string | null = null;
+const MAX_TENTATIVAS = 6;
+let geminiModeloQueFunciona: string | null = null;
 
-async function modeloFlashDisponivel(chave: string): Promise<string | null> {
+/** Modelos da conta para tentar, na ordem de preferência. */
+async function modelosCandidatos(chave: string): Promise<string[]> {
   const r = await fetch(`${GEMINI_API}/models?pageSize=200`, { headers: { "x-goog-api-key": chave } });
-  if (!r.ok) return null;
+  if (!r.ok) return [];
   const { models } = (await r.json()) as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
-  const flash = (models ?? [])
-    .filter((m) => /flash/i.test(m.name) && !/lite|image|tts|live|thinking|exp|preview/i.test(m.name))
+  const nota = (n: string) =>
+    (/flash/i.test(n) ? 0 : 10) + (/lite/i.test(n) ? 1 : 0) + (/preview|exp/i.test(n) ? 2 : 0) + (/omni|pro/i.test(n) ? 3 : 0);
+  return (models ?? [])
     .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
     .map((m) => m.name.replace(/^models\//, ""))
-    .sort()
-    .reverse();
-  return flash[0] ?? null;
+    .filter((n) => /gemini/i.test(n) && !/image|tts|live|embedding|thinking|audio-dialog|native-audio|robotics|computer/i.test(n))
+    .sort((x, y) => nota(x) - nota(y) || y.localeCompare(x));
 }
 
 async function chamarGemini(chave: string, modelo: string, dados: Buffer, tipo: string) {
@@ -67,23 +71,33 @@ async function chamarGemini(chave: string, modelo: string, dados: Buffer, tipo: 
 }
 
 async function transcreverComGemini(chave: string, dados: Buffer, tipo: string): Promise<string> {
-  let modelo = process.env.WHATSAPP_TRANSCRICAO_GEMINI_MODELO || geminiModeloDescoberto || GEMINI_MODELO_PADRAO;
-  let r = await chamarGemini(chave, modelo, dados, tipo);
-  if (r.status === 404) {
-    // Modelo saiu de linha: descobre o flash mais novo da conta e guarda.
-    const outro = await modeloFlashDisponivel(chave);
-    if (outro && outro !== modelo) {
-      modelo = outro;
-      geminiModeloDescoberto = outro;
-      r = await chamarGemini(chave, modelo, dados, tipo);
+  const fixo = process.env.WHATSAPP_TRANSCRICAO_GEMINI_MODELO;
+  let fila: string[] = fixo ? [fixo] : [geminiModeloQueFunciona ?? GEMINI_MODELO_PADRAO];
+  let listou = Boolean(fixo);
+  const falhas: string[] = [];
+  for (let i = 0; i < MAX_TENTATIVAS && fila.length; i++) {
+    const modelo = fila.shift()!;
+    const r = await chamarGemini(chave, modelo, dados, tipo);
+    if (r.ok) {
+      geminiModeloQueFunciona = modelo;
+      const j = (await r.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+      return (j.candidates?.[0]?.content?.parts ?? [])
+        .map((p) => p.text ?? "")
+        .join("")
+        .trim();
+    }
+    const corpo = (await r.text().catch(() => "")).replace(/\s+/g, " ");
+    falhas.push(`${modelo}: ${r.status} ${corpo.slice(0, 400)}`);
+    if (geminiModeloQueFunciona === modelo) geminiModeloQueFunciona = null;
+    // Só 404 (fora de linha), 429 (sem cota) e 400/403 de modelo trocam de modelo.
+    if (![400, 403, 404, 429].includes(r.status)) break;
+    if (!listou) {
+      listou = true;
+      const tentados = new Set(falhas.map((f) => f.split(":")[0]));
+      fila = (await modelosCandidatos(chave)).filter((m) => !tentados.has(m));
     }
   }
-  if (!r.ok) throw new Error(`Gemini (${modelo}) respondeu ${r.status}: ${(await r.text().catch(() => "")).slice(0, 300)}`);
-  const j = (await r.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-  return (j.candidates?.[0]?.content?.parts ?? [])
-    .map((p) => p.text ?? "")
-    .join("")
-    .trim();
+  throw new Error(`Gemini não transcreveu. ${falhas.join(" | ")}`.slice(0, 1800));
 }
 
 function extensao(mime: string) {

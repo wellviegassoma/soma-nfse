@@ -259,7 +259,7 @@ async function textoDoAudio(m: MensagemRecebida, t: Telemetria): Promise<string 
     return texto;
   } catch (e) {
     console.error("[assistente-whatsapp] transcrição:", e instanceof Error ? e.message : e);
-    t.erro = `Áudio: ${(e instanceof Error ? e.message : String(e)).slice(0, 500)}`;
+    t.erro = `Áudio: ${(e instanceof Error ? e.message : String(e)).slice(0, 2000)}`;
     await enviarTexto(m.de, "Não consegui ouvir esse áudio agora. Pode mandar por escrito?");
     return null;
   }
