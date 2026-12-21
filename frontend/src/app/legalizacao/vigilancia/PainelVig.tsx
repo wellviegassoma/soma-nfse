@@ -1,0 +1,428 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
+import { cn } from "@/lib/cn";
+import { formatarCpfCnpj } from "@/lib/formatters";
+import { dataBr } from "@/lib/conselho-classe-regras";
+import { PASSOS_VIG, PASSO_VIG_INSTRUCAO, PASSO_VIG_LABEL, type PassoVig, type PassoVigOuFim } from "@/lib/vigilancia-regras";
+import {
+  confirmarAnaliseVig,
+  dispensarVig,
+  marcarPendenciaVig,
+  registrarDocumentos,
+  registrarExigencia,
+  registrarLicenca,
+  registrarProtocolo,
+  registrarTaxa,
+  resolverPendenciaVig,
+  responderExigencia,
+  voltarPassoVig,
+} from "@/lib/actions/vigilancia";
+import { Regua } from "../conselho/Regua";
+import { BlocoPendencia, Botoes, Campo, MarcarPendencia, inputCls, useUpload } from "../conselho/PainelCiclo";
+
+type Resultado = { ok: true; mensagem?: string } | { ok: false; erro: string };
+
+type Detalhe = {
+  ciclo: Record<string, unknown> & {
+    id: string;
+    company_id: string;
+    periodo: number;
+    passo: PassoVigOuFim;
+    taxa_aplica: boolean;
+    exigencia_aplica: boolean;
+    company: { id: string; codigo_cliente: string | null; legal_name: string; person_type: string; cnpj: string | null; cpf: string | null; municipality_name: string | null };
+  };
+  eventos: { id: string; detalhe: string; created_at: string; autor: string | null }[];
+  historico: { id: string; periodo: number; passo: string; licenca_numero: string | null; licenca_emissao: string | null; licenca_validade: string | null; dispensa_motivo: string | null }[];
+  sei: { numero: string; situacao: string; ultimo_andamento_em: string | null; ultimo_andamento_texto: string | null } | null;
+  alvaras: { cnes: string; numero: string | null; emissao: string | null }[];
+};
+
+const MOTIVOS_VIG = [
+  "Aguardando documentos do cliente",
+  "Aguardando pagamento da taxa",
+  "Débito ou pendência no órgão",
+  "Vistoria agendada",
+  "Endereço ou atividade a confirmar",
+];
+
+const s = (v: unknown) => (typeof v === "string" ? v : null);
+const hojeLocal = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
+const SEI_TEXTO: Record<string, string> = {
+  EM_ANDAMENTO: "em andamento",
+  EXIGENCIA: "em exigência",
+  LICENCA_EMITIDA: "licença emitida",
+  CONCLUIDO: "concluído",
+};
+
+export function PainelVig({
+  detalhe,
+  hrefFechar,
+  hrefProximo,
+  posicaoFila,
+}: {
+  detalhe: Detalhe;
+  hrefFechar: string;
+  hrefProximo: string;
+  posicaoFila: string | null;
+}) {
+  const router = useRouter();
+  const [pendente, startTransition] = useTransition();
+  const [erro, setErro] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const { ciclo } = detalhe;
+  const passo = ciclo.passo;
+  const pendencia = s(ciclo.pendencia_motivo);
+  const pulados = [...(ciclo.taxa_aplica ? [] : ["TAXA"]), ...(ciclo.exigencia_aplica ? [] : ["EXIGENCIA"])];
+
+  function executar(fn: () => Promise<Resultado>, irProximo = true) {
+    setErro(null);
+    setOk(null);
+    startTransition(async () => {
+      const r = await fn();
+      if (!r.ok) return setErro(r.erro);
+      if (irProximo) router.push(hrefProximo);
+      else {
+        setOk(r.mensagem ?? "Salvo.");
+        router.refresh();
+      }
+    });
+  }
+
+  const vence = s(ciclo.vence_em);
+  return (
+    <aside className="flex flex-col gap-4 self-start rounded-xl border border-border bg-surface p-4 shadow-sm lg:sticky lg:top-20">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          {posicaoFila && <div className="text-[11px] text-foreground/50">Fila · {posicaoFila}</div>}
+          <div className="truncate text-base font-semibold text-foreground">
+            {ciclo.company.codigo_cliente && <span className="mr-1 text-foreground/40">#{ciclo.company.codigo_cliente}</span>}
+            {ciclo.company.legal_name}
+          </div>
+          <div className="text-xs text-foreground/50">
+            {ciclo.company.person_type === "PF" ? "PF · " : ""}
+            {formatarCpfCnpj(ciclo.company.person_type === "PF" ? ciclo.company.cpf : ciclo.company.cnpj)} · {s(ciclo.municipio_nome) ?? "sem município"} ·{" "}
+            {ciclo.periodo}
+          </div>
+          <div className="mt-1 text-xs">
+            {vence ? (
+              <span className="font-medium text-foreground/80">Vence {dataBr(vence)}</span>
+            ) : (
+              <span className="text-warning">Sem vencimento</span>
+            )}
+            <span className="text-foreground/50"> · {s(ciclo.vencimento_origem)}</span>
+          </div>
+        </div>
+        <Link href={hrefFechar} className="rounded-md px-2 py-1 text-sm text-foreground/50 hover:bg-surface-muted" aria-label="Fechar">
+          ✕
+        </Link>
+      </div>
+
+      <Regua passo={passo} pendencia={!!pendencia} grande passos={PASSOS_VIG} rotulos={PASSO_VIG_LABEL} pulados={pulados} />
+
+      {(detalhe.sei || detalhe.alvaras.length > 0) && (
+        <div className="flex flex-col gap-1 rounded-md border border-border px-3 py-2 text-xs text-foreground/70">
+          {detalhe.sei && (
+            <span>
+              <span className="font-semibold text-foreground/80">SEI {detalhe.sei.numero}:</span> {SEI_TEXTO[detalhe.sei.situacao] ?? detalhe.sei.situacao}
+              {detalhe.sei.ultimo_andamento_texto && <span className="text-foreground/50"> · {detalhe.sei.ultimo_andamento_texto}</span>}
+            </span>
+          )}
+          {detalhe.alvaras.map((a) => (
+            <span key={a.cnes}>
+              <span className="font-semibold text-foreground/80">CNES {a.cnes}:</span> alvará {a.numero}
+              {a.emissao && ` de ${dataBr(a.emissao)}`}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {pendencia && passo !== "CONCLUIDO" && passo !== "DISPENSADO" && (
+        <BlocoPendencia motivo={pendencia} pendente={pendente} onResolver={(obs) => executar(() => resolverPendenciaVig(ciclo.id, obs), false)} />
+      )}
+
+      {passo !== "CONCLUIDO" && passo !== "DISPENSADO" && (
+        <div className="rounded-lg bg-brand/5 px-3 py-2 text-xs text-foreground/80">
+          <span className="font-semibold text-brand">{PASSO_VIG_LABEL[passo]}:</span> {PASSO_VIG_INSTRUCAO[passo as PassoVig]}
+        </div>
+      )}
+
+      {passo === "ANALISE" && <Analise ciclo={ciclo} pendente={pendente} executar={executar} />}
+      {passo === "DOCUMENTOS" && <Documentos ciclo={ciclo} pendente={pendente} executar={executar} />}
+      {passo === "TAXA" && <Taxa ciclo={ciclo} pendente={pendente} executar={executar} />}
+      {passo === "PROTOCOLO" && <Protocolo ciclo={ciclo} pendente={pendente} executar={executar} />}
+      {passo === "EXIGENCIA" && <Exigencia ciclo={ciclo} pendente={pendente} executar={executar} />}
+      {passo === "LICENCA" && <Licenca ciclo={ciclo} pendente={pendente} executar={executar} />}
+      {passo === "DISPENSADO" && <div className="rounded-md bg-surface-muted px-3 py-2 text-xs">Dispensada: {s(ciclo.dispensa_motivo)}</div>}
+      {passo === "CONCLUIDO" && (
+        <div className="flex flex-col gap-1 rounded-md bg-success-soft px-3 py-2 text-xs text-success">
+          <span className="font-semibold">
+            Licença {s(ciclo.licenca_numero) ? `nº ${s(ciclo.licenca_numero)} ` : ""}emitida em {dataBr(s(ciclo.licenca_emissao))}
+            {s(ciclo.licenca_validade) && `, válida até ${dataBr(s(ciclo.licenca_validade))}`}
+          </span>
+          <a href={`/api/legalizacao/conselho/${ciclo.id}/licenca`} target="_blank" className="underline">
+            Abrir a licença
+          </a>
+        </div>
+      )}
+
+      {erro && <div className="rounded-md bg-danger-soft px-3 py-2 text-xs text-danger">{erro}</div>}
+      {ok && <div className="rounded-md bg-success-soft px-3 py-2 text-xs text-success">{ok}</div>}
+
+      <div className="flex flex-wrap gap-3 border-t border-border pt-3 text-xs">
+        {!pendencia && passo !== "CONCLUIDO" && passo !== "DISPENSADO" && (
+          <MarcarPendencia pendente={pendente} motivos={MOTIVOS_VIG} onMarcar={(m) => executar(() => marcarPendenciaVig(ciclo.id, m), false)} />
+        )}
+        {passo !== "ANALISE" && (
+          <button
+            type="button"
+            className="text-foreground/50 hover:text-foreground hover:underline"
+            onClick={() => {
+              const m = prompt("Voltar um passo. Por quê?");
+              if (m) executar(() => voltarPassoVig(ciclo.id, m), false);
+            }}
+          >
+            Voltar um passo
+          </button>
+        )}
+        <Link href={`/legalizacao/empresas/${ciclo.company_id}`} className="text-foreground/50 hover:text-foreground hover:underline">
+          Ficha do cliente
+        </Link>
+      </div>
+
+      {detalhe.historico.length > 0 && (
+        <div className="border-t border-border pt-3">
+          <div className="mb-1 text-xs font-semibold text-foreground/70">Anos anteriores</div>
+          {detalhe.historico.map((h) => (
+            <div key={h.id} className="flex justify-between text-xs text-foreground/70">
+              <span className="font-medium">{h.periodo}</span>
+              <span>
+                {PASSO_VIG_LABEL[h.passo as PassoVigOuFim]}
+                {h.licenca_numero ? ` · nº ${h.licenca_numero}` : ""}
+                {h.licenca_validade ? ` · até ${dataBr(h.licenca_validade)}` : ""}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="border-t border-border pt-3">
+        <div className="mb-1 text-xs font-semibold text-foreground/70">O que aconteceu</div>
+        <ol className="flex max-h-56 flex-col gap-1.5 overflow-y-auto">
+          {detalhe.eventos.map((e) => (
+            <li key={e.id} className="text-xs">
+              <span className="text-foreground/45">
+                {new Date(e.created_at).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" })}
+              </span>{" "}
+              <span className="text-foreground/80">{e.detalhe}</span>
+              {e.autor && <span className="text-foreground/45"> · {e.autor}</span>}
+            </li>
+          ))}
+        </ol>
+      </div>
+    </aside>
+  );
+}
+
+type PropsPasso = {
+  ciclo: Detalhe["ciclo"];
+  pendente: boolean;
+  executar: (fn: () => Promise<Resultado>, irProximo?: boolean) => void;
+};
+
+function Analise({ ciclo, pendente, executar }: PropsPasso) {
+  const sugestao = s(ciclo.analise_sugestao);
+  const alertas = (ciclo.analise_alertas as string[]) ?? [];
+  const [modo, setModo] = useState<"confirmar" | "dispensar">(sugestao === "DISPENSAR" ? "dispensar" : "confirmar");
+  const [motivo, setMotivo] = useState(sugestao === "DISPENSAR" ? "Não exerce atividade sujeita à Vigilância Sanitária" : "");
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="rounded-md border border-border px-3 py-2 text-xs">
+        <div className="font-semibold text-foreground/80">
+          Sugestão do sistema:{" "}
+          <span className={cn(sugestao === "CONFIRMAR" ? "text-success" : sugestao === "DISPENSAR" ? "text-foreground/60" : "text-warning")}>
+            {sugestao === "CONFIRMAR" ? "precisa" : sugestao === "DISPENSAR" ? "dispensar" : "verificar"}
+          </span>
+        </div>
+        {alertas.map((a) => (
+          <div key={a} className="text-foreground/60">
+            {a}
+          </div>
+        ))}
+      </div>
+      <div className="flex rounded-lg border border-border p-0.5 text-xs">
+        {(["confirmar", "dispensar"] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            onClick={() => setModo(m)}
+            className={cn("flex-1 rounded-md py-1.5 font-medium", modo === m ? "bg-foreground text-background" : "text-foreground/60")}
+          >
+            {m === "confirmar" ? "Precisa de licença" : "Dispensar este ano"}
+          </button>
+        ))}
+      </div>
+      {modo === "confirmar" ? (
+        <Botoes pendente={pendente} rotulo="Confirmar" onSalvar={() => executar(() => confirmarAnaliseVig([ciclo.id]))} />
+      ) : (
+        <>
+          <Campo rotulo="Motivo da dispensa">
+            <input className={inputCls} value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: atende só em hospital, sem consultório" />
+          </Campo>
+          <Botoes pendente={pendente} rotulo="Dispensar" onSalvar={() => executar(() => dispensarVig([ciclo.id], motivo))} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function Documentos({ ciclo, pendente, executar }: PropsPasso) {
+  const [pedidos, setPedidos] = useState(s(ciclo.docs_pedidos_em) ?? "");
+  const [recebidos, setRecebidos] = useState(hojeLocal());
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="grid grid-cols-2 gap-2">
+        <Campo rotulo="Pedidos ao cliente em">
+          <input type="date" className={inputCls} value={pedidos} onChange={(e) => setPedidos(e.target.value)} />
+        </Campo>
+        <Campo rotulo="Recebidos em">
+          <input type="date" className={inputCls} value={recebidos} onChange={(e) => setRecebidos(e.target.value)} />
+        </Campo>
+      </div>
+      <p className="text-[11px] text-foreground/50">
+        {ciclo.taxa_aplica ? "Próximo passo: Taxa." : "Este município não tem taxa cadastrada: o próximo passo é o Protocolo."}
+      </p>
+      <Botoes pendente={pendente} onSalvar={() => executar(() => registrarDocumentos(ciclo.id, pedidos, recebidos))} />
+    </div>
+  );
+}
+
+function Taxa({ ciclo, pendente, executar }: PropsPasso) {
+  const up = useUpload(ciclo.company_id, ciclo.id, "taxa", "vigilancia");
+  const [valor, setValor] = useState("");
+  const [pago, setPago] = useState(hojeLocal());
+  return (
+    <div className="flex flex-col gap-3">
+      <Campo rotulo="Guia da taxa (opcional)">{up.input}</Campo>
+      <div className="grid grid-cols-2 gap-2">
+        <Campo rotulo="Valor (R$)">
+          <input className={inputCls} inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value)} placeholder="350,00" />
+        </Campo>
+        <Campo rotulo="Paga em">
+          <input type="date" className={inputCls} value={pago} onChange={(e) => setPago(e.target.value)} />
+        </Campo>
+      </div>
+      <Botoes
+        pendente={pendente || up.subindo}
+        onSalvar={() => {
+          const v = valor ? Number(valor.replace(/\./g, "").replace(",", ".")) : null;
+          executar(() => registrarTaxa(ciclo.id, v, pago, up.arq));
+        }}
+      />
+    </div>
+  );
+}
+
+function Protocolo({ ciclo, pendente, executar }: PropsPasso) {
+  const [numero, setNumero] = useState(s(ciclo.processo_numero) ?? "");
+  const [em, setEm] = useState(hojeLocal());
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="grid grid-cols-[1fr_130px] gap-2">
+        <Campo rotulo="Número do processo">
+          <input className={inputCls} value={numero} onChange={(e) => setNumero(e.target.value)} placeholder="PMP.000927/2026" />
+        </Campo>
+        <Campo rotulo="Protocolado em">
+          <input type="date" className={inputCls} value={em} onChange={(e) => setEm(e.target.value)} />
+        </Campo>
+      </div>
+      <p className="text-[11px] text-foreground/50">Em Petrópolis o SEI preenche sozinho: use &quot;Atualizar pelo SEI&quot; no topo da aba.</p>
+      <Botoes pendente={pendente} onSalvar={() => executar(() => registrarProtocolo(ciclo.id, numero, em))} />
+    </div>
+  );
+}
+
+function Exigencia({ ciclo, pendente, executar }: PropsPasso) {
+  const [em, setEm] = useState(hojeLocal());
+  const [obs, setObs] = useState("");
+  return (
+    <div className="flex flex-col gap-3">
+      {s(ciclo.exigencia_descricao) && <div className="rounded-md border border-border px-3 py-2 text-xs">O órgão pediu: {s(ciclo.exigencia_descricao)}</div>}
+      <div className="grid grid-cols-[130px_1fr] gap-2">
+        <Campo rotulo="Respondida em">
+          <input type="date" className={inputCls} value={em} onChange={(e) => setEm(e.target.value)} />
+        </Campo>
+        <Campo rotulo="Observação">
+          <input className={inputCls} value={obs} onChange={(e) => setObs(e.target.value)} />
+        </Campo>
+      </div>
+      <Botoes pendente={pendente} rotulo="Exigência respondida" onSalvar={() => executar(() => responderExigencia(ciclo.id, em, obs))} />
+    </div>
+  );
+}
+
+function Licenca({ ciclo, pendente, executar }: PropsPasso) {
+  const up = useUpload(ciclo.company_id, ciclo.id, "licenca", "vigilancia");
+  const [numero, setNumero] = useState("");
+  const [emissao, setEmissao] = useState("");
+  const [validade, setValidade] = useState("");
+  const [exig, setExig] = useState("");
+  const [abrirExig, setAbrirExig] = useState(false);
+  return (
+    <div className="flex flex-col gap-3">
+      {s(ciclo.processo_numero) && (
+        <div className="text-xs text-foreground/60">
+          Processo {s(ciclo.processo_numero)}
+          {s(ciclo.protocolado_em) && `, protocolado em ${dataBr(s(ciclo.protocolado_em))}`}
+        </div>
+      )}
+      <Campo rotulo="Licença emitida (PDF ou imagem)">{up.input}</Campo>
+      <div className="grid grid-cols-3 gap-2">
+        <Campo rotulo="Número">
+          <input className={inputCls} value={numero} onChange={(e) => setNumero(e.target.value)} />
+        </Campo>
+        <Campo rotulo="Emissão">
+          <input type="date" className={inputCls} value={emissao} onChange={(e) => setEmissao(e.target.value)} />
+        </Campo>
+        <Campo rotulo="Validade">
+          <input type="date" className={inputCls} value={validade} onChange={(e) => setValidade(e.target.value)} />
+        </Campo>
+      </div>
+      <Botoes
+        pendente={pendente || up.subindo}
+        rotulo="Concluir"
+        onSalvar={() =>
+          executar(() =>
+            up.arq
+              ? registrarLicenca(ciclo.id, numero, emissao, validade, up.arq)
+              : Promise.resolve({ ok: false, erro: "Anexe a licença: sem ela a obrigação não fica concluída." } as Resultado),
+          )
+        }
+      />
+      <div className="border-t border-border pt-2 text-xs">
+        {!abrirExig ? (
+          <button type="button" className="font-medium text-warning hover:underline" onClick={() => setAbrirExig(true)}>
+            O órgão fez exigência ou marcou vistoria
+          </button>
+        ) : (
+          <div className="flex flex-col gap-2">
+            <Campo rotulo="O que o órgão pediu">
+              <input className={inputCls} value={exig} onChange={(e) => setExig(e.target.value)} placeholder="Ex.: planta baixa atualizada; vistoria em 10/03" />
+            </Campo>
+            <button
+              type="button"
+              disabled={pendente}
+              className="h-9 rounded-lg border border-warning/40 bg-warning-soft text-sm font-medium text-warning"
+              onClick={() => executar(() => registrarExigencia(ciclo.id, exig), false)}
+            >
+              Registrar exigência
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

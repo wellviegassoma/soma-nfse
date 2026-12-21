@@ -1,0 +1,437 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { createClient } from "@/lib/supabase/server";
+import { requireLegalizacaoAccess, requirePermissao, requireUser } from "@/lib/auth";
+import { uuidLike } from "@/lib/zod-helpers";
+import { anoCampanhaPadrao } from "@/lib/conselho-classe";
+import { TIPO_DOC_VIGILANCIA, gerarVigilancia, recalcularVencimentos, sincronizarSeiVigilancia } from "@/lib/vigilancia";
+import type { PassoVigOuFim } from "@/lib/vigilancia-regras";
+
+// Ações da aba Vigilância Sanitária. Cada passo só avança do passo certo e
+// com o que ele exige; concluir exige a licença anexada. Tudo grava evento.
+
+type Resultado = { ok: true; mensagem?: string } | { ok: false; erro: string };
+const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const arquivo = z.object({ url: z.string().url(), pathname: z.string().min(1), nome: z.string().min(1).max(250) });
+
+type Ciclo = {
+  id: string;
+  company_id: string;
+  periodo: number;
+  passo: PassoVigOuFim;
+  taxa_aplica: boolean;
+  exigencia_aplica: boolean;
+  pendencia_motivo: string | null;
+};
+
+function revalidar() {
+  revalidatePath("/legalizacao/vigilancia");
+}
+
+async function carregar(id: string) {
+  const db = await createClient();
+  const { data: c } = await db
+    .from("legalizacao_ciclos")
+    .select("id, company_id, periodo, passo, taxa_aplica, exigencia_aplica, pendencia_motivo")
+    .eq("id", id)
+    .eq("tipo", "VIGILANCIA")
+    .maybeSingle();
+  return { db, ciclo: c as Ciclo | null };
+}
+
+async function mover(
+  db: Awaited<ReturnType<typeof createClient>>,
+  c: Ciclo,
+  autor: string,
+  acao: string,
+  para: PassoVigOuFim | null,
+  campos: Record<string, unknown>,
+  detalhe?: string | null,
+): Promise<Resultado> {
+  const { error } = await db
+    .from("legalizacao_ciclos")
+    .update(para ? { ...campos, passo: para } : campos)
+    .eq("id", c.id)
+    .eq("passo", c.passo);
+  if (error) return { ok: false, erro: error.message.includes("check") ? "Dados incompletos para este passo." : "Não foi possível salvar." };
+  await db.from("legalizacao_ciclo_eventos").insert({
+    ciclo_id: c.id,
+    acao,
+    passo_de: c.passo,
+    passo_para: para ?? c.passo,
+    detalhe: detalhe || null,
+    autor,
+  });
+  revalidar();
+  return { ok: true };
+}
+
+function exigir(c: Ciclo | null, passo: PassoVigOuFim): Resultado | null {
+  if (!c) return { ok: false, erro: "Obrigação não encontrada." };
+  if (c.passo !== passo) return { ok: false, erro: "Esta obrigação já mudou de passo. Atualize a página." };
+  return null;
+}
+
+const br = (d: string) => d.split("-").reverse().join("/");
+
+// ---------------------------------------------------------------------------
+// Campanha
+
+export async function gerarVigilanciaAction(ano: number): Promise<Resultado> {
+  await requirePermissao("legalizacao.editar");
+  const user = await requireUser();
+  if (!Number.isInteger(ano) || ano < 2025 || ano > 2100) return { ok: false, erro: "Ano inválido." };
+  try {
+    const n = await gerarVigilancia(ano, user.id);
+    revalidar();
+    return { ok: true, mensagem: `${n} obrigação(ões) criada(s).` };
+  } catch (e) {
+    return { ok: false, erro: e instanceof Error ? e.message : "Falha ao gerar." };
+  }
+}
+
+export async function sincronizarSeiAction(ano: number): Promise<Resultado> {
+  await requireLegalizacaoAccess();
+  const n = await sincronizarSeiVigilancia(ano);
+  revalidar();
+  return { ok: true, mensagem: n ? `${n} obrigação(ões) atualizada(s) pelo SEI.` : "Nada novo no SEI." };
+}
+
+// ---------------------------------------------------------------------------
+// 1 Análise
+
+export async function confirmarAnaliseVig(ids: string[]): Promise<Resultado> {
+  await requireLegalizacaoAccess();
+  const user = await requireUser();
+  const p = z.array(uuidLike).min(1).max(500).safeParse(ids);
+  if (!p.success) return { ok: false, erro: "Selecione ao menos uma obrigação." };
+  let n = 0;
+  for (const id of p.data) {
+    const { db, ciclo } = await carregar(id);
+    if (!ciclo || ciclo.passo !== "ANALISE") continue;
+    if ((await mover(db, ciclo, user.id, "CONFIRMADO", "DOCUMENTOS", {}, "Precisa de licença sanitária este ano")).ok) n++;
+  }
+  return { ok: true, mensagem: `${n} confirmada(s).` };
+}
+
+export async function dispensarVig(ids: string[], motivo: string): Promise<Resultado> {
+  await requireLegalizacaoAccess();
+  const user = await requireUser();
+  const p = z.array(uuidLike).min(1).max(500).safeParse(ids);
+  const m = motivo.trim();
+  if (!p.success) return { ok: false, erro: "Selecione ao menos uma obrigação." };
+  if (m.length < 3) return { ok: false, erro: "Informe o motivo da dispensa." };
+  let n = 0;
+  for (const id of p.data) {
+    const { db, ciclo } = await carregar(id);
+    if (!ciclo || ciclo.passo !== "ANALISE") continue;
+    if ((await mover(db, ciclo, user.id, "DISPENSADO", "DISPENSADO", { dispensa_motivo: m }, m)).ok) n++;
+  }
+  return { ok: true, mensagem: `${n} dispensada(s).` };
+}
+
+// ---------------------------------------------------------------------------
+// 2 Documentos
+
+export async function registrarDocumentos(id: string, pedidosEm: string, recebidosEm: string): Promise<Resultado> {
+  await requireLegalizacaoAccess();
+  const user = await requireUser();
+  if (!data.safeParse(recebidosEm).success) return { ok: false, erro: "Informe quando os documentos chegaram." };
+  if (pedidosEm && !data.safeParse(pedidosEm).success) return { ok: false, erro: "Data do pedido inválida." };
+  const { db, ciclo } = await carregar(id);
+  const b = exigir(ciclo, "DOCUMENTOS");
+  if (b) return b;
+  return mover(
+    db,
+    ciclo!,
+    user.id,
+    "DOCUMENTOS",
+    ciclo!.taxa_aplica ? "TAXA" : "PROTOCOLO",
+    { docs_pedidos_em: pedidosEm || null, docs_recebidos_em: recebidosEm },
+    `Documentos recebidos em ${br(recebidosEm)}`,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 3 Taxa
+
+export async function registrarTaxa(
+  id: string,
+  valor: number | null,
+  pagoEm: string,
+  guia: { url: string; pathname: string; nome: string } | null,
+): Promise<Resultado> {
+  await requireLegalizacaoAccess();
+  const user = await requireUser();
+  if (!data.safeParse(pagoEm).success) return { ok: false, erro: "Informe a data do pagamento da taxa." };
+  const g = guia ? arquivo.safeParse(guia) : null;
+  if (g && !g.success) return { ok: false, erro: "Guia inválida." };
+  const { db, ciclo } = await carregar(id);
+  const b = exigir(ciclo, "TAXA");
+  if (b) return b;
+  return mover(
+    db,
+    ciclo!,
+    user.id,
+    "TAXA",
+    "PROTOCOLO",
+    {
+      boleto_valor: valor && valor > 0 ? Math.round(valor * 100) / 100 : null,
+      pago_em: pagoEm,
+      ...(g?.success ? { boleto_blob_url: g.data.url, boleto_blob_pathname: g.data.pathname, boleto_nome_arquivo: g.data.nome } : {}),
+    },
+    `Taxa paga em ${br(pagoEm)}${valor ? ` (R$ ${valor.toFixed(2).replace(".", ",")})` : ""}`,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 4 Protocolo
+
+export async function registrarProtocolo(id: string, numero: string, em: string): Promise<Resultado> {
+  await requireLegalizacaoAccess();
+  const user = await requireUser();
+  if (numero.trim().length < 3) return { ok: false, erro: "Informe o número do processo." };
+  if (!data.safeParse(em).success) return { ok: false, erro: "Informe a data do protocolo." };
+  const { db, ciclo } = await carregar(id);
+  const b = exigir(ciclo, "PROTOCOLO");
+  if (b) return b;
+  return mover(db, ciclo!, user.id, "PROTOCOLO", "LICENCA", { processo_numero: numero.trim(), protocolado_em: em }, `Protocolado: ${numero.trim()}`);
+}
+
+// ---------------------------------------------------------------------------
+// 5 Exigência (só se o órgão pedir; entra a partir do passo Licença)
+
+export async function registrarExigencia(id: string, descricao: string): Promise<Resultado> {
+  await requireLegalizacaoAccess();
+  const user = await requireUser();
+  if (descricao.trim().length < 3) return { ok: false, erro: "Descreva o que o órgão pediu." };
+  const { db, ciclo } = await carregar(id);
+  const b = exigir(ciclo, "LICENCA");
+  if (b) return b;
+  return mover(db, ciclo!, user.id, "EXIGENCIA", "EXIGENCIA", { exigencia_aplica: true, exigencia_descricao: descricao.trim() }, `Exigência: ${descricao.trim()}`);
+}
+
+export async function responderExigencia(id: string, em: string, observacao: string): Promise<Resultado> {
+  await requireLegalizacaoAccess();
+  const user = await requireUser();
+  if (!data.safeParse(em).success) return { ok: false, erro: "Informe quando a exigência foi respondida." };
+  const { db, ciclo } = await carregar(id);
+  const b = exigir(ciclo, "EXIGENCIA");
+  if (b) return b;
+  return mover(db, ciclo!, user.id, "EXIGENCIA_RESPONDIDA", "LICENCA", { exigencia_respondida_em: em }, [`Exigência respondida em ${br(em)}`, observacao.trim()].filter(Boolean).join(" — "));
+}
+
+// ---------------------------------------------------------------------------
+// 6 Licença (conclui) — vira também a licença vigente do cliente
+
+export async function registrarLicenca(
+  id: string,
+  numero: string,
+  emissao: string,
+  validade: string,
+  arq: { url: string; pathname: string; nome: string },
+): Promise<Resultado> {
+  await requireLegalizacaoAccess();
+  const user = await requireUser();
+  const a = arquivo.safeParse(arq);
+  if (!a.success) return { ok: false, erro: "Anexe a licença: sem ela a obrigação não fica concluída." };
+  if (!data.safeParse(emissao).success) return { ok: false, erro: "Informe a data de emissão da licença." };
+  if (validade && !data.safeParse(validade).success) return { ok: false, erro: "Validade inválida." };
+  if (validade && validade < emissao) return { ok: false, erro: "A validade não pode ser antes da emissão." };
+  const { db, ciclo } = await carregar(id);
+  const b = exigir(ciclo, "LICENCA");
+  if (b) return b;
+
+  const r = await mover(
+    db,
+    ciclo!,
+    user.id,
+    "CONCLUIDO",
+    "CONCLUIDO",
+    {
+      licenca_numero: numero.trim() || null,
+      licenca_emissao: emissao,
+      licenca_validade: validade || null,
+      licenca_blob_url: a.data.url,
+      licenca_blob_pathname: a.data.pathname,
+      licenca_nome_arquivo: a.data.nome,
+      concluido_em: new Date().toISOString(),
+      pendencia_motivo: null,
+      pendencia_desde: null,
+    },
+    `Licença anexada${numero.trim() ? ` nº ${numero.trim()}` : ""}, emitida em ${br(emissao)}${validade ? `, válida até ${br(validade)}` : ""}`,
+  );
+  if (!r.ok) return r;
+
+  // Licença vigente do cliente (a anterior vai para o histórico).
+  const { data: tipo } = await db.from("legalizacao_tipos_documento").select("id").eq("nome", TIPO_DOC_VIGILANCIA).maybeSingle();
+  if (tipo) {
+    const { data: atual } = await db
+      .from("legalizacao_documentos")
+      .select("numero, orgao, data_emissao, data_vencimento, blob_url, blob_pathname, nome_arquivo, uploaded_by, created_at, updated_at")
+      .eq("company_id", ciclo!.company_id)
+      .eq("tipo_id", tipo.id)
+      .maybeSingle();
+    if (atual?.blob_pathname && atual.blob_pathname !== a.data.pathname) {
+      await db.from("legalizacao_documentos_historico").insert({
+        company_id: ciclo!.company_id,
+        tipo_id: tipo.id,
+        numero: atual.numero,
+        orgao: atual.orgao,
+        data_emissao: atual.data_emissao,
+        data_vencimento: atual.data_vencimento,
+        blob_url: atual.blob_url,
+        blob_pathname: atual.blob_pathname,
+        nome_arquivo: atual.nome_arquivo,
+        uploaded_by: atual.uploaded_by,
+        enviado_em: atual.updated_at ?? atual.created_at,
+        substituido_por: user.id,
+      });
+    }
+    await db.from("legalizacao_documentos").upsert(
+      {
+        company_id: ciclo!.company_id,
+        tipo_id: tipo.id,
+        numero: numero.trim() || null,
+        orgao: "Vigilância Sanitária",
+        data_emissao: emissao,
+        data_vencimento: validade || null,
+        blob_url: a.data.url,
+        blob_pathname: a.data.pathname,
+        nome_arquivo: a.data.nome,
+        uploaded_by: user.id,
+        origem: "MANUAL",
+      },
+      { onConflict: "company_id,tipo_id" },
+    );
+  }
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Pendência e correção
+
+export async function marcarPendenciaVig(id: string, motivo: string): Promise<Resultado> {
+  await requireLegalizacaoAccess();
+  const user = await requireUser();
+  const m = motivo.trim();
+  if (m.length < 3) return { ok: false, erro: "Informe o motivo da pendência." };
+  const { db, ciclo } = await carregar(id);
+  if (!ciclo) return { ok: false, erro: "Obrigação não encontrada." };
+  if (ciclo.passo === "CONCLUIDO" || ciclo.passo === "DISPENSADO") return { ok: false, erro: "Obrigação já encerrada." };
+  return mover(db, ciclo, user.id, "PENDENCIA", null, { pendencia_motivo: m, pendencia_desde: new Date().toISOString() }, m);
+}
+
+export async function resolverPendenciaVig(id: string, obs: string): Promise<Resultado> {
+  await requireLegalizacaoAccess();
+  const user = await requireUser();
+  const { db, ciclo } = await carregar(id);
+  if (!ciclo?.pendencia_motivo) return { ok: false, erro: "Não há pendência aberta." };
+  return mover(db, ciclo, user.id, "PENDENCIA_RESOLVIDA", null, { pendencia_motivo: null, pendencia_desde: null }, [`Resolvida: ${ciclo.pendencia_motivo}`, obs.trim()].filter(Boolean).join(" — "));
+}
+
+export async function voltarPassoVig(id: string, motivo: string): Promise<Resultado> {
+  await requireLegalizacaoAccess();
+  const user = await requireUser();
+  const m = motivo.trim();
+  if (m.length < 3) return { ok: false, erro: "Diga por que está voltando o passo." };
+  const { db, ciclo } = await carregar(id);
+  if (!ciclo) return { ok: false, erro: "Obrigação não encontrada." };
+  const anterior: Partial<Record<PassoVigOuFim, PassoVigOuFim>> = {
+    DOCUMENTOS: "ANALISE",
+    TAXA: "DOCUMENTOS",
+    PROTOCOLO: ciclo.taxa_aplica ? "TAXA" : "DOCUMENTOS",
+    LICENCA: "PROTOCOLO",
+    EXIGENCIA: "LICENCA",
+    CONCLUIDO: "LICENCA",
+    DISPENSADO: "ANALISE",
+  };
+  const para = anterior[ciclo.passo];
+  if (!para) return { ok: false, erro: "Este passo não tem anterior." };
+  const limpar: Record<string, unknown> = {};
+  if (ciclo.passo === "CONCLUIDO")
+    Object.assign(limpar, { concluido_em: null, licenca_blob_url: null, licenca_blob_pathname: null, licenca_nome_arquivo: null });
+  if (ciclo.passo === "DISPENSADO") limpar.dispensa_motivo = null;
+  if (ciclo.passo === "EXIGENCIA") Object.assign(limpar, { exigencia_aplica: false, exigencia_descricao: null });
+  return mover(db, ciclo, user.id, "VOLTOU", para, limpar, m);
+}
+
+// ---------------------------------------------------------------------------
+// Calendário do município
+
+const regraSchema = z
+  .object({
+    ibge: z.string().regex(/^\d{7}$/),
+    nome: z.string().trim().max(120),
+    uf: z.string().trim().max(2).optional(),
+    modo: z.enum(["AFAZER", "DATA_FIXA", "MESES_APOS_EMISSAO", "INDETERMINADO"]),
+    dia: z.coerce.number().int().min(1).max(31).optional(),
+    mes: z.coerce.number().int().min(1).max(12).optional(),
+    meses: z.coerce.number().int().min(1).max(120).optional(),
+    antecedencia: z.coerce.number().int().min(0).max(365).default(60),
+    temTaxa: z.boolean(),
+    observacao: z.string().trim().max(500).optional(),
+  })
+  .refine((v) => v.modo !== "DATA_FIXA" || (v.dia && v.mes), { message: "Informe dia e mês do vencimento." })
+  .refine((v) => v.modo !== "MESES_APOS_EMISSAO" || v.meses, { message: "Informe quantos meses após a emissão." });
+
+export async function salvarRegraVig(_prev: Resultado | undefined, form: FormData): Promise<Resultado> {
+  await requirePermissao("legalizacao.editar");
+  const val = (k: string) => {
+    const v = form.get(k);
+    return typeof v === "string" && v.trim() ? v : undefined;
+  };
+  const p = regraSchema.safeParse({
+    ibge: val("ibge"),
+    nome: val("nome") ?? "",
+    uf: val("uf"),
+    modo: val("modo"),
+    dia: val("dia"),
+    mes: val("mes"),
+    meses: val("meses"),
+    antecedencia: val("antecedencia"),
+    temTaxa: form.get("temTaxa") === "on",
+    observacao: val("observacao"),
+  });
+  if (!p.success) return { ok: false, erro: p.error.issues[0]?.message ?? "Dados inválidos." };
+  const db = await createClient();
+  const { data: tipo } = await db.from("legalizacao_tipos_documento").select("id").eq("nome", TIPO_DOC_VIGILANCIA).maybeSingle();
+  if (!tipo) return { ok: false, erro: "Tipo Vigilância Sanitária não encontrado." };
+
+  if (p.data.modo === "AFAZER") {
+    await db.from("legalizacao_regras_vencimento").delete().eq("tipo_id", tipo.id).eq("municipality_ibge_code", p.data.ibge);
+  } else {
+    const dados = {
+      tipo_id: tipo.id,
+      municipality_ibge_code: p.data.ibge,
+      municipality_name: p.data.nome,
+      state: p.data.uf ?? null,
+      modo: p.data.modo,
+      dia: p.data.modo === "DATA_FIXA" ? p.data.dia : null,
+      mes: p.data.modo === "DATA_FIXA" ? p.data.mes : null,
+      meses: p.data.modo === "MESES_APOS_EMISSAO" ? p.data.meses : null,
+      antecedencia_dias: p.data.antecedencia,
+      tem_taxa: p.data.temTaxa,
+      observacao: p.data.observacao ?? null,
+    };
+    const { data: existe } = await db
+      .from("legalizacao_regras_vencimento")
+      .select("id")
+      .eq("tipo_id", tipo.id)
+      .eq("municipality_ibge_code", p.data.ibge)
+      .maybeSingle();
+    const { error } = existe
+      ? await db.from("legalizacao_regras_vencimento").update(dados).eq("id", existe.id)
+      : await db.from("legalizacao_regras_vencimento").insert(dados);
+    if (error) return { ok: false, erro: "Não foi possível salvar o calendário." };
+  }
+  // As obrigações abertas do município ganham o vencimento novo.
+  const ano = anoCampanhaPadrao();
+  let n = 0;
+  for (const a of [ano - 1, ano, ano + 1]) n += await recalcularVencimentos(a);
+  revalidatePath("/legalizacao/vigilancia/calendarios");
+  revalidar();
+  return { ok: true, mensagem: `Calendário salvo.${n ? ` ${n} obrigação(ões) com vencimento atualizado.` : ""}` };
+}

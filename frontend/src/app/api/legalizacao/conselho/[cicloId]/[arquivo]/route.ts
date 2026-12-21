@@ -3,12 +3,13 @@ import { get } from "@vercel/blob";
 import { createClient } from "@/lib/supabase/server";
 import { requireLegalizacaoAccess } from "@/lib/auth";
 
-// Baixa o boleto, o comprovante ou o certificado de uma obrigação do
-// Conselho de Classe (arquivos privados no Vercel Blob).
+// Baixa o boleto/guia, o comprovante, o certificado ou a licença de uma
+// obrigação (Conselho de Classe ou Vigilância; arquivos privados no Vercel Blob).
 const CAMPOS = {
   boleto: ["boleto_blob_pathname", "boleto_nome_arquivo"],
   comprovante: ["comprovante_blob_pathname", "comprovante_nome_arquivo"],
   certificado: ["certificado_blob_pathname", "certificado_nome_arquivo"],
+  licenca: ["licenca_blob_pathname", "licenca_nome_arquivo"],
 } as const;
 
 export async function GET(_request: Request, props: { params: Promise<{ cicloId: string; arquivo: string }> }) {

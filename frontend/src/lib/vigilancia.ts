@@ -1,0 +1,548 @@
+import "server-only";
+import { createClient } from "@/lib/supabase/server";
+import { hojeSaoPaulo } from "@/app/legalizacao/processos/status";
+import { diasAte } from "@/lib/conselho-classe-regras";
+import {
+  PASSOS_VIG,
+  calcularVencimento,
+  sugerirVigilancia,
+  type LicencaAnterior,
+  type PassoVig,
+  type PassoVigOuFim,
+  type RegraMunicipio,
+} from "@/lib/vigilancia-regras";
+
+// Vigilância Sanitária (docs/vigilancia-sanitaria.md): geração da campanha
+// anual (todos os clientes ativos, PJ e PF), vencimento por município,
+// sincronia com o SEI (Petrópolis) e o painel da aba.
+
+type Db = Awaited<ReturnType<typeof createClient>>;
+export const TIPO_DOC_VIGILANCIA = "Vigilância Sanitária";
+
+type Empresa = {
+  id: string;
+  codigo_cliente: string | null;
+  legal_name: string;
+  person_type: "PJ" | "PF";
+  cnpj: string | null;
+  cpf: string | null;
+  cnpj_tecnico: string | null;
+  municipality_ibge_code: string | null;
+  municipality_name: string | null;
+  state: string | null;
+  ativa: boolean;
+};
+
+type Estab = { alvara_numero: string | null; alvara_emissao: string | null; cnes: string; desativado: boolean };
+type SeiProc = { id: string; company_id: string; numero: string; situacao: string; data_geracao: string | null; ultimo_andamento_em: string | null };
+
+async function tipoVigilanciaId(db: Db): Promise<string | null> {
+  const { data } = await db.from("legalizacao_tipos_documento").select("id").eq("nome", TIPO_DOC_VIGILANCIA).maybeSingle();
+  return (data?.id as string) ?? null;
+}
+
+/** Tudo o que a geração, o vencimento e o painel precisam, numa leva só. */
+async function contexto(db: Db) {
+  const tipoId = await tipoVigilanciaId(db);
+  const [{ data: empresas }, { data: regras }, { data: licencas }, { data: cnes }, { data: sei }, { data: receita }] = await Promise.all([
+    db
+      .from("companies")
+      .select("id, codigo_cliente, legal_name, person_type, cnpj, cpf, cnpj_tecnico, municipality_ibge_code, municipality_name, state, ativa")
+      .limit(5000),
+    tipoId ? db.from("legalizacao_regras_vencimento").select("*").eq("tipo_id", tipoId) : Promise.resolve({ data: [] }),
+    tipoId
+      ? db.from("legalizacao_documentos").select("company_id, numero, data_emissao, data_vencimento, nome_arquivo").eq("tipo_id", tipoId)
+      : Promise.resolve({ data: [] }),
+    db.from("cnes_consultas").select("company_id, encontrado, estabelecimentos"),
+    db
+      .from("sei_processos")
+      .select("id, company_id, numero, situacao, data_geracao, ultimo_andamento_em")
+      .ilike("tipo", "%SANIT%")
+      .not("company_id", "is", null),
+    db.from("empresa_receita_cnpj").select("company_id, cnae_principal, cnaes_secundarios, erro"),
+  ]);
+
+  const regraPorIbge = new Map<string, RegraMunicipio>();
+  let regraPadrao: RegraMunicipio | null = null;
+  for (const r of (regras ?? []) as RegraMunicipio[]) {
+    if (r.municipality_ibge_code) regraPorIbge.set(r.municipality_ibge_code, r);
+    else regraPadrao = r;
+  }
+  const seiPor = new Map<string, SeiProc[]>();
+  for (const s of (sei ?? []) as SeiProc[]) seiPor.set(s.company_id, [...(seiPor.get(s.company_id) ?? []), s]);
+  for (const l of seiPor.values()) l.sort((a, b) => (b.data_geracao ?? "").localeCompare(a.data_geracao ?? ""));
+
+  return {
+    tipoId,
+    empresas: (empresas ?? []) as Empresa[],
+    regraDe: (ibge: string | null) => (ibge && regraPorIbge.get(ibge)) || regraPadrao,
+    regras: (regras ?? []) as RegraMunicipio[],
+    licenca: new Map((licencas ?? []).map((l) => [l.company_id as string, l])),
+    cnes: new Map(
+      (cnes ?? []).map((c) => [c.company_id as string, { encontrado: !!c.encontrado, estab: (c.estabelecimentos ?? []) as Estab[] }]),
+    ),
+    sei: seiPor,
+    receita: new Map((receita ?? []).map((r) => [r.company_id as string, r])),
+  };
+}
+type Ctx = Awaited<ReturnType<typeof contexto>>;
+
+/** Licença anterior: obrigação do ano passado → licença cadastrada → alvará do CNES. */
+function licencaAnterior(ctx: Ctx, companyId: string, anoPassado?: { licenca_emissao: string | null; licenca_validade: string | null } | null): LicencaAnterior {
+  if (anoPassado?.licenca_emissao || anoPassado?.licenca_validade)
+    return { emissao: anoPassado.licenca_emissao, validade: anoPassado.licenca_validade, origem: "licença do ano anterior" };
+  const l = ctx.licenca.get(companyId);
+  if (l && (l.data_emissao || l.data_vencimento)) return { emissao: l.data_emissao, validade: l.data_vencimento, origem: "licença cadastrada" };
+  const alvaras = (ctx.cnes.get(companyId)?.estab ?? []).filter((e) => e.alvara_emissao).sort((a, b) => b.alvara_emissao!.localeCompare(a.alvara_emissao!));
+  if (alvaras[0]) return { emissao: alvaras[0].alvara_emissao, validade: null, origem: "alvará informado no CNES" };
+  return null;
+}
+
+function cnaesDe(ctx: Ctx, companyId: string): string[] {
+  const r = ctx.receita.get(companyId);
+  if (!r) return [];
+  return [r.cnae_principal, ...((r.cnaes_secundarios as { codigo: string }[]) ?? []).map((s) => s.codigo)].filter((c): c is string => !!c);
+}
+
+function linhaGerada(ctx: Ctx, e: Empresa, ano: number, anoPassado: { licenca_emissao: string | null; licenca_validade: string | null } | null) {
+  const regra = ctx.regraDe(e.municipality_ibge_code);
+  const ant = licencaAnterior(ctx, e.id, anoPassado);
+  const { vence, origem } = calcularVencimento(regra, ano, ant);
+  const r = ctx.receita.get(e.id);
+  const sug = sugerirVigilancia({
+    pessoaFisica: e.person_type === "PF",
+    temCnes: !!ctx.cnes.get(e.id)?.encontrado,
+    temLicenca: !!ctx.licenca.get(e.id) || !!anoPassado?.licenca_emissao,
+    temSei: (ctx.sei.get(e.id) ?? []).length > 0,
+    cnaes: cnaesDe(ctx, e.id),
+    semLeituraReceita: e.person_type === "PJ" && (!r || !!r.erro),
+  });
+  const alertas = [sug.motivo];
+  if (!regra) alertas.push(`Calendário de ${e.municipality_name ?? "município"} a definir`);
+  else if (!vence && regra.modo === "MESES_APOS_EMISSAO") alertas.push("Sem licença anterior: vencimento desconhecido");
+  return {
+    company_id: e.id,
+    tipo: "VIGILANCIA",
+    periodo: ano,
+    analise_sugestao: sug.sugestao,
+    analise_alertas: alertas,
+    vence_em: vence,
+    vencimento_origem: origem,
+    municipio_ibge: e.municipality_ibge_code,
+    municipio_nome: e.municipality_name,
+    taxa_aplica: !!regra?.tem_taxa,
+  };
+}
+
+export type PreviaVigilancia = {
+  ano: number;
+  jaGeradas: number;
+  linhas: { codigo: string | null; empresa: string; pf: boolean; municipio: string; sugestao: string; motivo: string; vence: string | null }[];
+  porMunicipio: Record<string, number>;
+  municipiosSemRegra: string[];
+};
+
+export async function previaVigilancia(ano: number): Promise<PreviaVigilancia> {
+  const db = await createClient();
+  const ctx = await contexto(db);
+  const [{ data: existentes }, { data: passados }] = await Promise.all([
+    db.from("legalizacao_ciclos").select("company_id").eq("tipo", "VIGILANCIA").eq("periodo", ano),
+    db.from("legalizacao_ciclos").select("company_id, licenca_emissao, licenca_validade").eq("tipo", "VIGILANCIA").eq("periodo", ano - 1),
+  ]);
+  const ja = new Set((existentes ?? []).map((e) => e.company_id as string));
+  const passado = new Map((passados ?? []).map((p) => [p.company_id as string, p]));
+  const linhas: PreviaVigilancia["linhas"] = [];
+  const porMunicipio: Record<string, number> = {};
+  const semRegra = new Set<string>();
+  for (const e of ctx.empresas.filter((x) => x.ativa && !ja.has(x.id))) {
+    const g = linhaGerada(ctx, e, ano, passado.get(e.id) ?? null);
+    const mun = e.municipality_name ?? "Sem município";
+    porMunicipio[mun] = (porMunicipio[mun] ?? 0) + 1;
+    if (!ctx.regraDe(e.municipality_ibge_code)) semRegra.add(mun);
+    linhas.push({
+      codigo: e.codigo_cliente,
+      empresa: e.legal_name,
+      pf: e.person_type === "PF",
+      municipio: mun,
+      sugestao: g.analise_sugestao,
+      motivo: g.analise_alertas.join("; "),
+      vence: g.vence_em,
+    });
+  }
+  linhas.sort((a, b) => (a.codigo ?? "zzzz").localeCompare(b.codigo ?? "zzzz", "pt-BR", { numeric: true }));
+  return { ano, jaGeradas: ja.size, linhas, porMunicipio, municipiosSemRegra: [...semRegra].sort() };
+}
+
+/** Cria as obrigações do ano (idempotente: só acrescenta quem falta). */
+export async function gerarVigilancia(ano: number, autor: string): Promise<number> {
+  const db = await createClient();
+  const ctx = await contexto(db);
+  const [{ data: existentes }, { data: passados }] = await Promise.all([
+    db.from("legalizacao_ciclos").select("company_id").eq("tipo", "VIGILANCIA").eq("periodo", ano),
+    db.from("legalizacao_ciclos").select("company_id, licenca_emissao, licenca_validade").eq("tipo", "VIGILANCIA").eq("periodo", ano - 1),
+  ]);
+  const ja = new Set((existentes ?? []).map((e) => e.company_id as string));
+  const passado = new Map((passados ?? []).map((p) => [p.company_id as string, p]));
+  const novas = ctx.empresas.filter((x) => x.ativa && !ja.has(x.id)).map((e) => linhaGerada(ctx, e, ano, passado.get(e.id) ?? null));
+  let criadas = 0;
+  for (let i = 0; i < novas.length; i += 100) {
+    const { data, error } = await db.from("legalizacao_ciclos").insert(novas.slice(i, i + 100)).select("id");
+    if (error) throw new Error(`Falha ao gerar: ${error.message}`);
+    criadas += data?.length ?? 0;
+    if (data?.length)
+      await db
+        .from("legalizacao_ciclo_eventos")
+        .insert(data.map((d) => ({ ciclo_id: d.id, acao: "GERADO", passo_para: "ANALISE", autor, detalhe: `Campanha ${ano} (Vigilância)` })));
+  }
+  return criadas;
+}
+
+/** Refaz vencimento e "tem taxa" das obrigações abertas do ano (depois de mudar um calendário). */
+export async function recalcularVencimentos(ano: number) {
+  const db = await createClient();
+  const ctx = await contexto(db);
+  const [{ data: ciclos }, { data: passados }] = await Promise.all([
+    db
+      .from("legalizacao_ciclos")
+      .select("id, company_id, passo, vence_em, vencimento_origem, taxa_aplica, municipio_ibge")
+      .eq("tipo", "VIGILANCIA")
+      .eq("periodo", ano)
+      .not("passo", "in", "(CONCLUIDO,DISPENSADO)"),
+    db.from("legalizacao_ciclos").select("company_id, licenca_emissao, licenca_validade").eq("tipo", "VIGILANCIA").eq("periodo", ano - 1),
+  ]);
+  const passado = new Map((passados ?? []).map((p) => [p.company_id as string, p]));
+  let n = 0;
+  for (const c of ciclos ?? []) {
+    const regra = ctx.regraDe(c.municipio_ibge);
+    const { vence, origem } = calcularVencimento(regra, ano, licencaAnterior(ctx, c.company_id, passado.get(c.company_id) ?? null));
+    // Taxa só muda enquanto o passo ainda não passou por ela.
+    const taxa = ["ANALISE", "DOCUMENTOS"].includes(c.passo) ? !!regra?.tem_taxa : c.taxa_aplica;
+    if (vence !== c.vence_em || origem !== c.vencimento_origem || taxa !== c.taxa_aplica) {
+      await db.from("legalizacao_ciclos").update({ vence_em: vence, vencimento_origem: origem, taxa_aplica: taxa }).eq("id", c.id);
+      n++;
+    }
+  }
+  return n;
+}
+
+// ---------------------------------------------------------------------------
+// SEI (Petrópolis): o processo de licença sanitária move o passo sozinho.
+
+const ORDEM: Record<string, number> = Object.fromEntries([...PASSOS_VIG, "CONCLUIDO"].map((p, i) => [p, i]));
+
+export async function sincronizarSeiVigilancia(ano: number): Promise<number> {
+  const db = await createClient();
+  const [{ data: ciclos }, { data: sei }] = await Promise.all([
+    db
+      .from("legalizacao_ciclos")
+      .select("id, company_id, passo, vence_em, sei_processo_id, processo_numero, exigencia_aplica")
+      .eq("tipo", "VIGILANCIA")
+      .eq("periodo", ano)
+      .in("passo", ["DOCUMENTOS", "TAXA", "PROTOCOLO", "EXIGENCIA", "LICENCA"]),
+    db
+      .from("sei_processos")
+      .select("id, company_id, numero, situacao, data_geracao")
+      .ilike("tipo", "%SANIT%")
+      .not("company_id", "is", null)
+      .order("data_geracao", { ascending: false }),
+  ]);
+  let movidos = 0;
+  for (const c of ciclos ?? []) {
+    // Processo desta renovação: o mais recente da empresa, aberto até ~8 meses
+    // antes do vencimento (ou no ano anterior, se não há vencimento).
+    const corte = c.vence_em
+      ? new Date(Date.parse(c.vence_em) - 240 * 86_400_000).toISOString().slice(0, 10)
+      : `${ano - 1}-01-01`;
+    const p = (sei ?? []).find((s) => s.company_id === c.company_id && (s.data_geracao ?? "") >= corte);
+    if (!p) continue;
+
+    let para: PassoVigOuFim = c.passo as PassoVigOuFim;
+    const campos: Record<string, unknown> = { sei_processo_id: p.id, processo_numero: p.numero };
+    if (p.situacao === "EXIGENCIA") {
+      para = "EXIGENCIA";
+      campos.exigencia_aplica = true;
+    } else if (ORDEM[c.passo] < ORDEM.LICENCA || (c.passo === "EXIGENCIA" && p.situacao !== "EXIGENCIA")) {
+      // Protocolado (ou exigência respondida): aguardando o órgão, no passo Licença.
+      para = "LICENCA";
+    }
+    if (para === c.passo && c.sei_processo_id === p.id) continue;
+    if (!c.processo_numero) campos.protocolado_em = p.data_geracao;
+    await db.from("legalizacao_ciclos").update({ ...campos, passo: para }).eq("id", c.id).eq("passo", c.passo);
+    if (para !== c.passo) {
+      movidos++;
+      await db.from("legalizacao_ciclo_eventos").insert({
+        ciclo_id: c.id,
+        acao: "SEI",
+        passo_de: c.passo,
+        passo_para: para,
+        detalhe: `SEI ${p.numero}: ${p.situacao === "EXIGENCIA" ? "em exigência" : p.situacao === "EM_ANDAMENTO" ? "processo em andamento" : "licença emitida — anexe a licença"}`,
+      });
+    }
+  }
+  return movidos;
+}
+
+// ---------------------------------------------------------------------------
+// Painel
+
+export type FiltroVig = PassoVig | "PENDENCIA" | "CONCLUIDO" | "DISPENSADO" | "TODOS";
+export type ParametrosVig = { ano: number; p: FiltroVig; m: string; q: string; item: string | null };
+
+export function lerParametrosVig(sp: Record<string, string | string[] | undefined>, anoPadrao: number): ParametrosVig {
+  const um = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
+  const pBruto = um(sp.p).toUpperCase();
+  const p = (["TODOS", "PENDENCIA", "CONCLUIDO", "DISPENSADO", ...PASSOS_VIG] as string[]).includes(pBruto) ? (pBruto as FiltroVig) : "ANALISE";
+  return { ano: Number(um(sp.ano)) || anoPadrao, p, m: um(sp.m), q: um(sp.q).trim(), item: um(sp.item) || null };
+}
+
+export type LinhaVig = {
+  id: string;
+  companyId: string;
+  codigo: string | null;
+  empresa: string;
+  pf: boolean;
+  documento: string | null;
+  municipioIbge: string | null;
+  municipio: string;
+  temRegra: boolean;
+  passo: PassoVigOuFim;
+  taxaAplica: boolean;
+  exigenciaAplica: boolean;
+  analiseSugestao: string | null;
+  alertas: string[];
+  pendencia: string | null;
+  dispensaMotivo: string | null;
+  venceEm: string | null;
+  vencimentoOrigem: string | null;
+  dias: number | null;
+  antecedencia: number;
+  processoNumero: string | null;
+  licencaNumero: string | null;
+  licencaValidade: string | null;
+  cnesAlvara: string | null;
+  seiSituacao: string | null;
+};
+
+export async function carregarPainelVig(p: ParametrosVig) {
+  const db = await createClient();
+  const hoje = hojeSaoPaulo();
+  const tipoId = await tipoVigilanciaId(db);
+  const [{ data: ciclos }, { data: regras }, { data: anos }, { data: cnes }, { data: sei }, { data: ativas }] = await Promise.all([
+    db
+      .from("legalizacao_ciclos")
+      .select(
+        "id, company_id, passo, analise_sugestao, analise_alertas, pendencia_motivo, dispensa_motivo, vence_em, vencimento_origem, municipio_ibge, municipio_nome, taxa_aplica, exigencia_aplica, processo_numero, sei_processo_id, licenca_numero, licenca_validade, updated_at, company:companies(codigo_cliente, legal_name, person_type, cnpj, cpf, ativa)",
+      )
+      .eq("tipo", "VIGILANCIA")
+      .eq("periodo", p.ano)
+      .limit(5000),
+    tipoId ? db.from("legalizacao_regras_vencimento").select("*").eq("tipo_id", tipoId) : Promise.resolve({ data: [] }),
+    db.from("legalizacao_ciclos").select("periodo").eq("tipo", "VIGILANCIA").limit(10000),
+    db.from("cnes_consultas").select("company_id, estabelecimentos"),
+    db.from("sei_processos").select("id, situacao"),
+    db.from("companies").select("id").eq("ativa", true).limit(5000),
+  ]);
+
+  const regraPorIbge = new Map(((regras ?? []) as RegraMunicipio[]).filter((r) => r.municipality_ibge_code).map((r) => [r.municipality_ibge_code!, r]));
+  const alvaraDe = new Map(
+    (cnes ?? []).map((c) => {
+      const a = ((c.estabelecimentos ?? []) as Estab[]).filter((e) => e.alvara_numero).sort((x, y) => (y.alvara_emissao ?? "").localeCompare(x.alvara_emissao ?? ""))[0];
+      return [c.company_id as string, a ? `${a.alvara_numero}${a.alvara_emissao ? ` de ${a.alvara_emissao.split("-").reverse().join("/")}` : ""}` : null];
+    }),
+  );
+  const seiSit = new Map((sei ?? []).map((s) => [s.id as string, s.situacao as string]));
+
+  type E = { codigo_cliente: string | null; legal_name: string; person_type: string; cnpj: string | null; cpf: string | null; ativa: boolean };
+  const todas: LinhaVig[] = (ciclos ?? []).map((r) => {
+    const e = r.company as unknown as E;
+    const regra = r.municipio_ibge ? regraPorIbge.get(r.municipio_ibge) : undefined;
+    const dias = r.vence_em ? diasAte(hoje, r.vence_em) : null;
+    const alertas = r.passo === "ANALISE" ? [...((r.analise_alertas as string[]) ?? [])] : [];
+    if (!regra && r.passo !== "DISPENSADO") alertas.push("Calendário do município a definir");
+    if (regra?.modo === "MESES_APOS_EMISSAO" && !r.vence_em && r.passo !== "DISPENSADO" && r.passo !== "CONCLUIDO")
+      alertas.push("Sem licença anterior: confira se está vencida");
+    if (r.sei_processo_id && seiSit.get(r.sei_processo_id) === "LICENCA_EMITIDA" && r.passo === "LICENCA") alertas.push("SEI: licença emitida — anexe");
+    if (e && !e.ativa && r.passo !== "CONCLUIDO" && r.passo !== "DISPENSADO") alertas.push("Cliente inativado");
+    return {
+      id: r.id,
+      companyId: r.company_id,
+      codigo: e?.codigo_cliente ?? null,
+      empresa: e?.legal_name ?? "—",
+      pf: e?.person_type === "PF",
+      documento: e?.person_type === "PF" ? e.cpf : e?.cnpj,
+      municipioIbge: r.municipio_ibge,
+      municipio: r.municipio_nome ?? "Sem município",
+      temRegra: !!regra,
+      passo: r.passo as PassoVigOuFim,
+      taxaAplica: r.taxa_aplica,
+      exigenciaAplica: r.exigencia_aplica,
+      analiseSugestao: r.analise_sugestao,
+      alertas,
+      pendencia: r.pendencia_motivo,
+      dispensaMotivo: r.dispensa_motivo,
+      venceEm: r.vence_em,
+      vencimentoOrigem: r.vencimento_origem,
+      dias,
+      antecedencia: regra?.antecedencia_dias ?? 60,
+      processoNumero: r.processo_numero,
+      licencaNumero: r.licenca_numero,
+      licencaValidade: r.licenca_validade,
+      cnesAlvara: alvaraDe.get(r.company_id) ?? null,
+      seiSituacao: r.sei_processo_id ? seiSit.get(r.sei_processo_id) ?? null : null,
+    };
+  });
+
+  const noPasso = (l: LinhaVig) => {
+    if (p.p === "TODOS") return true;
+    if (p.p === "PENDENCIA") return !!l.pendencia && l.passo !== "CONCLUIDO" && l.passo !== "DISPENSADO";
+    return l.passo === p.p;
+  };
+  const chaveMun = (l: LinhaVig) => (l.temRegra ? (l.municipioIbge ?? "SEM") : "AFAZER");
+  const doMun = p.m ? todas.filter((l) => chaveMun(l) === p.m) : todas;
+
+  const funil = Object.fromEntries(
+    [...PASSOS_VIG, "CONCLUIDO", "DISPENSADO"].map((k) => [
+      k,
+      {
+        total: doMun.filter((l) => l.passo === k).length,
+        vencidos: doMun.filter((l) => l.passo === k && l.dias != null && l.dias < 0).length,
+      },
+    ]),
+  ) as Record<PassoVigOuFim, { total: number; vencidos: number }>;
+  const pendencias = doMun.filter((l) => l.pendencia && l.passo !== "CONCLUIDO" && l.passo !== "DISPENSADO").length;
+
+  // Filtros por município: os com calendário, e "A definir" por último.
+  const municipios = new Map<string, { nome: string; total: number; aqui: number }>();
+  for (const l of todas) {
+    const k = chaveMun(l);
+    const nome = k === "AFAZER" ? "Calendário a definir" : l.municipio;
+    const m = municipios.get(k) ?? { nome, total: 0, aqui: 0 };
+    m.total++;
+    if (noPasso(l)) m.aqui++;
+    municipios.set(k, m);
+  }
+
+  // Linha do tempo por município com calendário.
+  const timeline = ((regras ?? []) as RegraMunicipio[])
+    .filter((r) => r.municipality_ibge_code)
+    .map((r) => {
+      const ls = todas.filter((l) => l.municipioIbge === r.municipality_ibge_code && l.passo !== "DISPENSADO");
+      const abertas = ls.filter((l) => l.passo !== "CONCLUIDO");
+      return {
+        regra: r,
+        total: ls.length,
+        concluidas: ls.filter((l) => l.passo === "CONCLUIDO").length,
+        vencidas: abertas.filter((l) => l.dias != null && l.dias < 0).length,
+        em30: abertas.filter((l) => l.dias != null && l.dias >= 0 && l.dias <= 30).length,
+        em60: abertas.filter((l) => l.dias != null && l.dias > 30 && l.dias <= 60).length,
+        em90: abertas.filter((l) => l.dias != null && l.dias > 60 && l.dias <= 90).length,
+        semVencimento: abertas.filter((l) => l.dias == null).length,
+      };
+    })
+    .filter((t) => t.total > 0)
+    .sort((a, b) => b.total - a.total);
+
+  const termo = p.q.toLowerCase();
+  const digitos = p.q.replace(/\D/g, "");
+  const linhas = doMun
+    .filter(noPasso)
+    .filter(
+      (l) =>
+        !termo ||
+        l.empresa.toLowerCase().includes(termo) ||
+        (l.codigo ?? "").toLowerCase() === termo ||
+        (digitos.length >= 4 && (l.documento ?? "").replace(/\D/g, "").includes(digitos)),
+    )
+    .sort((a, b) => (a.codigo ?? "zzzz").localeCompare(b.codigo ?? "zzzz", "pt-BR", { numeric: true }));
+
+  const comCiclo = new Set(todas.map((l) => l.companyId));
+  const fora = (ativas ?? []).filter((a) => !comCiclo.has(a.id as string)).length;
+
+  return {
+    hoje,
+    linhas,
+    funil,
+    pendencias,
+    municipios: [...municipios.entries()]
+      .sort((a, b) => (a[0] === "AFAZER" ? 1 : 0) - (b[0] === "AFAZER" ? 1 : 0) || b[1].total - a[1].total)
+      .map(([k, v]) => ({ chave: k, ...v })),
+    timeline,
+    anosExistentes: [...new Set((anos ?? []).map((a) => a.periodo as number))].sort(),
+    cobertura: todas.length ? { ativos: (ativas ?? []).length, fora } : null,
+    totais: {
+      total: todas.length,
+      analisados: todas.filter((l) => l.passo !== "ANALISE").length,
+      obrigatorios: todas.filter((l) => l.passo !== "DISPENSADO" && l.passo !== "ANALISE").length,
+      concluidos: todas.filter((l) => l.passo === "CONCLUIDO").length,
+    },
+  };
+}
+
+export async function carregarDetalheVig(cicloId: string) {
+  const db = await createClient();
+  const { data: ciclo } = await db
+    .from("legalizacao_ciclos")
+    .select("*, company:companies(id, codigo_cliente, legal_name, person_type, cnpj, cpf, cnpj_tecnico, municipality_name)")
+    .eq("id", cicloId)
+    .eq("tipo", "VIGILANCIA")
+    .maybeSingle();
+  if (!ciclo) return null;
+  const [{ data: eventos }, { data: historico }, { data: sei }, { data: cnes }] = await Promise.all([
+    db
+      .from("legalizacao_ciclo_eventos")
+      .select("id, acao, passo_de, passo_para, detalhe, created_at, autor:profiles(full_name)")
+      .eq("ciclo_id", cicloId)
+      .order("created_at", { ascending: false })
+      .limit(50),
+    db
+      .from("legalizacao_ciclos")
+      .select("id, periodo, passo, licenca_numero, licenca_emissao, licenca_validade, dispensa_motivo")
+      .eq("company_id", ciclo.company_id)
+      .eq("tipo", "VIGILANCIA")
+      .neq("id", cicloId)
+      .order("periodo", { ascending: false }),
+    ciclo.sei_processo_id
+      ? db.from("sei_processos").select("numero, situacao, ultimo_andamento_em, ultimo_andamento_texto").eq("id", ciclo.sei_processo_id).maybeSingle()
+      : Promise.resolve({ data: null }),
+    db.from("cnes_consultas").select("estabelecimentos").eq("company_id", ciclo.company_id).maybeSingle(),
+  ]);
+  return {
+    ciclo,
+    eventos: (eventos ?? []).map((e) => ({
+      id: e.id as string,
+      detalhe: (e.detalhe as string | null) ?? (e.acao as string),
+      created_at: e.created_at as string,
+      autor: (e.autor as unknown as { full_name: string | null } | null)?.full_name ?? (e.acao === "SEI" ? "SEI" : null),
+    })),
+    historico: historico ?? [],
+    sei: sei as { numero: string; situacao: string; ultimo_andamento_em: string | null; ultimo_andamento_texto: string | null } | null,
+    alvaras: (((cnes?.estabelecimentos ?? []) as Estab[]).filter((e) => e.alvara_numero) ?? []).map((e) => ({
+      cnes: e.cnes,
+      numero: e.alvara_numero,
+      emissao: e.alvara_emissao,
+    })),
+  };
+}
+
+export async function listarRegrasVig() {
+  const db = await createClient();
+  const tipoId = await tipoVigilanciaId(db);
+  const [{ data: regras }, { data: emp }] = await Promise.all([
+    tipoId ? db.from("legalizacao_regras_vencimento").select("*").eq("tipo_id", tipoId) : Promise.resolve({ data: [] }),
+    db.from("companies").select("municipality_ibge_code, municipality_name, state").eq("ativa", true).limit(5000),
+  ]);
+  // Municípios da carteira (por IBGE), com quantos clientes e a regra de cada.
+  const mun = new Map<string, { ibge: string; nome: string; uf: string | null; clientes: number }>();
+  for (const e of emp ?? []) {
+    if (!e.municipality_ibge_code) continue;
+    const m = mun.get(e.municipality_ibge_code) ?? { ibge: e.municipality_ibge_code, nome: e.municipality_name ?? e.municipality_ibge_code, uf: e.state, clientes: 0 };
+    m.clientes++;
+    mun.set(e.municipality_ibge_code, m);
+  }
+  const regraPor = new Map(((regras ?? []) as RegraMunicipio[]).filter((r) => r.municipality_ibge_code).map((r) => [r.municipality_ibge_code!, r]));
+  return {
+    tipoId,
+    municipios: [...mun.values()].sort((a, b) => b.clientes - a.clientes).map((m) => ({ ...m, regra: regraPor.get(m.ibge) ?? null })),
+  };
+}
+

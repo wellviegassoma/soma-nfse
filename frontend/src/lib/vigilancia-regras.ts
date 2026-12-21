@@ -1,0 +1,110 @@
+// Regras da Vigilância Sanitária (docs/vigilancia-sanitaria.md) — puras,
+// usadas no servidor e na tela.
+
+import { CNAE_AMBIGUO, CNAE_CONSELHO } from "@/lib/conselho-classe-regras";
+
+export const PASSOS_VIG = ["ANALISE", "DOCUMENTOS", "TAXA", "PROTOCOLO", "EXIGENCIA", "LICENCA"] as const;
+export type PassoVig = (typeof PASSOS_VIG)[number];
+export type PassoVigOuFim = PassoVig | "CONCLUIDO" | "DISPENSADO";
+
+export const PASSO_VIG_LABEL: Record<PassoVigOuFim, string> = {
+  ANALISE: "Análise",
+  DOCUMENTOS: "Documentos",
+  TAXA: "Taxa",
+  PROTOCOLO: "Protocolo",
+  EXIGENCIA: "Exigência",
+  LICENCA: "Licença",
+  CONCLUIDO: "Concluído",
+  DISPENSADO: "Dispensado",
+};
+
+export const PASSO_VIG_INSTRUCAO: Record<PassoVig, string> = {
+  ANALISE: "Confira se o cliente precisa de licença sanitária este ano (atividade, local, mudanças). Confirme ou dispense.",
+  DOCUMENTOS: "Peça ao cliente os documentos da renovação (eContador/e-mail) e registre quando chegarem.",
+  TAXA: "Emita a guia da taxa da Vigilância, envie ao cliente e registre o pagamento.",
+  PROTOCOLO: "Abra o processo no órgão e registre o número. Em Petrópolis, o SEI faz isso sozinho.",
+  EXIGENCIA: "O órgão pediu algo (exigência ou vistoria). Resolva com o cliente e registre a resposta.",
+  LICENCA: "Aguardando o órgão. Quando a licença sair, anexe aqui (com emissão e validade) para concluir.",
+};
+
+export type ModoRegra = "DATA_FIXA" | "MESES_APOS_EMISSAO" | "INDETERMINADO";
+
+export type RegraMunicipio = {
+  id: string;
+  municipality_ibge_code: string | null;
+  municipality_name: string | null;
+  state: string | null;
+  modo: ModoRegra;
+  dia: number | null;
+  mes: number | null;
+  meses: number | null;
+  antecedencia_dias: number;
+  tem_taxa: boolean;
+  observacao: string | null;
+};
+
+export function descreverRegra(r: RegraMunicipio | null | undefined): string {
+  if (!r) return "Calendário a definir";
+  if (r.modo === "DATA_FIXA") return `Vence todo ${String(r.dia).padStart(2, "0")}/${String(r.mes).padStart(2, "0")}`;
+  if (r.modo === "MESES_APOS_EMISSAO") return `${r.meses} meses após a licença`;
+  return "Licença sem renovação";
+}
+
+const somaMeses = (iso: string, meses: number) => {
+  const [a, m, d] = iso.slice(0, 10).split("-").map(Number);
+  const dt = new Date(Date.UTC(a, m - 1 + meses, d));
+  return dt.toISOString().slice(0, 10);
+};
+
+export type LicencaAnterior = { emissao: string | null; validade: string | null; origem: string } | null;
+
+/**
+ * Vencimento da obrigação do ano:
+ * - data fixa: o dia/mês do município no ano da campanha;
+ * - meses após a emissão: validade da licença anterior, ou emissão + meses;
+ *   sem licença anterior → null ("sem licença anterior", vai para o topo);
+ * - sem renovação ou município sem regra → null.
+ */
+export function calcularVencimento(
+  regra: RegraMunicipio | null | undefined,
+  ano: number,
+  anterior: LicencaAnterior,
+): { vence: string | null; origem: string } {
+  if (!regra) return { vence: null, origem: "Calendário do município a definir" };
+  if (regra.modo === "DATA_FIXA" && regra.dia && regra.mes) {
+    return {
+      vence: `${ano}-${String(regra.mes).padStart(2, "0")}-${String(regra.dia).padStart(2, "0")}`,
+      origem: "Data fixa do município",
+    };
+  }
+  if (regra.modo === "MESES_APOS_EMISSAO" && regra.meses) {
+    if (anterior?.validade) return { vence: anterior.validade, origem: `Validade da ${anterior.origem}` };
+    if (anterior?.emissao) return { vence: somaMeses(anterior.emissao, regra.meses), origem: `${anterior.origem} + ${regra.meses} meses` };
+    return { vence: null, origem: "Sem licença anterior" };
+  }
+  return { vence: null, origem: "Licença sem renovação" };
+}
+
+/** CNAE de saúde (qualquer conselho de saúde ou CNAE ambíguo de saúde, grupos 86/87/75). */
+export function temCnaeSaude(cnaes: string[]): boolean {
+  return cnaes.some((c) => {
+    const d = c.replace(/\D/g, "").padStart(7, "0");
+    return !!CNAE_CONSELHO[d] || !!CNAE_AMBIGUO[d] || d.startsWith("86") || d.startsWith("87") || d.startsWith("75");
+  });
+}
+
+export function sugerirVigilancia(e: {
+  pessoaFisica: boolean;
+  temCnes: boolean;
+  temLicenca: boolean;
+  temSei: boolean;
+  cnaes: string[];
+  semLeituraReceita: boolean;
+}): { sugestao: "CONFIRMAR" | "VERIFICAR" | "DISPENSAR"; motivo: string } {
+  const sinais = [e.temCnes && "tem CNES", e.temLicenca && "tem licença anterior", e.temSei && "tem processo no SEI"].filter(Boolean);
+  if (sinais.length) return { sugestao: "CONFIRMAR", motivo: sinais.join(", ") };
+  if (e.pessoaFisica) return { sugestao: "VERIFICAR", motivo: "Pessoa física sem CNES, licença ou processo — conferir" };
+  if (e.semLeituraReceita) return { sugestao: "VERIFICAR", motivo: "Sem leitura dos CNAEs na Receita" };
+  if (temCnaeSaude(e.cnaes)) return { sugestao: "VERIFICAR", motivo: "CNAE de saúde sem CNES, licença ou processo" };
+  return { sugestao: "DISPENSAR", motivo: "Nenhum CNAE de saúde" };
+}

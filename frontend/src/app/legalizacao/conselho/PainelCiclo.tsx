@@ -259,7 +259,7 @@ type PropsPasso = {
   executar: (fn: () => Promise<ResultadoAcao>, irProximo?: boolean) => void;
 };
 
-function Botoes({ pendente, onSalvar, rotulo = "Salvar e ir para o próximo" }: { pendente: boolean; onSalvar: () => void; rotulo?: string }) {
+export function Botoes({ pendente, onSalvar, rotulo = "Salvar e ir para o próximo" }: { pendente: boolean; onSalvar: () => void; rotulo?: string }) {
   return (
     <button
       type="button"
@@ -272,7 +272,7 @@ function Botoes({ pendente, onSalvar, rotulo = "Salvar e ir para o próximo" }: 
   );
 }
 
-function Campo({ rotulo, children }: { rotulo: string; children: ReactNode }) {
+export function Campo({ rotulo, children }: { rotulo: string; children: ReactNode }) {
   return (
     <label className="flex flex-col gap-1 text-xs text-foreground/70">
       <span className="font-medium">{rotulo}</span>
@@ -281,9 +281,9 @@ function Campo({ rotulo, children }: { rotulo: string; children: ReactNode }) {
   );
 }
 
-const inputCls = "h-9 rounded-md border border-border bg-surface px-2 text-sm text-foreground";
+export const inputCls = "h-9 rounded-md border border-border bg-surface px-2 text-sm text-foreground";
 
-function useUpload(companyId: string, cicloId: string, tipo: string) {
+export function useUpload(companyId: string, cicloId: string, tipo: string, pasta = "conselho") {
   const [arq, setArq] = useState<Arquivo | null>(null);
   const [subindo, setSubindo] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -300,7 +300,7 @@ function useUpload(companyId: string, cicloId: string, tipo: string) {
           if (!f) return;
           setSubindo(true);
           try {
-            const b = await upload(`legalizacao/conselho/${companyId}/${cicloId}-${tipo}-${f.name}`, f, {
+            const b = await upload(`legalizacao/${pasta}/${companyId}/${cicloId}-${tipo}-${f.name}`, f, {
               access: "private",
               handleUploadUrl: "/api/legalizacao/upload",
             });
@@ -678,7 +678,7 @@ function Encerrado({ detalhe }: { detalhe: Detalhe }) {
   );
 }
 
-function BlocoPendencia({ motivo, pendente, onResolver }: { motivo: string; pendente: boolean; onResolver: (obs: string) => void }) {
+export function BlocoPendencia({ motivo, pendente, onResolver }: { motivo: string; pendente: boolean; onResolver: (obs: string) => void }) {
   const [obs, setObs] = useState("");
   return (
     <div className="flex flex-col gap-2 rounded-md bg-danger-soft px-3 py-2 text-xs text-danger">
@@ -693,9 +693,17 @@ function BlocoPendencia({ motivo, pendente, onResolver }: { motivo: string; pend
   );
 }
 
-function MarcarPendencia({ pendente, onMarcar }: { pendente: boolean; onMarcar: (m: string) => void }) {
+export function MarcarPendencia({
+  pendente,
+  onMarcar,
+  motivos = MOTIVOS_PENDENCIA,
+}: {
+  pendente: boolean;
+  onMarcar: (m: string) => void;
+  motivos?: string[];
+}) {
   const [aberto, setAberto] = useState(false);
-  const [motivo, setMotivo] = useState(MOTIVOS_PENDENCIA[0]);
+  const [motivo, setMotivo] = useState(motivos[0]);
   const [outro, setOutro] = useState("");
   if (!aberto)
     return (
@@ -706,7 +714,7 @@ function MarcarPendencia({ pendente, onMarcar }: { pendente: boolean; onMarcar: 
   return (
     <div className="flex w-full flex-col gap-2 rounded-md border border-danger/30 p-2">
       <select className={inputCls} value={motivo} onChange={(e) => setMotivo(e.target.value)}>
-        {[...MOTIVOS_PENDENCIA, "Outro"].map((m) => (
+        {[...motivos, "Outro"].map((m) => (
           <option key={m}>{m}</option>
         ))}
       </select>

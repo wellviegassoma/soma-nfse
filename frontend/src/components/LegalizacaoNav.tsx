@@ -9,6 +9,7 @@ const TABS = [
   { href: "/legalizacao/licencas", label: "Alvarás e licenças" },
   { href: "/legalizacao/cnes", label: "CNES" },
   { href: "/legalizacao/conselho", label: "Conselho de Classe" },
+  { href: "/legalizacao/vigilancia", label: "Vigilância Sanitária" },
   { href: "/legalizacao/renovacoes", label: "Renovações" },
   { href: "/legalizacao/processos", label: "Processos" },
   { href: "/legalizacao/sei", label: "SEI" },
