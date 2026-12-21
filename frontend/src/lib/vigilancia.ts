@@ -230,6 +230,24 @@ export async function recalcularVencimentos(ano: number) {
 
 const ORDEM: Record<string, number> = Object.fromEntries([...PASSOS_VIG, "CONCLUIDO"].map((p, i) => [p, i]));
 
+/**
+ * Para onde o processo do SEI leva a obrigação. Só avança (nunca volta para
+ * antes do protocolo): processo aberto ou exigência respondida = aguardando
+ * o órgão (passo Licença); EXIGENCIA = passo Exigência.
+ */
+export function passoPeloSei(passo: string, situacao: string): { para: PassoVigOuFim; exigencia: boolean } {
+  if (passo === "CONCLUIDO" || passo === "DISPENSADO") return { para: passo, exigencia: false };
+  if (situacao === "EXIGENCIA") return { para: "EXIGENCIA", exigencia: true };
+  if (ORDEM[passo] < ORDEM.LICENCA || passo === "EXIGENCIA") return { para: "LICENCA", exigencia: false };
+  return { para: passo as PassoVigOuFim, exigencia: false };
+}
+
+export function textoSei(numero: string, situacao: string): string {
+  return `SEI ${numero}: ${
+    situacao === "EXIGENCIA" ? "em exigência" : situacao === "EM_ANDAMENTO" ? "processo em andamento" : "licença emitida — anexe a licença"
+  }`;
+}
+
 export async function sincronizarSeiVigilancia(ano: number): Promise<number> {
   const db = await createClient();
   const [{ data: ciclos }, { data: sei }] = await Promise.all([
@@ -241,30 +259,29 @@ export async function sincronizarSeiVigilancia(ano: number): Promise<number> {
       .in("passo", ["DOCUMENTOS", "TAXA", "PROTOCOLO", "EXIGENCIA", "LICENCA"]),
     db
       .from("sei_processos")
-      .select("id, company_id, numero, situacao, data_geracao")
-      .ilike("tipo", "%SANIT%")
-      .not("company_id", "is", null)
+      .select("id, company_id, numero, situacao, data_geracao, tipo")
       .order("data_geracao", { ascending: false }),
   ]);
+  const porId = new Map((sei ?? []).map((s) => [s.id as string, s]));
   let movidos = 0;
   for (const c of ciclos ?? []) {
-    // Processo desta renovação: o mais recente da empresa, aberto até ~8 meses
-    // antes do vencimento (ou no ano anterior, se não há vencimento).
-    const corte = c.vence_em
-      ? new Date(Date.parse(c.vence_em) - 240 * 86_400_000).toISOString().slice(0, 10)
-      : `${ano - 1}-01-01`;
-    const p = (sei ?? []).find((s) => s.company_id === c.company_id && (s.data_geracao ?? "") >= corte);
+    // Processo vinculado à mão vale sempre. Sem vínculo: o de licença
+    // sanitária mais recente da empresa, aberto até ~8 meses antes do
+    // vencimento (ou desde o ano anterior, se não há vencimento).
+    let p = c.sei_processo_id ? porId.get(c.sei_processo_id) : undefined;
+    if (!p) {
+      const corte = c.vence_em
+        ? new Date(Date.parse(c.vence_em) - 240 * 86_400_000).toISOString().slice(0, 10)
+        : `${ano - 1}-01-01`;
+      p = (sei ?? []).find(
+        (s) => s.company_id === c.company_id && /SANIT/i.test(s.tipo ?? "") && (s.data_geracao ?? "") >= corte,
+      );
+    }
     if (!p) continue;
 
-    let para: PassoVigOuFim = c.passo as PassoVigOuFim;
+    const { para, exigencia } = passoPeloSei(c.passo, p.situacao);
     const campos: Record<string, unknown> = { sei_processo_id: p.id, processo_numero: p.numero };
-    if (p.situacao === "EXIGENCIA") {
-      para = "EXIGENCIA";
-      campos.exigencia_aplica = true;
-    } else if (ORDEM[c.passo] < ORDEM.LICENCA || (c.passo === "EXIGENCIA" && p.situacao !== "EXIGENCIA")) {
-      // Protocolado (ou exigência respondida): aguardando o órgão, no passo Licença.
-      para = "LICENCA";
-    }
+    if (exigencia) campos.exigencia_aplica = true;
     if (para === c.passo && c.sei_processo_id === p.id) continue;
     if (!c.processo_numero) campos.protocolado_em = p.data_geracao;
     await db.from("legalizacao_ciclos").update({ ...campos, passo: para }).eq("id", c.id).eq("passo", c.passo);
@@ -275,7 +292,7 @@ export async function sincronizarSeiVigilancia(ano: number): Promise<number> {
         acao: "SEI",
         passo_de: c.passo,
         passo_para: para,
-        detalhe: `SEI ${p.numero}: ${p.situacao === "EXIGENCIA" ? "em exigência" : p.situacao === "EM_ANDAMENTO" ? "processo em andamento" : "licença emitida — anexe a licença"}`,
+        detalhe: textoSei(p.numero, p.situacao),
       });
     }
   }
@@ -506,6 +523,13 @@ export async function carregarDetalheVig(cicloId: string) {
       : Promise.resolve({ data: null }),
     db.from("cnes_consultas").select("estabelecimentos").eq("company_id", ciclo.company_id).maybeSingle(),
   ]);
+  const { data: seiDaEmpresa } = await db
+    .from("sei_processos")
+    .select("id, numero, tipo, situacao, data_geracao")
+    .eq("company_id", ciclo.company_id)
+    .is("arquivado_em", null)
+    .order("data_geracao", { ascending: false })
+    .limit(20);
   return {
     ciclo,
     eventos: (eventos ?? []).map((e) => ({
@@ -516,6 +540,13 @@ export async function carregarDetalheVig(cicloId: string) {
     })),
     historico: historico ?? [],
     sei: sei as { numero: string; situacao: string; ultimo_andamento_em: string | null; ultimo_andamento_texto: string | null } | null,
+    seiOpcoes: (seiDaEmpresa ?? []).map((s) => ({
+      id: s.id as string,
+      numero: s.numero as string,
+      tipo: (s.tipo as string | null) ?? null,
+      situacao: s.situacao as string,
+      data: (s.data_geracao as string | null) ?? null,
+    })),
     alvaras: (((cnes?.estabelecimentos ?? []) as Estab[]).filter((e) => e.alvara_numero) ?? []).map((e) => ({
       cnes: e.cnes,
       numero: e.alvara_numero,

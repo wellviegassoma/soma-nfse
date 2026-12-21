@@ -6,7 +6,14 @@ import { createClient } from "@/lib/supabase/server";
 import { requireLegalizacaoAccess, requirePermissao, requireUser } from "@/lib/auth";
 import { uuidLike } from "@/lib/zod-helpers";
 import { anoCampanhaPadrao } from "@/lib/conselho-classe";
-import { TIPO_DOC_VIGILANCIA, gerarVigilancia, recalcularVencimentos, sincronizarSeiVigilancia } from "@/lib/vigilancia";
+import {
+  TIPO_DOC_VIGILANCIA,
+  gerarVigilancia,
+  passoPeloSei,
+  recalcularVencimentos,
+  sincronizarSeiVigilancia,
+  textoSei,
+} from "@/lib/vigilancia";
 import type { PassoVigOuFim } from "@/lib/vigilancia-regras";
 
 // Ações da aba Vigilância Sanitária. Cada passo só avança do passo certo e
@@ -97,6 +104,65 @@ export async function sincronizarSeiAction(ano: number): Promise<Resultado> {
   const n = await sincronizarSeiVigilancia(ano);
   revalidar();
   return { ok: true, mensagem: n ? `${n} obrigação(ões) atualizada(s) pelo SEI.` : "Nada novo no SEI." };
+}
+
+// ---------------------------------------------------------------------------
+// Processo do SEI (Petrópolis): vínculo manual. A partir daí a sincronia usa
+// sempre este processo, e o passo anda pela situação dele.
+
+export async function vincularSeiVig(cicloId: string, processoIdOuNumero: string): Promise<Resultado> {
+  await requireLegalizacaoAccess();
+  const user = await requireUser();
+  const busca = processoIdOuNumero.trim();
+  if (busca.length < 3) return { ok: false, erro: "Escolha o processo ou digite o número." };
+  const { db, ciclo } = await carregar(cicloId);
+  if (!ciclo) return { ok: false, erro: "Obrigação não encontrada." };
+  if (ciclo.passo === "CONCLUIDO" || ciclo.passo === "DISPENSADO") return { ok: false, erro: "Obrigação já encerrada." };
+
+  const porId = uuidLike.safeParse(busca).success;
+  const { data: procs } = porId
+    ? await db.from("sei_processos").select("id, numero, situacao, data_geracao, company_id, company:companies(codigo_cliente, legal_name)").eq("id", busca)
+    : await db
+        .from("sei_processos")
+        .select("id, numero, situacao, data_geracao, company_id, company:companies(codigo_cliente, legal_name)")
+        .ilike("numero", `%${busca.replace(/[%_]/g, "")}%`)
+        .limit(5);
+  if (!procs?.length) return { ok: false, erro: "Processo não encontrado no SEI. Confira o número (ou se a extensão já sincronizou)." };
+  if (procs.length > 1) return { ok: false, erro: `Mais de um processo com esse número: ${procs.map((p) => p.numero).join(", ")}. Digite o número completo.` };
+  const p = procs[0];
+  if (p.company_id && p.company_id !== ciclo.company_id) {
+    const e = p.company as unknown as { codigo_cliente: string | null; legal_name: string } | null;
+    return { ok: false, erro: `O processo ${p.numero} está ligado a outro cliente${e ? ` (${e.codigo_cliente ? `#${e.codigo_cliente} ` : ""}${e.legal_name})` : ""}. Corrija na tela do SEI.` };
+  }
+  if (!p.company_id) {
+    await db.from("sei_processos").update({ company_id: ciclo.company_id, vinculo_origem: "MANUAL", updated_at: new Date().toISOString() }).eq("id", p.id);
+  }
+
+  const { para, exigencia } = passoPeloSei(ciclo.passo, p.situacao as string);
+  const r = await mover(
+    db,
+    ciclo,
+    user.id,
+    "SEI_VINCULADO",
+    para === ciclo.passo ? null : para,
+    {
+      sei_processo_id: p.id,
+      processo_numero: p.numero,
+      protocolado_em: p.data_geracao,
+      ...(exigencia ? { exigencia_aplica: true } : {}),
+    },
+    `Vinculado ao processo do SEI. ${textoSei(p.numero as string, p.situacao as string)}`,
+  );
+  revalidatePath("/legalizacao/sei");
+  return r.ok ? { ok: true, mensagem: `Vinculado ao ${p.numero}.` } : r;
+}
+
+export async function desvincularSeiVig(cicloId: string): Promise<Resultado> {
+  await requireLegalizacaoAccess();
+  const user = await requireUser();
+  const { db, ciclo } = await carregar(cicloId);
+  if (!ciclo) return { ok: false, erro: "Obrigação não encontrada." };
+  return mover(db, ciclo, user.id, "SEI_DESVINCULADO", null, { sei_processo_id: null }, "Processo do SEI desvinculado");
 }
 
 // ---------------------------------------------------------------------------

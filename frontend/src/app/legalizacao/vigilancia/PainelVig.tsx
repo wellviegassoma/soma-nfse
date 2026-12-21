@@ -9,7 +9,9 @@ import { dataBr } from "@/lib/conselho-classe-regras";
 import { PASSOS_VIG, PASSO_VIG_INSTRUCAO, PASSO_VIG_LABEL, type PassoVig, type PassoVigOuFim } from "@/lib/vigilancia-regras";
 import {
   confirmarAnaliseVig,
+  desvincularSeiVig,
   dispensarVig,
+  vincularSeiVig,
   marcarPendenciaVig,
   registrarDocumentos,
   registrarExigencia,
@@ -38,6 +40,7 @@ type Detalhe = {
   eventos: { id: string; detalhe: string; created_at: string; autor: string | null }[];
   historico: { id: string; periodo: number; passo: string; licenca_numero: string | null; licenca_emissao: string | null; licenca_validade: string | null; dispensa_motivo: string | null }[];
   sei: { numero: string; situacao: string; ultimo_andamento_em: string | null; ultimo_andamento_texto: string | null } | null;
+  seiOpcoes: { id: string; numero: string; tipo: string | null; situacao: string; data: string | null }[];
   alvaras: { cnes: string; numero: string | null; emissao: string | null }[];
 };
 
@@ -123,14 +126,18 @@ export function PainelVig({
 
       <Regua passo={passo} pendencia={!!pendencia} grande passos={PASSOS_VIG} rotulos={PASSO_VIG_LABEL} pulados={pulados} />
 
-      {(detalhe.sei || detalhe.alvaras.length > 0) && (
+      {(s(ciclo.municipio_ibge) === "3303906" || detalhe.sei || detalhe.seiOpcoes.length > 0) &&
+        passo !== "DISPENSADO" && (
+          <ProcessoSei
+            detalhe={detalhe}
+            pendente={pendente}
+            onVincular={(v) => executar(() => vincularSeiVig(ciclo.id, v), false)}
+            onDesvincular={() => executar(() => desvincularSeiVig(ciclo.id), false)}
+          />
+        )}
+
+      {detalhe.alvaras.length > 0 && (
         <div className="flex flex-col gap-1 rounded-md border border-border px-3 py-2 text-xs text-foreground/70">
-          {detalhe.sei && (
-            <span>
-              <span className="font-semibold text-foreground/80">SEI {detalhe.sei.numero}:</span> {SEI_TEXTO[detalhe.sei.situacao] ?? detalhe.sei.situacao}
-              {detalhe.sei.ultimo_andamento_texto && <span className="text-foreground/50"> · {detalhe.sei.ultimo_andamento_texto}</span>}
-            </span>
-          )}
           {detalhe.alvaras.map((a) => (
             <span key={a.cnes}>
               <span className="font-semibold text-foreground/80">CNES {a.cnes}:</span> alvará {a.numero}
@@ -422,6 +429,83 @@ function Licenca({ ciclo, pendente, executar }: PropsPasso) {
             </button>
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+function ProcessoSei({
+  detalhe,
+  pendente,
+  onVincular,
+  onDesvincular,
+}: {
+  detalhe: Detalhe;
+  pendente: boolean;
+  onVincular: (idOuNumero: string) => void;
+  onDesvincular: () => void;
+}) {
+  const [numero, setNumero] = useState("");
+  const vinculadoId = s(detalhe.ciclo.sei_processo_id);
+  const { sei } = detalhe;
+  if (vinculadoId && sei) {
+    return (
+      <div className="flex flex-col gap-1 rounded-md border border-brand/30 bg-brand/5 px-3 py-2 text-xs text-foreground/80">
+        <div className="flex items-center justify-between gap-2">
+          <span>
+            <span className="font-semibold">Processo no SEI:</span>{" "}
+            <Link href={`/legalizacao/sei/${vinculadoId}`} className="text-brand hover:underline">
+              {sei.numero}
+            </Link>{" "}
+            · {SEI_TEXTO[sei.situacao] ?? sei.situacao}
+          </span>
+          <button type="button" disabled={pendente} onClick={onDesvincular} className="text-foreground/50 hover:text-foreground hover:underline">
+            Desvincular
+          </button>
+        </div>
+        {sei.ultimo_andamento_texto && (
+          <span className="text-foreground/55">
+            Último andamento{sei.ultimo_andamento_em ? ` (${dataBr(sei.ultimo_andamento_em)})` : ""}: {sei.ultimo_andamento_texto}
+          </span>
+        )}
+        <span className="text-[11px] text-foreground/45">O passo anda sozinho pela situação deste processo (botão &quot;Atualizar pelo SEI&quot;).</span>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-dashed border-border px-3 py-2 text-xs text-foreground/70">
+      <span className="font-semibold text-foreground/80">Vincular a um processo do SEI</span>
+      {detalhe.seiOpcoes.length > 0 ? (
+        <div className="flex flex-col gap-1">
+          {detalhe.seiOpcoes.map((o) => (
+            <div key={o.id} className="flex items-center justify-between gap-2">
+              <span>
+                <span className="font-medium">{o.numero}</span>
+                <span className="text-foreground/50">
+                  {" "}
+                  · {o.tipo ?? "—"} · {SEI_TEXTO[o.situacao] ?? o.situacao}
+                  {o.data ? ` · ${dataBr(o.data)}` : ""}
+                </span>
+              </span>
+              <button type="button" disabled={pendente} onClick={() => onVincular(o.id)} className="shrink-0 font-medium text-brand hover:underline">
+                Vincular
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <span className="text-foreground/50">Nenhum processo do SEI ligado a este cliente.</span>
+      )}
+      <div className="flex gap-2">
+        <input className={cn(inputCls, "h-8 flex-1 text-xs")} placeholder="Ou digite o número: PMP.000927/2026" value={numero} onChange={(e) => setNumero(e.target.value)} />
+        <button
+          type="button"
+          disabled={pendente || numero.trim().length < 3}
+          onClick={() => onVincular(numero)}
+          className="rounded-md border border-border bg-surface px-2 font-medium hover:bg-surface-muted disabled:opacity-40"
+        >
+          Vincular
+        </button>
       </div>
     </div>
   );
