@@ -135,7 +135,9 @@ export async function PaginaMunicipal({
                     {t.em60 > 0 && <span className="rounded-md bg-surface-muted px-2 py-1 text-foreground/70">{t.em60} em 31–60 dias</span>}
                     {t.em90 > 0 && <span className="rounded-md bg-surface-muted px-2 py-1 text-foreground/70">{t.em90} em 61–90 dias</span>}
                     {t.semVencimento > 0 && (
-                      <span className="rounded-md bg-surface-muted px-2 py-1 text-foreground/70">{t.semVencimento} sem vencimento conhecido</span>
+                      <span className="rounded-md bg-surface-muted px-2 py-1 text-foreground/70">
+                        {t.semVencimento} {tipo === "ALVARA" ? "a analisar (sem alvará ou sem data)" : "sem vencimento conhecido"}
+                      </span>
                     )}
                     {t.regra.tem_taxa && <span className="rounded-md bg-surface-muted px-2 py-1 text-foreground/70">tem taxa</span>}
                     <span className="ml-auto text-foreground/50">

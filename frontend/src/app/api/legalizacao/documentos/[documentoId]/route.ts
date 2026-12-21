@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { requireLegalizacaoAccess } from "@/lib/auth";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   props: { params: Promise<{ documentoId: string }> },
 ) {
   await requireLegalizacaoAccess();
@@ -44,7 +44,8 @@ export async function GET(
   return new NextResponse(blob.stream, {
     headers: {
       "Content-Type": blob.blob.contentType,
-      "Content-Disposition": `attachment; filename="${documento.nome_arquivo}"`,
+      // ?abrir=1: mostra no navegador (abas Vigilância/Alvará); sem ele, baixa como antes.
+      "Content-Disposition": `${new URL(request.url).searchParams.get("abrir") ? "inline" : "attachment"}; filename="${documento.nome_arquivo}"`,
     },
   });
 }

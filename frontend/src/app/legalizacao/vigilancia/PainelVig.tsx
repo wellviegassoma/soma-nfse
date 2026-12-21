@@ -45,6 +45,7 @@ type Detalhe = {
   sei: { numero: string; situacao: string; ultimo_andamento_em: string | null; ultimo_andamento_texto: string | null } | null;
   seiOpcoes: { id: string; numero: string; tipo: string | null; situacao: string; data: string | null }[];
   alvaras: { cnes: string; numero: string | null; emissao: string | null }[];
+  docVigente: { id: string; numero: string | null; data_emissao: string | null; data_vencimento: string | null; nome_arquivo: string } | null;
 };
 
 const MOTIVOS_VIG = [
@@ -182,6 +183,22 @@ export function PainelVig({
           <span className="font-semibold">Alvará em dia</span> — {s(ciclo.vencimento_origem) ?? "não vence"}. Sem trabalho este ano, a não ser que
           haja alteração contratual.
         </div>
+      )}
+      {detalhe.docVigente && passo !== "CONCLUIDO" && (
+        <a
+          href={`/api/legalizacao/documentos/${detalhe.docVigente.id}?abrir=1`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-xs hover:bg-surface-muted"
+        >
+          <span>
+            <span className="font-semibold text-foreground/80">{cfg.Doc} atual</span>
+            {detalhe.docVigente.numero && <span className="text-foreground/60"> · nº {detalhe.docVigente.numero}</span>}
+            {detalhe.docVigente.data_emissao && <span className="text-foreground/60"> · emitid{tipo === "ALVARA" ? "o" : "a"} {dataBr(detalhe.docVigente.data_emissao)}</span>}
+            {detalhe.docVigente.data_vencimento && <span className="text-foreground/60"> · vence {dataBr(detalhe.docVigente.data_vencimento)}</span>}
+          </span>
+          <span className="shrink-0 font-medium text-brand">Abrir ↗</span>
+        </a>
       )}
       {tipo === "ALVARA" && ["EM_DIA", "CONCLUIDO", "DISPENSADO"].includes(passo) && (
         <ReabrirAlteracao pendente={pendente} onReabrir={(m) => executar(() => reabrirPorAlteracao(ciclo.id, m), false)} />

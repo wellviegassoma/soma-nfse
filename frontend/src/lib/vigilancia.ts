@@ -574,13 +574,15 @@ export type LinhaVig = {
   cnesAlvara: string | null;
   seiSituacao: string | null;
   motivoAbertura: string | null;
+  /** Documento vigente do cliente (licença/alvará com arquivo), para abrir direto. */
+  docVigenteId: string | null;
 };
 
 export async function carregarPainelVig(p: ParametrosVig, tipo: TipoCiclo = "VIGILANCIA") {
   const db = await createClient();
   const hoje = hojeSaoPaulo();
   const tipoId = await tipoDocId(db, tipo);
-  const [{ data: ciclos }, { data: regras }, { data: anos }, { data: cnes }, { data: sei }, { data: ativas }] = await Promise.all([
+  const [{ data: ciclos }, { data: regras }, { data: anos }, { data: cnes }, { data: sei }, { data: ativas }, { data: docs }] = await Promise.all([
     db
       .from("legalizacao_ciclos")
       .select(
@@ -594,7 +596,11 @@ export async function carregarPainelVig(p: ParametrosVig, tipo: TipoCiclo = "VIG
     db.from("cnes_consultas").select("company_id, estabelecimentos"),
     db.from("sei_processos").select("id, situacao"),
     db.from("companies").select("id").eq("ativa", true).limit(5000),
+    tipoId
+      ? db.from("legalizacao_documentos").select("id, company_id, nome_arquivo").eq("tipo_id", tipoId).not("blob_pathname", "is", null)
+      : Promise.resolve({ data: [] }),
   ]);
+  const docVigente = new Map((docs ?? []).map((d) => [d.company_id as string, d.id as string]));
 
   const regraPorIbge = new Map(((regras ?? []) as RegraMunicipio[]).filter((r) => r.municipality_ibge_code).map((r) => [r.municipality_ibge_code!, r]));
   const alvaraDe = new Map(
@@ -643,6 +649,7 @@ export async function carregarPainelVig(p: ParametrosVig, tipo: TipoCiclo = "VIG
       cnesAlvara: alvaraDe.get(r.company_id) ?? null,
       seiSituacao: r.sei_processo_id ? seiSit.get(r.sei_processo_id) ?? null : null,
       motivoAbertura: (r.motivo_abertura as string | null) ?? null,
+      docVigenteId: docVigente.get(r.company_id) ?? null,
     };
   });
 
@@ -762,6 +769,16 @@ export async function carregarDetalheVig(cicloId: string, tipo: TipoCiclo = "VIG
       : Promise.resolve({ data: null }),
     db.from("cnes_consultas").select("estabelecimentos").eq("company_id", ciclo.company_id).maybeSingle(),
   ]);
+  const tipoIdDet = await tipoDocId(db, tipo);
+  const { data: docVig } = tipoIdDet
+    ? await db
+        .from("legalizacao_documentos")
+        .select("id, numero, data_emissao, data_vencimento, nome_arquivo")
+        .eq("company_id", ciclo.company_id)
+        .eq("tipo_id", tipoIdDet)
+        .not("blob_pathname", "is", null)
+        .maybeSingle()
+    : { data: null };
   const { data: seiDaEmpresa } = await db
     .from("sei_processos")
     .select("id, numero, tipo, situacao, data_geracao")
@@ -778,6 +795,7 @@ export async function carregarDetalheVig(cicloId: string, tipo: TipoCiclo = "VIG
       autor: (e.autor as unknown as { full_name: string | null } | null)?.full_name ?? (e.acao === "SEI" ? "SEI" : null),
     })),
     historico: historico ?? [],
+    docVigente: docVig as { id: string; numero: string | null; data_emissao: string | null; data_vencimento: string | null; nome_arquivo: string } | null,
     sei: sei as { numero: string; situacao: string; ultimo_andamento_em: string | null; ultimo_andamento_texto: string | null } | null,
     seiOpcoes: (seiDaEmpresa ?? []).map((s) => ({
       id: s.id as string,

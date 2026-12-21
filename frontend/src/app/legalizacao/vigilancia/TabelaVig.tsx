@@ -202,6 +202,16 @@ export function TabelaVig({
                       <div className="text-foreground/40">{l.vencimentoOrigem ?? "—"}</div>
                     )}
                     {l.processoNumero && <div className="text-foreground/50">proc. {l.processoNumero}</div>}
+                    {l.docVigenteId && (
+                      <a
+                        href={`/api/legalizacao/documentos/${l.docVigenteId}?abrir=1`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-medium text-brand hover:underline"
+                      >
+                        Abrir {tipo === "ALVARA" ? "alvará" : "licença"} ↗
+                      </a>
+                    )}
                   </td>
                 )}
                 <td className="px-3 py-2.5 text-right">
