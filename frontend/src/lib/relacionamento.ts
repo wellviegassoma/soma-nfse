@@ -139,6 +139,9 @@ export async function carregarEmpresa(companyId: string): Promise<EmpresaComplet
         )
         .eq("company_id", companyId)
         .in("status", ["A_FAZER", "EM_ANDAMENTO"])
+        // A rotina do mês (apurar, enviar guia…) não é assunto de reunião: só as avulsas
+        // (de reunião ou criadas à mão) e o que está esperando o cliente.
+        .or("modelo_id.is.null,aguardando_cliente.eq.true")
         .order("prazo_meta", { nullsFirst: false })
         .limit(30),
       temPermissao("relacionamento.editar"),
@@ -404,7 +407,8 @@ export async function listarCarteira(busca: string): Promise<LinhaCarteira[]> {
       .from("tarefas")
       .select("company_id")
       .in("company_id", lista.map((e) => e.id))
-      .in("status", ["A_FAZER", "EM_ANDAMENTO"]);
+      .in("status", ["A_FAZER", "EM_ANDAMENTO"])
+      .or("modelo_id.is.null,aguardando_cliente.eq.true");
     for (const row of (tt ?? []) as { company_id: string }[]) abertas.set(row.company_id, (abertas.get(row.company_id) ?? 0) + 1);
   }
 
