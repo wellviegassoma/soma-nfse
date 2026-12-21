@@ -13,6 +13,7 @@ import {
   reatribuirTarefasCore,
 } from "@/lib/tarefas-acoes";
 import { ehDono } from "./integra";
+import { desfazerLoteB } from "./lote-b";
 import type { ContextoDono } from "./acoes-dono";
 
 // Ações de tarefa do Alfred pelo WhatsApp (docs/alfred-acoes.md, Lote A, 20/12/2026).
@@ -43,9 +44,9 @@ async function acharPessoa(nome: string) {
  * Faz uma ação de nível 1 pela trava única: registra, executa e guarda o que
  * for preciso para desfazer. A mensagem da pessoa é a ordem (nível 1 é livre).
  */
-async function nivel1<T extends Record<string, unknown>>(
+export async function nivel1<T extends Record<string, unknown>>(
   ctx: ContextoDono,
-  a: { tipo: string; descricao: string; entidadeId?: string; companyId?: string | null },
+  a: { tipo: string; descricao: string; entidadeId?: string; companyId?: string | null; entidade?: string },
   fazer: () => Promise<{ error: string } | { saida: T; desfazer: Record<string, unknown> }>,
 ): Promise<T | { erro: string }> {
   const acao = await criarAcao(ctx.db, {
@@ -53,7 +54,7 @@ async function nivel1<T extends Record<string, unknown>>(
     tipo: a.tipo,
     nivel: 1,
     descricao: a.descricao,
-    entidade: "tarefa",
+    entidade: a.entidade ?? "tarefa",
     entidadeId: a.entidadeId,
     companyId: a.companyId ?? null,
     canal: "WHATSAPP",
@@ -273,7 +274,7 @@ export function ferramentasTarefas(ctx: ContextoDono) {
 
     acoes_desfazer: tool({
       description:
-        "Desfaz a ÚLTIMA ação que você fez por pedido desta pessoa (criar tarefa, concluir etapa, mudar status, reatribuir, comentar), se foi nos últimos 30 min. Use quando ela disser 'desfaz', 'volta', 'não era isso'. Diga o que foi desfeito.",
+        "Desfaz a ÚLTIMA ação que você fez por pedido desta pessoa (tarefas, achados, certificados, ISS por fora, legalização), se foi nos últimos 30 min. Use quando ela disser 'desfaz', 'volta', 'não era isso'. Diga o que foi desfeito.",
       inputSchema: z.object({}),
       execute: async () => {
         const b = barrado();
@@ -321,7 +322,9 @@ export function ferramentasTarefas(ctx: ContextoDono) {
           const { error } = await ctx.db.from("tarefas").update({ comentario: (d.comentarioAntes as string | null) ?? null }).eq("id", d.tarefaId as string);
           erro = error?.message ?? null;
         } else {
-          return { erro: "Essa ação não tem como ser desfeita por aqui." };
+          const r = await desfazerLoteB(ctx.db, ctx.profileId, alvo.tipo, d);
+          if (r === "desconhecido") return { erro: "Essa ação não tem como ser desfeita por aqui." };
+          erro = r;
         }
         if (erro) return { erro: `Não consegui desfazer: ${erro}` };
         await ctx.db

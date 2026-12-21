@@ -15,7 +15,7 @@ export function ferramentasAgentes(telefone: string) {
   return {
     agentes_situacao: tool({
       description:
-        "Situação da equipe de agentes de IA da SOMA (o mesmo painel /admin/agentes): para cada agente, estágio de carreira, semáforo geral, se rodou em dia, última rodada, cobertura, precisão, custo do mês e achados abertos. Com 'agente' preenchido, traz também a lista dos achados abertos dele. Use para 'como estão os agentes?', 'o Heimdall achou algo?', 'tem alerta?'. Gratuito.",
+        "Situação da equipe de agentes de IA da SOMA (o mesmo painel /admin/agentes): para cada agente, estágio de carreira, semáforo geral, se rodou em dia, última rodada, cobertura, precisão, custo do mês e achados abertos. Com 'agente' preenchido, traz também a lista dos achados abertos dele (com o id, para achados_avaliar/achados_resolver). Use para 'como estão os agentes?', 'o Heimdall achou algo?', 'tem alerta?'. Gratuito.",
       inputSchema: z.object({
         agente: z.string().optional().describe("Chave do agente para detalhar os achados (ex.: heimdall). Omitir para o resumo de todos."),
       }),
@@ -44,7 +44,7 @@ export function ferramentasAgentes(telefone: string) {
         if (agente) {
           const { data, error } = await db
             .from("agente_achados")
-            .select("gravidade, categoria, titulo, detalhe, ocorrencias, primeira_vez, ultima_vez")
+            .select("id, gravidade, categoria, titulo, detalhe, ocorrencias, primeira_vez, ultima_vez")
             .eq("agente", agente.toLowerCase())
             .eq("status", "ABERTO")
             .order("ultima_vez", { ascending: false })

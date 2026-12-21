@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { temPermissao } from "@/lib/auth";
+import { desmarcarIssPorForaCore, marcarIssPorForaCore } from "@/lib/acoes-lote-b";
 
 type Resultado = { ok: true } | { ok: false; erro: string };
 
@@ -22,29 +23,8 @@ export async function marcarIssEmitidaPorFora(
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  const { data: existente } = await supabase
-    .from("iss_fechamentos")
-    .select("origem")
-    .eq("company_id", companyId)
-    .eq("competencia", competencia)
-    .maybeSingle();
-  if (existente?.origem === "sistema") {
-    return { ok: false, erro: "Essa guia já está marcada como emitida pelo sistema." };
-  }
-
-  const { error } = await supabase.from("iss_fechamentos").upsert(
-    {
-      company_id: companyId,
-      competencia,
-      origem: "manual",
-      valor_guia: null,
-      observacao: observacao?.trim() || null,
-      marcado_em: new Date().toISOString(),
-      marcado_por: user?.id ?? null,
-    },
-    { onConflict: "company_id,competencia" },
-  );
-  if (error) return { ok: false, erro: error.message };
+  const r = await marcarIssPorForaCore(supabase, user?.id ?? null, { companyId, competencia, observacao });
+  if ("error" in r) return { ok: false, erro: r.error };
   revalidatePath("/admin/fechamento", "layout");
   return { ok: true };
 }
@@ -54,14 +34,8 @@ export async function desmarcarIssEmitidaPorFora(companyId: string, competencia:
   if (!(await temPermissao("fechamento.executar"))) return { ok: false, erro: "Sem permissão." };
   if (!COMPETENCIA_REGEX.test(competencia)) return { ok: false, erro: "Competência inválida." };
 
-  const supabase = await createClient();
-  const { error } = await supabase
-    .from("iss_fechamentos")
-    .delete()
-    .eq("company_id", companyId)
-    .eq("competencia", competencia)
-    .eq("origem", "manual");
-  if (error) return { ok: false, erro: error.message };
+  const r = await desmarcarIssPorForaCore(await createClient(), companyId, competencia);
+  if ("error" in r) return { ok: false, erro: r.error };
   revalidatePath("/admin/fechamento", "layout");
   return { ok: true };
 }

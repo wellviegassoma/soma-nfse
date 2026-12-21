@@ -14,6 +14,15 @@ import { criarEmpresaComOrganizacao } from "@/lib/actions/empresas";
 import { inativarEmpresa } from "@/lib/actions/empresas";
 import type { ActionState } from "@/lib/actions/auth";
 import { reabrirAlvaraPorAlteracao } from "@/lib/vigilancia";
+import {
+  comentarProcessoCore,
+  definirPrazoFaseCore,
+  definirStatusFaseCore,
+  reabrirFaseCore,
+  registrarConclusaoFase,
+  salvarParecerCore,
+  trocarResponsavelProcessoCore,
+} from "@/lib/legalizacao-acoes";
 
 const ALTERACAO_ITENS_VALIDOS = [
   "SOCIOS",
@@ -300,32 +309,8 @@ export async function definirStatusFase(
 ) {
   await requirePermissao("legalizacao.editar");
   const user = await requireUser();
-  const supabase = await createClient();
-
-  const { data: fase } = await supabase
-    .from("legalizacao_processo_fases")
-    .select("nome, status_manual, data_conclusao")
-    .eq("id", faseId)
-    .single();
-  if (!fase) throw new Error("Fase não encontrada.");
-  if (fase.data_conclusao) throw new Error("Fase já concluída — reabra antes de mudar o status.");
-
-  const { error } = await supabase
-    .from("legalizacao_processo_fases")
-    .update({ status_manual: statusManual })
-    .eq("id", faseId);
-  if (error) throw new Error("Não foi possível atualizar o status.");
-
-  await supabase.from("legalizacao_processo_historico").insert({
-    processo_id: processoId,
-    fase_id: faseId,
-    fase_nome: fase.nome,
-    campo: "STATUS_FASE",
-    de_valor: fase.status_manual,
-    para_valor: statusManual,
-    user_id: user.id,
-  });
-
+  const r = await definirStatusFaseCore(await createClient(), user.id, { faseId, processoId, status: statusManual });
+  if ("error" in r) throw new Error(r.error);
   revalidatePath(`/legalizacao/processos/${processoId}`);
   revalidatePath("/legalizacao/processos");
 }
@@ -361,50 +346,6 @@ export async function definirResponsavelFase(faseId: string, processoId: string,
   revalidatePath(`/legalizacao/processos/${processoId}`);
 }
 
-// Responsável do processo = quem está com a próxima etapa agora. Troca
-// grava no histórico e deixa uma linha na Atividade ("passou para Fulano").
-async function trocarResponsavelProcessoCore(
-  supabase: SupabaseClient,
-  processoId: string,
-  responsavelId: string | null,
-  userId: string,
-): Promise<{ error?: string }> {
-  const { data: processo } = await supabase
-    .from("legalizacao_processos")
-    .select("responsavel_id")
-    .eq("id", processoId)
-    .single();
-  if (!processo) return { error: "Processo não encontrado." };
-  if (processo.responsavel_id === responsavelId) return {};
-
-  const { error } = await supabase
-    .from("legalizacao_processos")
-    .update({ responsavel_id: responsavelId })
-    .eq("id", processoId);
-  if (error) return { error: "Não foi possível trocar o responsável." };
-
-  const { data: pessoas } = await supabase.rpc("legalizacao_responsaveis");
-  const nome = (id: string | null) =>
-    id ? ((pessoas ?? []) as { id: string; full_name: string }[]).find((p) => p.id === id)?.full_name ?? "outra pessoa" : null;
-
-  await supabase.from("legalizacao_processo_historico").insert({
-    processo_id: processoId,
-    campo: "RESPONSAVEL_PROCESSO",
-    de_valor: processo.responsavel_id,
-    para_valor: responsavelId,
-    user_id: userId,
-  });
-  await supabase.from("legalizacao_processo_atividade").insert({
-    processo_id: processoId,
-    tipo: "ALTERACAO_PROCESSO",
-    autor_id: userId,
-    corpo: responsavelId
-      ? `Passou o processo para ${nome(responsavelId)}${processo.responsavel_id ? ` (antes: ${nome(processo.responsavel_id)})` : ""}.`
-      : `Tirou o responsável do processo (antes: ${nome(processo.responsavel_id)}).`,
-  });
-  return {};
-}
-
 export async function definirResponsavelProcesso(processoId: string, responsavelId: string | null) {
   await requirePermissao("legalizacao.editar");
   const user = await requireUser();
@@ -421,26 +362,8 @@ export async function definirResponsavelProcesso(processoId: string, responsavel
 export async function salvarParecerProcesso(processoId: string, texto: string) {
   await requirePermissao("legalizacao.editar");
   const user = await requireUser();
-  const supabase = await createClient();
-  const parecer = texto.trim().slice(0, 1000);
-
-  const { error } = await supabase
-    .from("legalizacao_processos")
-    .update({
-      parecer: parecer || null,
-      parecer_em: parecer ? new Date().toISOString() : null,
-      parecer_por: parecer ? user.id : null,
-    })
-    .eq("id", processoId);
-  if (error) throw new Error("Não foi possível salvar o parecer.");
-
-  await supabase.from("legalizacao_processo_atividade").insert({
-    processo_id: processoId,
-    tipo: "ALTERACAO_PROCESSO",
-    autor_id: user.id,
-    corpo: parecer ? `Parecer: ${parecer}` : "Apagou o parecer.",
-  });
-
+  const r = await salvarParecerCore(await createClient(), user.id, { processoId, texto });
+  if ("error" in r) throw new Error(r.error);
   revalidatePath(`/legalizacao/processos/${processoId}`);
   revalidatePath("/legalizacao/processos");
 }
@@ -448,28 +371,8 @@ export async function salvarParecerProcesso(processoId: string, texto: string) {
 export async function definirPrazoFase(faseId: string, processoId: string, prazo: string | null) {
   await requirePermissao("legalizacao.editar");
   const user = await requireUser();
-  const supabase = await createClient();
-
-  const { data: fase } = await supabase
-    .from("legalizacao_processo_fases")
-    .select("nome, prazo")
-    .eq("id", faseId)
-    .single();
-  if (!fase) throw new Error("Fase não encontrada.");
-
-  const { error } = await supabase.from("legalizacao_processo_fases").update({ prazo }).eq("id", faseId);
-  if (error) throw new Error("Não foi possível atualizar o prazo.");
-
-  await supabase.from("legalizacao_processo_historico").insert({
-    processo_id: processoId,
-    fase_id: faseId,
-    fase_nome: fase.nome,
-    campo: "PRAZO_FASE",
-    de_valor: fase.prazo,
-    para_valor: prazo,
-    user_id: user.id,
-  });
-
+  const r = await definirPrazoFaseCore(await createClient(), user.id, { faseId, processoId, prazo });
+  if ("error" in r) throw new Error(r.error);
   revalidatePath(`/legalizacao/processos/${processoId}`);
 }
 
@@ -537,37 +440,12 @@ export async function concluirFase(
     }
   }
 
-  const { error } = await supabase
-    .from("legalizacao_processo_fases")
-    .update({
-      data_conclusao: dataConclusao,
-      concluido_em: new Date().toISOString(),
-      concluido_por: user.id,
-      status_manual: null,
-    })
-    .eq("id", faseId);
-  if (error) return { error: "Não foi possível concluir a fase." };
+  const concluida = await registrarConclusaoFase(supabase, user.id, { faseId, processoId, faseNome: fase.nome, dataConclusao });
+  if ("error" in concluida) return concluida;
 
   // Alteração contratual concluída (última fase): o Alvará de Funcionamento
   // do cliente reabre se mudou endereço, atividade ou denominação.
   await reabrirAlvaraPorAlteracao(processoId).catch((e) => console.error("[alvara] reabrir por alteração falhou:", e));
-
-  await supabase.from("legalizacao_processo_historico").insert({
-    processo_id: processoId,
-    fase_id: faseId,
-    fase_nome: fase.nome,
-    campo: "STATUS_FASE",
-    de_valor: null,
-    para_valor: "CONCLUIDO",
-    user_id: user.id,
-  });
-  await supabase.from("legalizacao_processo_atividade").insert({
-    processo_id: processoId,
-    fase_id: faseId,
-    tipo: "STATUS_FASE",
-    autor_id: user.id,
-    corpo: `Concluiu "${fase.nome}".`,
-  });
 
   if (proximoResponsavelId !== undefined) {
     await trocarResponsavelProcessoCore(supabase, processoId, proximoResponsavelId, user.id);
@@ -583,38 +461,8 @@ export async function concluirFase(
 export async function reabrirFase(faseId: string, processoId: string) {
   await requirePermissao("legalizacao.editar");
   const user = await requireUser();
-  const supabase = await createClient();
-
-  const { data: fase } = await supabase
-    .from("legalizacao_processo_fases")
-    .select("nome")
-    .eq("id", faseId)
-    .single();
-  if (!fase) throw new Error("Fase não encontrada.");
-
-  const { error } = await supabase
-    .from("legalizacao_processo_fases")
-    .update({ data_conclusao: null, concluido_em: null, concluido_por: null })
-    .eq("id", faseId);
-  if (error) throw new Error("Não foi possível reabrir a fase.");
-
-  await supabase.from("legalizacao_processo_historico").insert({
-    processo_id: processoId,
-    fase_id: faseId,
-    fase_nome: fase.nome,
-    campo: "STATUS_FASE",
-    de_valor: "CONCLUIDO",
-    para_valor: null,
-    user_id: user.id,
-  });
-  await supabase.from("legalizacao_processo_atividade").insert({
-    processo_id: processoId,
-    fase_id: faseId,
-    tipo: "STATUS_FASE",
-    autor_id: user.id,
-    corpo: `Reabriu "${fase.nome}".`,
-  });
-
+  const r = await reabrirFaseCore(await createClient(), user.id, { faseId, processoId });
+  if ("error" in r) throw new Error(r.error);
   revalidatePath(`/legalizacao/processos/${processoId}`);
   revalidatePath("/legalizacao/processos");
 }
@@ -702,14 +550,8 @@ export async function adicionarComentarioProcesso(
   }
 
   const user = await requireUser();
-  const supabase = await createClient();
-  const { error } = await supabase.from("legalizacao_processo_atividade").insert({
-    processo_id: parsed.data.processoId,
-    tipo: "COMENTARIO",
-    autor_id: user.id,
-    corpo: parsed.data.corpo,
-  });
-  if (error) return { error: "Não foi possível salvar o comentário." };
+  const r = await comentarProcessoCore(await createClient(), user.id, { processoId: parsed.data.processoId, corpo: parsed.data.corpo });
+  if ("error" in r) return { error: r.error };
 
   revalidatePath(`/legalizacao/processos/${parsed.data.processoId}`);
   return { success: true };
