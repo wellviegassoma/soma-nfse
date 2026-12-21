@@ -93,7 +93,14 @@ clientes. Tudo é tratado no Relacionamento.
   "devemos X · deve Y · atrasados".
 - As 7 tarefas criadas antes desta mudança (1 reunião do Gemini + 1 registrada à mão) foram
   convertidas em combinados e apagadas do Módulo de Tarefas.
-- Depois (fora da v1): resumo matinal do Alfred no WhatsApp e lembrete ao cliente com OK do sócio.
+- **Resumo matinal do Alfred** (21/12/2026): `/api/cron/alfred-resumo`, dias úteis 8h (11h UTC),
+  `lib/agentes/resumo-combinados.ts`. Cada pessoa de `WHATSAPP_ASSISTENTE_AUTORIZADOS` recebe os
+  combinados dela: atrasados e de hoje (agrupados por cliente), próximos 7 dias (um por cliente) e
+  "para cobrar hoje" (do cliente, cobrar, vencido/hoje, sem cobrança nos últimos 2 dias). O dono
+  recebe sempre, com a linha do escritório; os outros só quando há algo. Se a Meta recusar (fora da
+  janela de 24 h — falta modelo de mensagem aprovado), vai por e-mail. `?previa=1` monta sem enviar.
+- Depois: modelo de mensagem aprovado na Meta (para o WhatsApp chegar sempre), concluir/cobrar pelo
+  WhatsApp e lembrete ao cliente com OK do sócio.
 
 ## Objetivo em uma frase
 
