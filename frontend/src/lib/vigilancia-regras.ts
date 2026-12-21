@@ -3,9 +3,41 @@
 
 import { CNAE_AMBIGUO, CNAE_CONSELHO } from "@/lib/conselho-classe-regras";
 
+// Os dois módulos por município (Vigilância Sanitária e Alvará de
+// Funcionamento) usam o mesmo chassi; o que muda fica neste CFG.
+export type TipoCiclo = "VIGILANCIA" | "ALVARA";
+
+export const CFG: Record<
+  TipoCiclo,
+  { tipo: TipoCiclo; nome: string; tipoDocNome: string; rota: string; doc: string; Doc: string; seiAuto: RegExp | null }
+> = {
+  VIGILANCIA: {
+    tipo: "VIGILANCIA",
+    nome: "Vigilância Sanitária",
+    tipoDocNome: "Vigilância Sanitária",
+    rota: "/legalizacao/vigilancia",
+    doc: "licença",
+    Doc: "Licença",
+    seiAuto: /SANIT/i,
+  },
+  ALVARA: {
+    tipo: "ALVARA",
+    nome: "Alvará de Funcionamento",
+    tipoDocNome: "Alvará de Funcionamento",
+    rota: "/legalizacao/alvara",
+    doc: "alvará",
+    Doc: "Alvará",
+    // "ALVARÁ / …" no SEI mistura inscrição, paralisação etc.: só o processo vinculado à mão.
+    seiAuto: null,
+  },
+};
+
+/** Mudanças contratuais que pedem alvará novo (decisão de 21/12/2026). */
+export const ITENS_ALTERACAO_ALVARA = ["ENDERECO", "ATIVIDADE", "DENOMINACAO"];
+
 export const PASSOS_VIG = ["ANALISE", "DOCUMENTOS", "TAXA", "PROTOCOLO", "EXIGENCIA", "LICENCA"] as const;
 export type PassoVig = (typeof PASSOS_VIG)[number];
-export type PassoVigOuFim = PassoVig | "CONCLUIDO" | "DISPENSADO";
+export type PassoVigOuFim = PassoVig | "EM_DIA" | "CONCLUIDO" | "DISPENSADO";
 
 export const PASSO_VIG_LABEL: Record<PassoVigOuFim, string> = {
   ANALISE: "Análise",
@@ -14,9 +46,25 @@ export const PASSO_VIG_LABEL: Record<PassoVigOuFim, string> = {
   PROTOCOLO: "Protocolo",
   EXIGENCIA: "Exigência",
   LICENCA: "Licença",
+  EM_DIA: "Em dia",
   CONCLUIDO: "Concluído",
   DISPENSADO: "Dispensado",
 };
+
+export function rotulosPassos(tipo: TipoCiclo): Record<PassoVigOuFim, string> {
+  return tipo === "ALVARA" ? { ...PASSO_VIG_LABEL, LICENCA: "Alvará" } : PASSO_VIG_LABEL;
+}
+
+export function instrucao(tipo: TipoCiclo, passo: PassoVig): string {
+  if (tipo === "ALVARA") {
+    if (passo === "ANALISE")
+      return "Confira se o cliente precisa de alvará (estabelecimento, endereço, atividade). Se já tem alvará válido, marque em dia ou anexe o existente.";
+    if (passo === "LICENCA") return "Aguardando a prefeitura. Quando o alvará sair, anexe aqui (emissão e validade, se tiver) para concluir.";
+    if (passo === "PROTOCOLO") return "Abra o processo na prefeitura e registre o número.";
+    if (passo === "TAXA") return "Emita a guia da taxa do alvará, envie ao cliente e registre o pagamento.";
+  }
+  return PASSO_VIG_INSTRUCAO[passo];
+}
 
 export const PASSO_VIG_INSTRUCAO: Record<PassoVig, string> = {
   ANALISE: "Confira se o cliente precisa de licença sanitária este ano (atividade, local, mudanças). Confirme ou dispense.",
@@ -27,7 +75,7 @@ export const PASSO_VIG_INSTRUCAO: Record<PassoVig, string> = {
   LICENCA: "Aguardando o órgão. Quando a licença sair, anexe aqui (com emissão e validade) para concluir.",
 };
 
-export type ModoRegra = "DATA_FIXA" | "MESES_APOS_EMISSAO" | "INDETERMINADO";
+export type ModoRegra = "DATA_FIXA" | "MESES_APOS_EMISSAO" | "INDETERMINADO" | "VALIDADE_PROPRIA";
 
 export type RegraMunicipio = {
   id: string;
@@ -46,8 +94,9 @@ export type RegraMunicipio = {
 export function descreverRegra(r: RegraMunicipio | null | undefined): string {
   if (!r) return "Calendário a definir";
   if (r.modo === "DATA_FIXA") return `Vence todo ${String(r.dia).padStart(2, "0")}/${String(r.mes).padStart(2, "0")}`;
-  if (r.modo === "MESES_APOS_EMISSAO") return `${r.meses} meses após a licença`;
-  return "Licença sem renovação";
+  if (r.modo === "MESES_APOS_EMISSAO") return `${r.meses} meses após a emissão`;
+  if (r.modo === "VALIDADE_PROPRIA") return "Validade própria (a escrita em cada documento)";
+  return "Indeterminado (não vence)";
 }
 
 const somaMeses = (iso: string, meses: number) => {
@@ -82,7 +131,17 @@ export function calcularVencimento(
     if (anterior?.emissao) return { vence: somaMeses(anterior.emissao, regra.meses), origem: `${anterior.origem} + ${regra.meses} meses` };
     return { vence: null, origem: "Sem licença anterior" };
   }
-  return { vence: null, origem: "Licença sem renovação" };
+  if (regra.modo === "VALIDADE_PROPRIA") {
+    if (anterior?.validade) return { vence: anterior.validade, origem: `Validade da ${anterior.origem}` };
+    return { vence: null, origem: anterior ? "Sem validade escrita: não vence" : "Sem documento anterior" };
+  }
+  return { vence: null, origem: "Indeterminado: não vence" };
+}
+
+/** O município dá prazo indeterminado ao documento anterior? */
+export function naoVence(regra: RegraMunicipio | null | undefined, anterior: LicencaAnterior): boolean {
+  if (!regra || !anterior) return false;
+  return regra.modo === "INDETERMINADO" || (regra.modo === "VALIDADE_PROPRIA" && !anterior.validade);
 }
 
 /** CNAE de saúde (qualquer conselho de saúde ou CNAE ambíguo de saúde, grupos 86/87/75). */

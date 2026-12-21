@@ -6,9 +6,12 @@ import { useState, useTransition } from "react";
 import { cn } from "@/lib/cn";
 import { formatarCpfCnpj } from "@/lib/formatters";
 import { dataBr } from "@/lib/conselho-classe-regras";
-import { PASSOS_VIG, PASSO_VIG_INSTRUCAO, PASSO_VIG_LABEL, type PassoVig, type PassoVigOuFim } from "@/lib/vigilancia-regras";
+import { CFG, PASSOS_VIG, instrucao, rotulosPassos, type PassoVig, type PassoVigOuFim, type TipoCiclo } from "@/lib/vigilancia-regras";
 import {
+  anexarExistente,
   confirmarAnaliseVig,
+  marcarEmDia,
+  reabrirPorAlteracao,
   desvincularSeiVig,
   dispensarVig,
   vincularSeiVig,
@@ -62,11 +65,13 @@ const SEI_TEXTO: Record<string, string> = {
 };
 
 export function PainelVig({
+  tipo,
   detalhe,
   hrefFechar,
   hrefProximo,
   posicaoFila,
 }: {
+  tipo: TipoCiclo;
   detalhe: Detalhe;
   hrefFechar: string;
   hrefProximo: string;
@@ -78,6 +83,8 @@ export function PainelVig({
   const [ok, setOk] = useState<string | null>(null);
   const { ciclo } = detalhe;
   const passo = ciclo.passo;
+  const cfg = CFG[tipo];
+  const PASSO_VIG_LABEL = rotulosPassos(tipo);
   const pendencia = s(ciclo.pendencia_motivo);
   const pulados = [...(ciclo.taxa_aplica ? [] : ["TAXA"]), ...(ciclo.exigencia_aplica ? [] : ["EXIGENCIA"])];
 
@@ -124,7 +131,14 @@ export function PainelVig({
         </Link>
       </div>
 
-      <Regua passo={passo} pendencia={!!pendencia} grande passos={PASSOS_VIG} rotulos={PASSO_VIG_LABEL} pulados={pulados} />
+      <Regua
+        passo={passo === "EM_DIA" ? "CONCLUIDO" : passo}
+        pendencia={!!pendencia}
+        grande
+        passos={PASSOS_VIG}
+        rotulos={PASSO_VIG_LABEL}
+        pulados={passo === "EM_DIA" ? [...PASSOS_VIG].slice(1) : pulados}
+      />
 
       {(s(ciclo.municipio_ibge) === "3303906" || detalhe.sei || detalhe.seiOpcoes.length > 0) &&
         passo !== "DISPENSADO" && (
@@ -147,31 +161,41 @@ export function PainelVig({
         </div>
       )}
 
-      {pendencia && passo !== "CONCLUIDO" && passo !== "DISPENSADO" && (
+      {pendencia && !["CONCLUIDO", "DISPENSADO", "EM_DIA"].includes(passo) && (
         <BlocoPendencia motivo={pendencia} pendente={pendente} onResolver={(obs) => executar(() => resolverPendenciaVig(ciclo.id, obs), false)} />
       )}
 
-      {passo !== "CONCLUIDO" && passo !== "DISPENSADO" && (
+      {!["CONCLUIDO", "DISPENSADO", "EM_DIA"].includes(passo) && (
         <div className="rounded-lg bg-brand/5 px-3 py-2 text-xs text-foreground/80">
-          <span className="font-semibold text-brand">{PASSO_VIG_LABEL[passo]}:</span> {PASSO_VIG_INSTRUCAO[passo as PassoVig]}
+          <span className="font-semibold text-brand">{PASSO_VIG_LABEL[passo]}:</span> {instrucao(tipo, passo as PassoVig)}
         </div>
       )}
 
-      {passo === "ANALISE" && <Analise ciclo={ciclo} pendente={pendente} executar={executar} />}
+      {passo === "ANALISE" && <Analise tipo={tipo} ciclo={ciclo} pendente={pendente} executar={executar} />}
       {passo === "DOCUMENTOS" && <Documentos ciclo={ciclo} pendente={pendente} executar={executar} />}
-      {passo === "TAXA" && <Taxa ciclo={ciclo} pendente={pendente} executar={executar} />}
+      {passo === "TAXA" && <Taxa tipo={tipo} ciclo={ciclo} pendente={pendente} executar={executar} />}
       {passo === "PROTOCOLO" && <Protocolo ciclo={ciclo} pendente={pendente} executar={executar} />}
       {passo === "EXIGENCIA" && <Exigencia ciclo={ciclo} pendente={pendente} executar={executar} />}
-      {passo === "LICENCA" && <Licenca ciclo={ciclo} pendente={pendente} executar={executar} />}
+      {passo === "LICENCA" && <Licenca tipo={tipo} ciclo={ciclo} pendente={pendente} executar={executar} />}
+      {passo === "EM_DIA" && (
+        <div className="rounded-md bg-success-soft px-3 py-2 text-xs text-success">
+          <span className="font-semibold">Alvará em dia</span> — {s(ciclo.vencimento_origem) ?? "não vence"}. Sem trabalho este ano, a não ser que
+          haja alteração contratual.
+        </div>
+      )}
+      {tipo === "ALVARA" && ["EM_DIA", "CONCLUIDO", "DISPENSADO"].includes(passo) && (
+        <ReabrirAlteracao pendente={pendente} onReabrir={(m) => executar(() => reabrirPorAlteracao(ciclo.id, m), false)} />
+      )}
       {passo === "DISPENSADO" && <div className="rounded-md bg-surface-muted px-3 py-2 text-xs">Dispensada: {s(ciclo.dispensa_motivo)}</div>}
       {passo === "CONCLUIDO" && (
         <div className="flex flex-col gap-1 rounded-md bg-success-soft px-3 py-2 text-xs text-success">
           <span className="font-semibold">
-            Licença {s(ciclo.licenca_numero) ? `nº ${s(ciclo.licenca_numero)} ` : ""}emitida em {dataBr(s(ciclo.licenca_emissao))}
+            {cfg.Doc} {s(ciclo.licenca_numero) ? `nº ${s(ciclo.licenca_numero)} ` : ""}emitid{tipo === "ALVARA" ? "o" : "a"} em{" "}
+            {dataBr(s(ciclo.licenca_emissao))}
             {s(ciclo.licenca_validade) && `, válida até ${dataBr(s(ciclo.licenca_validade))}`}
           </span>
           <a href={`/api/legalizacao/conselho/${ciclo.id}/licenca`} target="_blank" className="underline">
-            Abrir a licença
+            Abrir {tipo === "ALVARA" ? "o alvará" : "a licença"}
           </a>
         </div>
       )}
@@ -180,7 +204,7 @@ export function PainelVig({
       {ok && <div className="rounded-md bg-success-soft px-3 py-2 text-xs text-success">{ok}</div>}
 
       <div className="flex flex-wrap gap-3 border-t border-border pt-3 text-xs">
-        {!pendencia && passo !== "CONCLUIDO" && passo !== "DISPENSADO" && (
+        {!pendencia && !["CONCLUIDO", "DISPENSADO", "EM_DIA"].includes(passo) && (
           <MarcarPendencia pendente={pendente} motivos={MOTIVOS_VIG} onMarcar={(m) => executar(() => marcarPendenciaVig(ciclo.id, m), false)} />
         )}
         {passo !== "ANALISE" && (
@@ -240,11 +264,15 @@ type PropsPasso = {
   executar: (fn: () => Promise<Resultado>, irProximo?: boolean) => void;
 };
 
-function Analise({ ciclo, pendente, executar }: PropsPasso) {
+function Analise({ tipo, ciclo, pendente, executar }: PropsPasso & { tipo: TipoCiclo }) {
   const sugestao = s(ciclo.analise_sugestao);
   const alertas = (ciclo.analise_alertas as string[]) ?? [];
-  const [modo, setModo] = useState<"confirmar" | "dispensar">(sugestao === "DISPENSAR" ? "dispensar" : "confirmar");
-  const [motivo, setMotivo] = useState(sugestao === "DISPENSAR" ? "Não exerce atividade sujeita à Vigilância Sanitária" : "");
+  const alvara = tipo === "ALVARA";
+  const [modo, setModo] = useState<"confirmar" | "dispensar" | "emdia">(sugestao === "DISPENSAR" ? "dispensar" : "confirmar");
+  const [motivo, setMotivo] = useState(
+    sugestao === "DISPENSAR" ? (alvara ? "Não tem estabelecimento próprio" : "Não exerce atividade sujeita à Vigilância Sanitária") : "",
+  );
+  const [obs, setObs] = useState("");
   return (
     <div className="flex flex-col gap-3">
       <div className="rounded-md border border-border px-3 py-2 text-xs">
@@ -261,19 +289,38 @@ function Analise({ ciclo, pendente, executar }: PropsPasso) {
         ))}
       </div>
       <div className="flex rounded-lg border border-border p-0.5 text-xs">
-        {(["confirmar", "dispensar"] as const).map((m) => (
+        {(alvara ? (["confirmar", "emdia", "dispensar"] as const) : (["confirmar", "dispensar"] as const)).map((m) => (
           <button
             key={m}
             type="button"
             onClick={() => setModo(m)}
             className={cn("flex-1 rounded-md py-1.5 font-medium", modo === m ? "bg-foreground text-background" : "text-foreground/60")}
           >
-            {m === "confirmar" ? "Precisa de licença" : "Dispensar este ano"}
+            {m === "confirmar" ? (alvara ? "Precisa de alvará" : "Precisa de licença") : m === "emdia" ? "Já tem alvará" : "Dispensar este ano"}
           </button>
         ))}
       </div>
       {modo === "confirmar" ? (
         <Botoes pendente={pendente} rotulo="Confirmar" onSalvar={() => executar(() => confirmarAnaliseVig([ciclo.id]))} />
+      ) : modo === "emdia" ? (
+        <div className="flex flex-col gap-2">
+          <p className="text-[11px] text-foreground/60">
+            O cliente já tem alvará válido. Se o arquivo já está no sistema, marque em dia. Se não está, anexe o existente (vai direto para o
+            último passo).
+          </p>
+          <Campo rotulo="Observação (opcional)">
+            <input className={inputCls} value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Ex.: alvará definitivo de 2019" />
+          </Campo>
+          <Botoes pendente={pendente} rotulo="Marcar em dia" onSalvar={() => executar(() => marcarEmDia(ciclo.id, obs))} />
+          <button
+            type="button"
+            disabled={pendente}
+            onClick={() => executar(() => anexarExistente(ciclo.id), false)}
+            className="h-9 rounded-lg border border-border text-sm font-medium hover:bg-surface-muted"
+          >
+            Anexar o alvará existente
+          </button>
+        </div>
       ) : (
         <>
           <Campo rotulo="Motivo da dispensa">
@@ -307,8 +354,8 @@ function Documentos({ ciclo, pendente, executar }: PropsPasso) {
   );
 }
 
-function Taxa({ ciclo, pendente, executar }: PropsPasso) {
-  const up = useUpload(ciclo.company_id, ciclo.id, "taxa", "vigilancia");
+function Taxa({ tipo, ciclo, pendente, executar }: PropsPasso & { tipo: TipoCiclo }) {
+  const up = useUpload(ciclo.company_id, ciclo.id, "taxa", tipo === "ALVARA" ? "alvara" : "vigilancia");
   const [valor, setValor] = useState("");
   const [pago, setPago] = useState(hojeLocal());
   return (
@@ -371,8 +418,9 @@ function Exigencia({ ciclo, pendente, executar }: PropsPasso) {
   );
 }
 
-function Licenca({ ciclo, pendente, executar }: PropsPasso) {
-  const up = useUpload(ciclo.company_id, ciclo.id, "licenca", "vigilancia");
+function Licenca({ tipo, ciclo, pendente, executar }: PropsPasso & { tipo: TipoCiclo }) {
+  const alvara = tipo === "ALVARA";
+  const up = useUpload(ciclo.company_id, ciclo.id, alvara ? "alvara" : "licenca", alvara ? "alvara" : "vigilancia");
   const [numero, setNumero] = useState("");
   const [emissao, setEmissao] = useState("");
   const [validade, setValidade] = useState("");
@@ -386,7 +434,7 @@ function Licenca({ ciclo, pendente, executar }: PropsPasso) {
           {s(ciclo.protocolado_em) && `, protocolado em ${dataBr(s(ciclo.protocolado_em))}`}
         </div>
       )}
-      <Campo rotulo="Licença emitida (PDF ou imagem)">{up.input}</Campo>
+      <Campo rotulo={alvara ? "Alvará (PDF ou imagem)" : "Licença emitida (PDF ou imagem)"}>{up.input}</Campo>
       <div className="grid grid-cols-3 gap-2">
         <Campo rotulo="Número">
           <input className={inputCls} value={numero} onChange={(e) => setNumero(e.target.value)} />
@@ -394,7 +442,7 @@ function Licenca({ ciclo, pendente, executar }: PropsPasso) {
         <Campo rotulo="Emissão">
           <input type="date" className={inputCls} value={emissao} onChange={(e) => setEmissao(e.target.value)} />
         </Campo>
-        <Campo rotulo="Validade">
+        <Campo rotulo={alvara ? "Validade (se tiver)" : "Validade"}>
           <input type="date" className={inputCls} value={validade} onChange={(e) => setValidade(e.target.value)} />
         </Campo>
       </div>
@@ -405,14 +453,14 @@ function Licenca({ ciclo, pendente, executar }: PropsPasso) {
           executar(() =>
             up.arq
               ? registrarLicenca(ciclo.id, numero, emissao, validade, up.arq)
-              : Promise.resolve({ ok: false, erro: "Anexe a licença: sem ela a obrigação não fica concluída." } as Resultado),
+              : Promise.resolve({ ok: false, erro: `Anexe ${alvara ? "o alvará" : "a licença"}: sem ele a obrigação não fica concluída.` } as Resultado),
           )
         }
       />
       <div className="border-t border-border pt-2 text-xs">
         {!abrirExig ? (
           <button type="button" className="font-medium text-warning hover:underline" onClick={() => setAbrirExig(true)}>
-            O órgão fez exigência ou marcou vistoria
+            {alvara ? "A prefeitura fez exigência ou marcou vistoria" : "O órgão fez exigência ou marcou vistoria"}
           </button>
         ) : (
           <div className="flex flex-col gap-2">
@@ -507,6 +555,27 @@ function ProcessoSei({
           Vincular
         </button>
       </div>
+    </div>
+  );
+}
+
+function ReabrirAlteracao({ pendente, onReabrir }: { pendente: boolean; onReabrir: (motivo: string) => void }) {
+  const [aberto, setAberto] = useState(false);
+  const [motivo, setMotivo] = useState("");
+  if (!aberto)
+    return (
+      <button type="button" className="self-start text-xs font-medium text-warning hover:underline" onClick={() => setAberto(true)}>
+        Reabrir por alteração contratual
+      </button>
+    );
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-warning/40 px-3 py-2 text-xs">
+      <Campo rotulo="Qual alteração (feita fora do sistema)">
+        <input className={inputCls} value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: mudou de endereço em 10/01" />
+      </Campo>
+      <button type="button" disabled={pendente} onClick={() => onReabrir(motivo)} className="h-8 rounded-md bg-warning-soft font-medium text-warning">
+        Reabrir a obrigação
+      </button>
     </div>
   );
 }

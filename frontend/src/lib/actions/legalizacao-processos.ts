@@ -13,6 +13,7 @@ import { buscarDadosCnpj, type DadosCnpj } from "@/lib/cnpj-lookup";
 import { criarEmpresaComOrganizacao } from "@/lib/actions/empresas";
 import { inativarEmpresa } from "@/lib/actions/empresas";
 import type { ActionState } from "@/lib/actions/auth";
+import { reabrirAlvaraPorAlteracao } from "@/lib/vigilancia";
 
 const ALTERACAO_ITENS_VALIDOS = [
   "SOCIOS",
@@ -546,6 +547,10 @@ export async function concluirFase(
     })
     .eq("id", faseId);
   if (error) return { error: "Não foi possível concluir a fase." };
+
+  // Alteração contratual concluída (última fase): o Alvará de Funcionamento
+  // do cliente reabre se mudou endereço, atividade ou denominação.
+  await reabrirAlvaraPorAlteracao(processoId).catch((e) => console.error("[alvara] reabrir por alteração falhou:", e));
 
   await supabase.from("legalizacao_processo_historico").insert({
     processo_id: processoId,

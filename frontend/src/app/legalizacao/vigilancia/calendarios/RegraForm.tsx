@@ -3,16 +3,29 @@
 import { useActionState, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { salvarRegraVig } from "@/lib/actions/vigilancia";
-import type { RegraMunicipio } from "@/lib/vigilancia-regras";
+import type { RegraMunicipio, TipoCiclo } from "@/lib/vigilancia-regras";
 
 const cls = "h-9 rounded-md border border-border bg-surface px-2 text-sm";
 
-export function RegraForm({ ibge, nome, uf, regra }: { ibge: string; nome: string; uf: string | null; regra: RegraMunicipio | null }) {
+export function RegraForm({
+  tipo = "VIGILANCIA",
+  ibge,
+  nome,
+  uf,
+  regra,
+}: {
+  tipo?: TipoCiclo;
+  ibge: string;
+  nome: string;
+  uf: string | null;
+  regra: RegraMunicipio | null;
+}) {
   const [estado, acao, salvando] = useActionState(salvarRegraVig, undefined);
   const [modo, setModo] = useState<string>(regra?.modo ?? "AFAZER");
   return (
     <form action={acao} className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-5">
       <input type="hidden" name="ibge" value={ibge} />
+      <input type="hidden" name="tipo" value={tipo} />
       <input type="hidden" name="nome" value={nome} />
       <input type="hidden" name="uf" value={uf ?? ""} />
       <label className="col-span-2 flex flex-col gap-1">
@@ -20,8 +33,9 @@ export function RegraForm({ ibge, nome, uf, regra }: { ibge: string; nome: strin
         <select name="modo" value={modo} onChange={(e) => setModo(e.target.value)} className={cls}>
           <option value="AFAZER">A definir</option>
           <option value="DATA_FIXA">Data fixa todo ano (ex.: 30/04)</option>
-          <option value="MESES_APOS_EMISSAO">Meses após a última licença (cada cliente tem a sua data)</option>
-          <option value="INDETERMINADO">Licença sem renovação</option>
+          <option value="MESES_APOS_EMISSAO">Meses após a emissão (cada cliente tem a sua data)</option>
+          <option value="INDETERMINADO">Indeterminado (não vence)</option>
+          {tipo === "ALVARA" && <option value="VALIDADE_PROPRIA">Validade própria (a escrita em cada alvará)</option>}
         </select>
       </label>
       {modo === "DATA_FIXA" && (

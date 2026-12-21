@@ -7,14 +7,13 @@ import { requireLegalizacaoAccess, requirePermissao, requireUser } from "@/lib/a
 import { uuidLike } from "@/lib/zod-helpers";
 import { anoCampanhaPadrao } from "@/lib/conselho-classe";
 import {
-  TIPO_DOC_VIGILANCIA,
   gerarVigilancia,
   passoPeloSei,
   recalcularVencimentos,
   sincronizarSeiVigilancia,
   textoSei,
 } from "@/lib/vigilancia";
-import type { PassoVigOuFim } from "@/lib/vigilancia-regras";
+import { CFG, type PassoVigOuFim, type TipoCiclo } from "@/lib/vigilancia-regras";
 
 // Ações da aba Vigilância Sanitária. Cada passo só avança do passo certo e
 // com o que ele exige; concluir exige a licença anexada. Tudo grava evento.
@@ -25,6 +24,7 @@ const arquivo = z.object({ url: z.string().url(), pathname: z.string().min(1), n
 
 type Ciclo = {
   id: string;
+  tipo: TipoCiclo;
   company_id: string;
   periodo: number;
   passo: PassoVigOuFim;
@@ -35,15 +35,16 @@ type Ciclo = {
 
 function revalidar() {
   revalidatePath("/legalizacao/vigilancia");
+  revalidatePath("/legalizacao/alvara");
 }
 
 async function carregar(id: string) {
   const db = await createClient();
   const { data: c } = await db
     .from("legalizacao_ciclos")
-    .select("id, company_id, periodo, passo, taxa_aplica, exigencia_aplica, pendencia_motivo")
+    .select("id, tipo, company_id, periodo, passo, taxa_aplica, exigencia_aplica, pendencia_motivo")
     .eq("id", id)
-    .eq("tipo", "VIGILANCIA")
+    .in("tipo", ["VIGILANCIA", "ALVARA"])
     .maybeSingle();
   return { db, ciclo: c as Ciclo | null };
 }
@@ -86,12 +87,12 @@ const br = (d: string) => d.split("-").reverse().join("/");
 // ---------------------------------------------------------------------------
 // Campanha
 
-export async function gerarVigilanciaAction(ano: number): Promise<Resultado> {
+export async function gerarVigilanciaAction(ano: number, tipo: TipoCiclo = "VIGILANCIA"): Promise<Resultado> {
   await requirePermissao("legalizacao.editar");
   const user = await requireUser();
   if (!Number.isInteger(ano) || ano < 2025 || ano > 2100) return { ok: false, erro: "Ano inválido." };
   try {
-    const n = await gerarVigilancia(ano, user.id);
+    const n = await gerarVigilancia(ano, user.id, tipo);
     revalidar();
     return { ok: true, mensagem: `${n} obrigação(ões) criada(s).` };
   } catch (e) {
@@ -99,9 +100,9 @@ export async function gerarVigilanciaAction(ano: number): Promise<Resultado> {
   }
 }
 
-export async function sincronizarSeiAction(ano: number): Promise<Resultado> {
+export async function sincronizarSeiAction(ano: number, tipo: TipoCiclo = "VIGILANCIA"): Promise<Resultado> {
   await requireLegalizacaoAccess();
-  const n = await sincronizarSeiVigilancia(ano);
+  const n = await sincronizarSeiVigilancia(ano, tipo);
   revalidar();
   return { ok: true, mensagem: n ? `${n} obrigação(ões) atualizada(s) pelo SEI.` : "Nada novo no SEI." };
 }
@@ -177,7 +178,8 @@ export async function confirmarAnaliseVig(ids: string[]): Promise<Resultado> {
   for (const id of p.data) {
     const { db, ciclo } = await carregar(id);
     if (!ciclo || ciclo.passo !== "ANALISE") continue;
-    if ((await mover(db, ciclo, user.id, "CONFIRMADO", "DOCUMENTOS", {}, "Precisa de licença sanitária este ano")).ok) n++;
+    const texto = ciclo.tipo === "ALVARA" ? "Precisa de alvará (novo ou renovação)" : "Precisa de licença sanitária este ano";
+    if ((await mover(db, ciclo, user.id, "CONFIRMADO", "DOCUMENTOS", {}, texto)).ok) n++;
   }
   return { ok: true, mensagem: `${n} confirmada(s).` };
 }
@@ -302,7 +304,7 @@ export async function registrarLicenca(
   await requireLegalizacaoAccess();
   const user = await requireUser();
   const a = arquivo.safeParse(arq);
-  if (!a.success) return { ok: false, erro: "Anexe a licença: sem ela a obrigação não fica concluída." };
+  if (!a.success) return { ok: false, erro: "Anexe o documento: sem ele a obrigação não fica concluída." };
   if (!data.safeParse(emissao).success) return { ok: false, erro: "Informe a data de emissão da licença." };
   if (validade && !data.safeParse(validade).success) return { ok: false, erro: "Validade inválida." };
   if (validade && validade < emissao) return { ok: false, erro: "A validade não pode ser antes da emissão." };
@@ -327,12 +329,12 @@ export async function registrarLicenca(
       pendencia_motivo: null,
       pendencia_desde: null,
     },
-    `Licença anexada${numero.trim() ? ` nº ${numero.trim()}` : ""}, emitida em ${br(emissao)}${validade ? `, válida até ${br(validade)}` : ""}`,
+    `${CFG[ciclo!.tipo].Doc} anexad${ciclo!.tipo === "ALVARA" ? "o" : "a"}${numero.trim() ? ` nº ${numero.trim()}` : ""}, emitid${ciclo!.tipo === "ALVARA" ? "o" : "a"} em ${br(emissao)}${validade ? `, válid${ciclo!.tipo === "ALVARA" ? "o" : "a"} até ${br(validade)}` : ""}`,
   );
   if (!r.ok) return r;
 
   // Licença vigente do cliente (a anterior vai para o histórico).
-  const { data: tipo } = await db.from("legalizacao_tipos_documento").select("id").eq("nome", TIPO_DOC_VIGILANCIA).maybeSingle();
+  const { data: tipo } = await db.from("legalizacao_tipos_documento").select("id").eq("nome", CFG[ciclo!.tipo].tipoDocNome).maybeSingle();
   if (tipo) {
     const { data: atual } = await db
       .from("legalizacao_documentos")
@@ -361,7 +363,7 @@ export async function registrarLicenca(
         company_id: ciclo!.company_id,
         tipo_id: tipo.id,
         numero: numero.trim() || null,
-        orgao: "Vigilância Sanitária",
+        orgao: ciclo!.tipo === "ALVARA" ? "Prefeitura" : "Vigilância Sanitária",
         data_emissao: emissao,
         data_vencimento: validade || null,
         blob_url: a.data.url,
@@ -413,6 +415,7 @@ export async function voltarPassoVig(id: string, motivo: string): Promise<Result
     EXIGENCIA: "LICENCA",
     CONCLUIDO: "LICENCA",
     DISPENSADO: "ANALISE",
+    EM_DIA: "ANALISE",
   };
   const para = anterior[ciclo.passo];
   if (!para) return { ok: false, erro: "Este passo não tem anterior." };
@@ -432,7 +435,8 @@ const regraSchema = z
     ibge: z.string().regex(/^\d{7}$/),
     nome: z.string().trim().max(120),
     uf: z.string().trim().max(2).optional(),
-    modo: z.enum(["AFAZER", "DATA_FIXA", "MESES_APOS_EMISSAO", "INDETERMINADO"]),
+    modo: z.enum(["AFAZER", "DATA_FIXA", "MESES_APOS_EMISSAO", "INDETERMINADO", "VALIDADE_PROPRIA"]),
+    tipo: z.enum(["VIGILANCIA", "ALVARA"]).default("VIGILANCIA"),
     dia: z.coerce.number().int().min(1).max(31).optional(),
     mes: z.coerce.number().int().min(1).max(12).optional(),
     meses: z.coerce.number().int().min(1).max(120).optional(),
@@ -454,6 +458,7 @@ export async function salvarRegraVig(_prev: Resultado | undefined, form: FormDat
     nome: val("nome") ?? "",
     uf: val("uf"),
     modo: val("modo"),
+    tipo: val("tipo"),
     dia: val("dia"),
     mes: val("mes"),
     meses: val("meses"),
@@ -463,8 +468,8 @@ export async function salvarRegraVig(_prev: Resultado | undefined, form: FormDat
   });
   if (!p.success) return { ok: false, erro: p.error.issues[0]?.message ?? "Dados inválidos." };
   const db = await createClient();
-  const { data: tipo } = await db.from("legalizacao_tipos_documento").select("id").eq("nome", TIPO_DOC_VIGILANCIA).maybeSingle();
-  if (!tipo) return { ok: false, erro: "Tipo Vigilância Sanitária não encontrado." };
+  const { data: tipo } = await db.from("legalizacao_tipos_documento").select("id").eq("nome", CFG[p.data.tipo].tipoDocNome).maybeSingle();
+  if (!tipo) return { ok: false, erro: `Tipo ${CFG[p.data.tipo].tipoDocNome} não encontrado.` };
 
   if (p.data.modo === "AFAZER") {
     await db.from("legalizacao_regras_vencimento").delete().eq("tipo_id", tipo.id).eq("municipality_ibge_code", p.data.ibge);
@@ -496,8 +501,52 @@ export async function salvarRegraVig(_prev: Resultado | undefined, form: FormDat
   // As obrigações abertas do município ganham o vencimento novo.
   const ano = anoCampanhaPadrao();
   let n = 0;
-  for (const a of [ano - 1, ano, ano + 1]) n += await recalcularVencimentos(a);
-  revalidatePath("/legalizacao/vigilancia/calendarios");
+  for (const a of [ano - 1, ano, ano + 1]) n += await recalcularVencimentos(a, p.data.tipo);
+  revalidatePath(`${CFG[p.data.tipo].rota}/calendarios`);
   revalidar();
   return { ok: true, mensagem: `Calendário salvo.${n ? ` ${n} obrigação(ões) com vencimento atualizado.` : ""}` };
+}
+
+// ---------------------------------------------------------------------------
+// Alvará: atalhos da Análise e reabertura por alteração contratual
+
+/** Já tem alvará válido (ex.: indeterminado no Rio): fica "em dia", fora da fila. */
+export async function marcarEmDia(id: string, observacao: string): Promise<Resultado> {
+  await requireLegalizacaoAccess();
+  const user = await requireUser();
+  const { db, ciclo } = await carregar(id);
+  const b = exigir(ciclo, "ANALISE");
+  if (b) return b;
+  if (ciclo!.tipo !== "ALVARA") return { ok: false, erro: "Só no Alvará." };
+  return mover(db, ciclo!, user.id, "EM_DIA", "EM_DIA", { motivo_abertura: "EM_DIA" }, ["Alvará em dia", observacao.trim()].filter(Boolean).join(" — "));
+}
+
+/** Já existe alvará, só falta anexar: vai direto para o último passo. */
+export async function anexarExistente(id: string): Promise<Resultado> {
+  await requireLegalizacaoAccess();
+  const user = await requireUser();
+  const { db, ciclo } = await carregar(id);
+  const b = exigir(ciclo, "ANALISE");
+  if (b) return b;
+  return mover(db, ciclo!, user.id, "ANEXAR_EXISTENTE", "LICENCA", {}, `${CFG[ciclo!.tipo].Doc} já existe: só anexar`);
+}
+
+/** Alteração contratual feita fora do sistema: reabre a obrigação. */
+export async function reabrirPorAlteracao(id: string, motivo: string): Promise<Resultado> {
+  await requireLegalizacaoAccess();
+  const user = await requireUser();
+  const m = motivo.trim();
+  if (m.length < 3) return { ok: false, erro: "Diga qual alteração (ex.: mudou de endereço em 10/01)." };
+  const { db, ciclo } = await carregar(id);
+  if (!ciclo) return { ok: false, erro: "Obrigação não encontrada." };
+  if (!["EM_DIA", "CONCLUIDO", "DISPENSADO"].includes(ciclo.passo)) return { ok: false, erro: "A obrigação já está em andamento." };
+  return mover(
+    db,
+    ciclo,
+    user.id,
+    "ALTERACAO",
+    "ANALISE",
+    { motivo_abertura: "ALTERACAO", analise_sugestao: "CONFIRMAR", analise_alertas: [`Alteração contratual: ${m}`], dispensa_motivo: null },
+    `Reaberta por alteração contratual: ${m}`,
+  );
 }

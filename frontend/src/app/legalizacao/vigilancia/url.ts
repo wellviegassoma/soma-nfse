@@ -1,7 +1,7 @@
 import type { ParametrosVig } from "@/lib/vigilancia";
 
 /** URL da aba mantendo os filtros. `item: null` fecha o painel. */
-export function urlVig(p: ParametrosVig, mudar: Partial<ParametrosVig> = {}, anoPadrao?: number): string {
+export function urlVig(p: ParametrosVig, mudar: Partial<ParametrosVig> = {}, anoPadrao?: number, rota = "/legalizacao/vigilancia"): string {
   const f = { ...p, ...mudar };
   const qs = new URLSearchParams();
   if (anoPadrao == null || f.ano !== anoPadrao) qs.set("ano", String(f.ano));
@@ -10,5 +10,5 @@ export function urlVig(p: ParametrosVig, mudar: Partial<ParametrosVig> = {}, ano
   if (f.q) qs.set("q", f.q);
   if (f.item) qs.set("item", f.item);
   const s = qs.toString();
-  return s ? `/legalizacao/vigilancia?${s}` : "/legalizacao/vigilancia";
+  return s ? `${rota}?${s}` : rota;
 }

@@ -6,7 +6,7 @@ import { useState, useTransition } from "react";
 import { cn } from "@/lib/cn";
 import { formatarCpfCnpj } from "@/lib/formatters";
 import type { FiltroVig, LinhaVig } from "@/lib/vigilancia";
-import { PASSOS_VIG, PASSO_VIG_LABEL } from "@/lib/vigilancia-regras";
+import { PASSOS_VIG, rotulosPassos, type TipoCiclo } from "@/lib/vigilancia-regras";
 import { dataBr } from "@/lib/conselho-classe-regras";
 import { confirmarAnaliseVig, dispensarVig } from "@/lib/actions/vigilancia";
 import { Regua } from "../conselho/Regua";
@@ -18,6 +18,7 @@ const PROXIMA: Record<string, string> = {
   PROTOCOLO: "Registrar protocolo",
   EXIGENCIA: "Responder exigência",
   LICENCA: "Anexar licença",
+  EM_DIA: "Ver",
   CONCLUIDO: "Ver",
   DISPENSADO: "Revisar",
 };
@@ -27,12 +28,14 @@ export function puladosVig(l: { taxaAplica: boolean; exigenciaAplica: boolean })
 }
 
 export function TabelaVig({
+  tipo,
   linhas,
   filtro,
   hrefItem,
   selecionado,
   compacta,
 }: {
+  tipo: TipoCiclo;
   linhas: LinhaVig[];
   filtro: FiltroVig;
   hrefItem: Record<string, string>;
@@ -44,6 +47,8 @@ export function TabelaVig({
   const [pendente, startTransition] = useTransition();
   const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
   const lote = filtro === "ANALISE";
+  const PASSO_VIG_LABEL = rotulosPassos(tipo);
+  const proxima = (passo: string) => (tipo === "ALVARA" && passo === "LICENCA" ? "Anexar alvará" : PROXIMA[passo]);
   const ids = [...marcados];
 
   function rodar(fn: () => Promise<{ ok: true; mensagem?: string } | { ok: false; erro: string }>) {
@@ -78,14 +83,17 @@ export function TabelaVig({
               className="rounded-md border border-border bg-surface px-3 py-1.5 font-medium hover:bg-surface-muted disabled:opacity-40"
               onClick={() => rodar(() => confirmarAnaliseVig(ids))}
             >
-              Precisa de licença
+              {tipo === "ALVARA" ? "Precisa de alvará" : "Precisa de licença"}
             </button>
             <button
               type="button"
               disabled={!ids.length || pendente}
               className="rounded-md border border-border bg-surface px-3 py-1.5 font-medium hover:bg-surface-muted disabled:opacity-40"
               onClick={() => {
-                const m = prompt("Motivo da dispensa (vale para todas as selecionadas):", "Não exerce atividade sujeita à Vigilância Sanitária");
+                const m = prompt(
+                  "Motivo da dispensa (vale para todas as selecionadas):",
+                  tipo === "ALVARA" ? "Não tem estabelecimento próprio" : "Não exerce atividade sujeita à Vigilância Sanitária",
+                );
                 if (m) rodar(() => dispensarVig(ids, m));
               }}
             >
@@ -148,6 +156,10 @@ export function TabelaVig({
                     {formatarCpfCnpj(l.documento) ?? "—"}
                   </div>
                   {l.pendencia && <div className="mt-0.5 text-xs font-medium text-danger">Pendência: {l.pendencia}</div>}
+                  {l.passo === "EM_DIA" && <div className="mt-0.5 text-[11px] text-success">Em dia{l.vencimentoOrigem ? ` · ${l.vencimentoOrigem}` : ""}</div>}
+                  {l.motivoAbertura === "ALTERACAO" && l.passo !== "EM_DIA" && (
+                    <div className="mt-0.5 text-[11px] font-medium text-warning">Reaberta por alteração contratual</div>
+                  )}
                   {l.passo === "DISPENSADO" && l.dispensaMotivo && <div className="mt-0.5 text-[11px] text-foreground/50">{l.dispensaMotivo}</div>}
                   {l.alertas.map((a) => (
                     <div key={a} className={cn("mt-0.5 text-[11px]", /^(tem |Nenhum CNAE)/.test(a) ? "text-foreground/45" : "text-warning")}>
@@ -157,7 +169,13 @@ export function TabelaVig({
                 </td>
                 <td className="px-3 py-2.5 text-xs text-foreground/70">{l.municipio}</td>
                 <td className="px-3 py-3">
-                  <Regua passo={l.passo} pendencia={!!l.pendencia} passos={PASSOS_VIG} rotulos={PASSO_VIG_LABEL} pulados={puladosVig(l)} />
+                  <Regua
+                    passo={l.passo === "EM_DIA" ? "CONCLUIDO" : l.passo}
+                    pendencia={!!l.pendencia}
+                    passos={PASSOS_VIG}
+                    rotulos={PASSO_VIG_LABEL}
+                    pulados={l.passo === "EM_DIA" ? [...PASSOS_VIG].slice(1) : puladosVig(l)}
+                  />
                   <div className="mt-1 text-[11px] text-foreground/50">{PASSO_VIG_LABEL[l.passo]}</div>
                 </td>
                 {!compacta && (
@@ -166,7 +184,7 @@ export function TabelaVig({
                     {l.venceEm ? (
                       <div
                         className={cn(
-                          l.passo === "CONCLUIDO" || l.passo === "DISPENSADO"
+                          l.passo === "CONCLUIDO" || l.passo === "DISPENSADO" || l.passo === "EM_DIA"
                             ? "text-foreground/60"
                             : l.dias! < 0
                               ? "font-semibold text-danger"
@@ -176,7 +194,7 @@ export function TabelaVig({
                         )}
                       >
                         vence {dataBr(l.venceEm)}
-                        {l.passo !== "CONCLUIDO" && l.passo !== "DISPENSADO" && l.dias != null && (
+                        {!["CONCLUIDO", "DISPENSADO", "EM_DIA"].includes(l.passo) && l.dias != null && (
                           <span> · {l.dias < 0 ? `vencida há ${-l.dias}d` : `em ${l.dias}d`}</span>
                         )}
                       </div>
@@ -188,7 +206,7 @@ export function TabelaVig({
                 )}
                 <td className="px-3 py-2.5 text-right">
                   <Link href={hrefItem[l.id]} className="whitespace-nowrap text-xs font-medium text-brand hover:underline">
-                    {PROXIMA[l.passo]} →
+                    {proxima(l.passo)} →
                   </Link>
                 </td>
               </tr>
