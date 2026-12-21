@@ -237,9 +237,13 @@ export type MensagemRecebida = { wamid: string; de: string; tipo: string; texto:
 
 const LIMITE_ECO = 400;
 
-/** Áudio → texto. Devolve null (e avisa a pessoa) quando não deu para transcrever. */
-async function textoDoAudio(m: MensagemRecebida): Promise<string | null> {
+/**
+ * Áudio → texto. Devolve null (e avisa a pessoa) quando não deu para
+ * transcrever; o motivo vai para a telemetria (painel do Alfred).
+ */
+async function textoDoAudio(m: MensagemRecebida, t: Telemetria): Promise<string | null> {
   if (!transcricaoAtiva()) {
+    t.erro = "Áudio: transcrição desligada (falta WHATSAPP_TRANSCRICAO_API_KEY na Vercel).";
     await enviarTexto(m.de, "Ainda não estou ouvindo áudio por aqui. Manda por escrito, por favor.");
     return null;
   }
@@ -248,12 +252,14 @@ async function textoDoAudio(m: MensagemRecebida): Promise<string | null> {
     const { dados, mime } = await baixarMidia(m.audioId);
     const texto = await transcreverAudio(dados, mime);
     if (!texto) {
+      t.erro = "Áudio: a transcrição voltou vazia.";
       await enviarTexto(m.de, "Não consegui entender o áudio. Pode mandar de novo ou escrever?");
       return null;
     }
     return texto;
   } catch (e) {
     console.error("[assistente-whatsapp] transcrição:", e instanceof Error ? e.message : e);
+    t.erro = `Áudio: ${(e instanceof Error ? e.message : String(e)).slice(0, 500)}`;
     await enviarTexto(m.de, "Não consegui ouvir esse áudio agora. Pode mandar por escrito?");
     return null;
   }
@@ -290,7 +296,7 @@ export async function responderMensagem(m: MensagemRecebida, t: Telemetria = {})
   let texto: string;
   let veioDeAudio = false;
   if (m.tipo === "audio") {
-    const transcrito = await textoDoAudio(m);
+    const transcrito = await textoDoAudio(m, t);
     if (!transcrito) {
       t.tipo = "audio_falhou";
       return "audio_nao_transcrito";
