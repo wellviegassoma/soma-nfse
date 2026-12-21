@@ -17,7 +17,7 @@ const LIMITE_ATRASO_DIAS = 30;
 const MAX_POR_EXECUCAO = 150;
 
 /**
- * Todo dia: abre o processo de renovação de cada licença que entrou na
+ * Todo dia (só CNES desde 21/12/2026): abre o processo de renovação de cada licença que entrou na
  * janela de antecedência da regra do tipo/município (padrão 60 dias) e
  * ainda não tem renovação aberta. Idempotente — o índice único de
  * "uma renovação aberta por empresa+tipo" impede duplicar.
@@ -34,7 +34,9 @@ async function executar(request: Request) {
         .from("companies")
         .select("id, municipality_ibge_code, legalizacao_documentos(tipo_id, data_vencimento)")
         .eq("ativa", true),
-      admin.from("legalizacao_tipos_documento").select("id, aplica_a_todas").eq("ativo", true),
+      // Só CNES (21/12/2026): Vigilância, Alvará e Conselho têm aba própria com
+      // obrigação anual; abrir "renovação" para eles duplicaria o trabalho.
+      admin.from("legalizacao_tipos_documento").select("id, aplica_a_todas").eq("ativo", true).eq("nome", "CNES"),
       admin.from("legalizacao_tipos_empresas_excecao").select("company_id, tipo_id, aplicavel"),
       admin.from("legalizacao_regras_vencimento").select("*"),
       admin

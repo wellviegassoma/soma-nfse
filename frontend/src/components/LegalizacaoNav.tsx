@@ -4,19 +4,20 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/cn";
 
+// "Alvarás e licenças", "Renovações" e "Regras de vencimento" saíram do menu
+// em 21/12/2026: cada licença tem a sua aba (CNES, Conselho, Vigilância,
+// Alvará) com calendário próprio. As páginas continuam no endereço (e os
+// links "Ver renovação" do CNES seguem funcionando).
 const TABS = [
   { href: "/legalizacao", label: "Visão geral", exact: true },
-  { href: "/legalizacao/licencas", label: "Alvarás e licenças" },
   { href: "/legalizacao/cnes", label: "CNES" },
   { href: "/legalizacao/conselho", label: "Conselho de Classe" },
   { href: "/legalizacao/vigilancia", label: "Vigilância Sanitária" },
   { href: "/legalizacao/alvara", label: "Alvará de Funcionamento" },
-  { href: "/legalizacao/renovacoes", label: "Renovações" },
   { href: "/legalizacao/processos", label: "Processos" },
   { href: "/legalizacao/sei", label: "SEI" },
   { href: "/legalizacao/fluxos", label: "Fluxos", editarOnly: true },
   { href: "/legalizacao/tipos", label: "Tipos de documento" },
-  { href: "/legalizacao/regras", label: "Regras de vencimento", editarOnly: true },
 ];
 
 export function LegalizacaoNav({ podeEditar }: { podeEditar: boolean }) {
