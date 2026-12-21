@@ -26,6 +26,50 @@ function mapEmpresas(rows: EmpresaRow[] | null | undefined): EmpresaDaReuniao[] 
     .sort((a, b) => Number(b.principal) - Number(a.principal) || (a.codigo ?? "").localeCompare(b.codigo ?? ""));
 }
 
+export type Termometro = "SATISFEITO" | "NEUTRO" | "ATENCAO" | "RISCO";
+
+/** Parecer do sócio sobre a reunião. Só volta para quem vê a ficha (RLS). */
+export type ParecerReuniao = {
+  termometro: Termometro | null;
+  parecer: string | null;
+  proximaEm: string | null;
+  proximaPauta: string | null;
+  autor: string | null;
+  atualizadoEm: string;
+};
+
+type ParecerRow = {
+  reuniao_id: string;
+  termometro: Termometro | null;
+  parecer: string | null;
+  proxima_em: string | null;
+  proxima_pauta: string | null;
+  updated_at: string;
+  profiles: { full_name: string | null } | null;
+};
+
+async function pareceresDe(ids: string[]): Promise<Map<string, ParecerReuniao>> {
+  if (ids.length === 0) return new Map();
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("reuniao_pareceres")
+    .select("reuniao_id, termometro, parecer, proxima_em, proxima_pauta, updated_at, profiles!reuniao_pareceres_autor_id_fkey(full_name)")
+    .in("reuniao_id", ids);
+  return new Map(
+    ((data ?? []) as unknown as ParecerRow[]).map((p) => [
+      p.reuniao_id,
+      {
+        termometro: p.termometro,
+        parecer: p.parecer,
+        proximaEm: p.proxima_em,
+        proximaPauta: p.proxima_pauta,
+        autor: p.profiles?.full_name ?? null,
+        atualizadoEm: p.updated_at,
+      },
+    ]),
+  );
+}
+
 const SELECT_EMPRESAS = "reuniao_empresas(principal, companies(id, codigo_cliente, legal_name, trade_name))";
 
 export type LinhaReuniao = {
@@ -127,6 +171,10 @@ export type ReuniaoCompleta = {
   motivoCliente: string | null;
   itens: ItemReuniao[];
   sinais: SinalReuniao[];
+  origem: string;
+  formato: string | null;
+  ataNome: string | null;
+  parecer: ParecerReuniao | null;
 };
 
 const SELECT_ITENS =
@@ -198,7 +246,7 @@ export async function carregarReuniao(id: string): Promise<ReuniaoCompleta | nul
   const { data: r } = await supabase
     .from("reunioes")
     .select(
-      `id, titulo, titulo_original, realizada_em, duracao_min, participantes, status, tipo, link, resumo, decisoes, texto, erro, custo_usd, confianca, motivo_cliente, ${SELECT_EMPRESAS}`,
+      `id, titulo, titulo_original, realizada_em, duracao_min, participantes, status, tipo, link, resumo, decisoes, texto, erro, custo_usd, confianca, motivo_cliente, origem, formato, ata_nome_arquivo, ${SELECT_EMPRESAS}`,
     )
     .eq("id", id)
     .maybeSingle();
@@ -220,12 +268,16 @@ export async function carregarReuniao(id: string): Promise<ReuniaoCompleta | nul
     custo_usd: number | null;
     confianca: string | null;
     motivo_cliente: string | null;
+    origem: string;
+    formato: string | null;
+    ata_nome_arquivo: string | null;
     reuniao_empresas: EmpresaRow[];
   };
 
-  const [{ data: itens }, { data: sinais }] = await Promise.all([
+  const [{ data: itens }, { data: sinais }, pareceres] = await Promise.all([
     supabase.from("reuniao_itens").select(SELECT_ITENS).eq("reuniao_id", id).order("ordem"),
     supabase.from("reuniao_sinais").select("id, tipo, texto, etiqueta, pessoa_nome, trecho, minuto, status, reuniao_id, ordem").eq("reuniao_id", id).order("ordem"),
+    pareceresDe([id]),
   ]);
 
   return {
@@ -248,6 +300,10 @@ export async function carregarReuniao(id: string): Promise<ReuniaoCompleta | nul
     motivoCliente: row.motivo_cliente,
     itens: ((itens ?? []) as unknown as ItemRow[]).map(mapItem),
     sinais: ((sinais ?? []) as SinalRow[]).map((s) => mapSinal(s, row.realizada_em)),
+    origem: row.origem,
+    formato: row.formato,
+    ataNome: row.ata_nome_arquivo,
+    parecer: pareceres.get(id) ?? null,
   };
 }
 
@@ -263,9 +319,15 @@ export type ReuniaoDaEmpresa = {
   /** As outras empresas a que a mesma reunião também vale. */
   outrasEmpresas: EmpresaDaReuniao[];
   itens: ItemReuniao[];
+  origem: string;
+  formato: string | null;
+  ataNome: string | null;
+  parecer: ParecerReuniao | null;
 };
 
-export async function reunioesDaEmpresa(companyId: string): Promise<{ reunioes: ReuniaoDaEmpresa[]; sinaisAbertos: SinalReuniao[] }> {
+export async function reunioesDaEmpresa(
+  companyId: string,
+): Promise<{ reunioes: ReuniaoDaEmpresa[]; sinaisAbertos: SinalReuniao[] }> {
   const supabase = await createClient();
   const { data: ids } = await supabase.from("reuniao_empresas").select("reuniao_id").eq("company_id", companyId);
   const reuniaoIds = (ids ?? []).map((x) => x.reuniao_id as string);
@@ -273,9 +335,11 @@ export async function reunioesDaEmpresa(companyId: string): Promise<{ reunioes: 
 
   const { data } = await supabase
     .from("reunioes")
-    .select(`id, titulo, titulo_original, realizada_em, duracao_min, participantes, status, resumo, link, ${SELECT_EMPRESAS}, reuniao_itens(${SELECT_ITENS})`)
+    .select(
+      `id, titulo, titulo_original, realizada_em, duracao_min, participantes, status, resumo, link, origem, formato, ata_nome_arquivo, ${SELECT_EMPRESAS}, reuniao_itens(${SELECT_ITENS})`,
+    )
     .in("id", reuniaoIds)
-    .in("status", ["APROVADA", "PARA_REVISAR"])
+    .in("status", ["APROVADA", "PARA_REVISAR", "PROCESSANDO", "ERRO"])
     .order("realizada_em", { ascending: false, nullsFirst: false })
     .limit(50);
   const reunioes = ((data ?? []) as unknown as {
@@ -288,9 +352,15 @@ export async function reunioesDaEmpresa(companyId: string): Promise<{ reunioes: 
     status: StatusReuniao;
     resumo: string | null;
     link: string | null;
+    origem: string;
+    formato: string | null;
+    ata_nome_arquivo: string | null;
     reuniao_empresas: EmpresaRow[];
     reuniao_itens: ItemRow[];
-  }[]).map((r) => ({
+  }[])
+    // Gemini que deu erro fica na fila de revisão; na página da empresa, só as registradas aqui.
+    .filter((r) => r.status === "APROVADA" || r.status === "PARA_REVISAR" || r.origem === "MANUAL")
+    .map((r) => ({
     id: r.id,
     titulo: r.titulo || r.titulo_original || "Reunião",
     realizadaEm: r.realizada_em,
@@ -302,7 +372,13 @@ export async function reunioesDaEmpresa(companyId: string): Promise<{ reunioes: 
     outrasEmpresas: mapEmpresas(r.reuniao_empresas).filter((e) => e.id !== companyId),
     // Itens de todas as empresas da reunião: a conversa é uma só.
     itens: (r.reuniao_itens ?? []).map(mapItem).filter((i) => i.status !== "DESCARTADO"),
+    origem: r.origem,
+    formato: r.formato,
+    ataNome: r.ata_nome_arquivo,
+    parecer: null as ParecerReuniao | null,
   }));
+  const pareceres = await pareceresDe(reunioes.map((r) => r.id));
+  for (const r of reunioes) r.parecer = pareceres.get(r.id) ?? null;
 
   const aprovadas = reunioes.filter((r) => r.status === "APROVADA").map((r) => r.id);
   let sinaisAbertos: SinalReuniao[] = [];

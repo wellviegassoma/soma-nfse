@@ -204,15 +204,18 @@ const RespostaReuniao = z.object({
 });
 export type ReuniaoIA = z.infer<typeof RespostaReuniao>;
 
-function instrucoes(departamentos: string[], equipe: string[]): string {
-  return `Você é o assistente de relacionamento da SOMA Contabilidade (escritório contábil de Petrópolis/RJ especializado em profissionais e empresas da saúde). Você recebe as "Anotações do Gemini" de uma reunião do Google Meet (resumo, decisões, próximas etapas e a transcrição com nome de quem fala e marcações de tempo HH:MM:SS) e prepara o registro para um sócio revisar.
+function instrucoes(departamentos: string[], equipe: string[], ata: boolean): string {
+  const fonte = ata
+    ? `Você recebe a ATA (ou anotações) de uma reunião com cliente, escrita ou anexada por um sócio da SOMA ao registrá-la no sistema. Normalmente não há transcrição nem marcação de tempo: use minuto = null e, em "trecho", a frase da ata que comprova o item. A empresa do cliente já foi escolhida pelo sócio: o tipo é CLIENTE e empresa_id é a empresa marcada como [ESCOLHIDA] entre os candidatos.`
+    : `Você recebe as "Anotações do Gemini" de uma reunião do Google Meet (resumo, decisões, próximas etapas e a transcrição com nome de quem fala e marcações de tempo HH:MM:SS).`;
+  return `Você é o assistente de relacionamento da SOMA Contabilidade (escritório contábil de Petrópolis/RJ especializado em profissionais e empresas da saúde). ${fonte} Você prepara o registro para um sócio revisar.
 
 Equipe da SOMA (nunca são o cliente): ${equipe.join(", ")}.
 Departamentos possíveis: ${departamentos.join(", ")}.
 
 Regras:
 - Escreva em português do Brasil, frases curtas e concretas. Não invente nada que não esteja na conversa.
-- O resumo do Gemini ajuda, mas confira tudo na transcrição: ele erra nomes e atribuições.
+- Se houver resumo do Gemini, ele ajuda, mas confira tudo na transcrição: ele erra nomes e atribuições.
 - Cliente: o cliente é sempre uma EMPRESA da carteira. Escolha empresa_id SOMENTE entre os candidatos fornecidos. Se nenhum servir, null. Confiança ALTA só quando o nome de quem falou ou a empresa citada bate claramente.
 - Itens: só o que ficou combinado de ser feito. TAREFA_EQUIPE = trabalho da equipe da SOMA; COMPROMISSO_SOCIO = algo que o sócio da SOMA (quem conduz a reunião) prometeu pessoalmente; PENDENCIA_CLIENTE = o cliente ficou de mandar, responder ou decidir; DECISAO = decidido, sem ação. Não repita o mesmo item com outras palavras.
 - Sinais: só o que ajuda a cuidar da relação na próxima conversa — elogio ou reclamação sobre a SOMA, oportunidade de serviço, risco (insatisfação, concorrente, atraso), informação estratégica (planos, família no negócio, patrimônio, sucessão), preferência de comunicação, papel de cada pessoa (quem decide, quem manda documentos). Máximo de 8 sinais.
@@ -233,12 +236,15 @@ export async function lerReuniaoComIA(params: {
   candidatos: Candidato[];
   departamentos: string[];
   equipe: string[];
+  /** Ata registrada à mão: a empresa já está escolhida. */
+  empresaEscolhida?: string | null;
+  participantes?: string[];
 }): Promise<{ resposta: ReuniaoIA; custoUsd: number | null }> {
   const listaCandidatos = params.candidatos.length
     ? params.candidatos
         .map(
           (c) =>
-            `- companyId=${c.companyId} | #${c.codigo ?? "?"} ${c.nome} | sócios: ${c.socios.join(", ") || "—"} | pistas: ${c.motivos.join("; ")}`,
+            `- companyId=${c.companyId}${c.companyId === params.empresaEscolhida ? " [ESCOLHIDA]" : ""} | #${c.codigo ?? "?"} ${c.nome} | sócios: ${c.socios.join(", ") || "—"} | pistas: ${c.motivos.join("; ")}`,
         )
         .join("\n")
     : "(nenhum candidato encontrado na carteira)";
@@ -246,11 +252,11 @@ export async function lerReuniaoComIA(params: {
   const r = await generateText({
     model: anthropic(MODELO_REUNIAO),
     output: Output.object({ schema: RespostaReuniao }),
-    instructions: instrucoes(params.departamentos, params.equipe),
+    instructions: instrucoes(params.departamentos, params.equipe, !!params.empresaEscolhida),
     messages: [
       {
         role: "user",
-        content: `Título do documento: ${params.titulo}\nData da reunião: ${params.realizadaEm ?? "desconhecida"}\n\nCandidatos a cliente:\n${listaCandidatos}\n\n--- DOCUMENTO ---\n${params.texto.slice(0, LIMITE_TEXTO)}`,
+        content: `Título do documento: ${params.titulo}\nData da reunião: ${params.realizadaEm ?? "desconhecida"}${params.participantes?.length ? `\nParticipantes informados: ${params.participantes.join(", ")}` : ""}\n\nCandidatos a cliente:\n${listaCandidatos}\n\n--- DOCUMENTO ---\n${params.texto.slice(0, LIMITE_TEXTO)}`,
       },
     ],
     maxOutputTokens: 8000,
@@ -268,10 +274,14 @@ export async function lerReuniaoComIA(params: {
 export async function processarReuniao(admin: SupabaseClient, reuniaoId: string): Promise<void> {
   const { data: reuniao } = await admin
     .from("reunioes")
-    .select("id, titulo_original, texto, realizada_em")
+    .select("id, titulo_original, texto, realizada_em, origem, company_principal_id, participantes")
     .eq("id", reuniaoId)
     .single();
   if (!reuniao?.texto) return;
+  // Registrada à mão na página da empresa: a empresa é a escolhida, nunca adivinhada.
+  const manual = reuniao.origem === "MANUAL";
+  const escolhida = manual ? ((reuniao.company_principal_id as string | null) ?? null) : null;
+  const informados = manual ? ((reuniao.participantes as string[] | null) ?? []) : [];
 
   try {
     const [{ data: deptos }, { data: perfis }] = await Promise.all([
@@ -287,8 +297,21 @@ export async function processarReuniao(admin: SupabaseClient, reuniaoId: string)
       .filter((p) => p.profiles?.full_name)
       .map((p) => ({ id: p.user_id, nome: p.profiles!.full_name! }));
 
-    const nomesFalantes = falantes(reuniao.texto);
+    const nomesFalantes = [...new Set([...informados, ...falantes(reuniao.texto)])];
     const { candidatos, empresasDosFalantes } = await candidatosDaReuniao(admin, reuniao.texto, nomesFalantes, equipe.map((e) => e.nome));
+    if (escolhida && !candidatos.some((c) => c.companyId === escolhida)) {
+      const { data: e } = await admin.from("companies").select("id, codigo_cliente, legal_name, trade_name").eq("id", escolhida).single();
+      if (e) {
+        candidatos.unshift({
+          companyId: e.id,
+          codigo: e.codigo_cliente,
+          nome: e.trade_name || e.legal_name,
+          socios: [],
+          pontos: 100,
+          motivos: ["escolhida por quem registrou"],
+        });
+      }
+    }
     const { resposta, custoUsd } = await lerReuniaoComIA({
       titulo: reuniao.titulo_original ?? "",
       realizadaEm: reuniao.realizada_em,
@@ -296,12 +319,15 @@ export async function processarReuniao(admin: SupabaseClient, reuniaoId: string)
       candidatos,
       departamentos: departamentos.map((d) => d.nome),
       equipe: equipe.map((e) => e.nome),
+      empresaEscolhida: escolhida,
+      participantes: informados,
     });
 
-    const principal = candidatos.find((c) => c.companyId === resposta.empresa_id) ?? null;
+    const principal = candidatos.find((c) => c.companyId === (escolhida ?? resposta.empresa_id)) ?? null;
     // Evento, conversa interna, ou documento sem nada aproveitável (ex.: reunião sem transcrição).
     const vazia = resposta.tipo === "OUTRO" && resposta.itens.length === 0 && resposta.sinais.length === 0;
-    const ignorar = resposta.tipo === "EVENTO" || resposta.tipo === "INTERNA" || vazia;
+    // Quem registrou à mão quer a reunião: nunca ignora.
+    const ignorar = !manual && (resposta.tipo === "EVENTO" || resposta.tipo === "INTERNA" || vazia);
 
     // Empresas da reunião: a principal + todas as dos falantes que são sócios/pessoas dela.
     const empresas = new Set<string>();
@@ -382,11 +408,11 @@ export async function processarReuniao(admin: SupabaseClient, reuniaoId: string)
     await admin
       .from("reunioes")
       .update({
-        tipo: resposta.tipo,
+        tipo: manual ? "CLIENTE" : resposta.tipo,
         status: ignorar ? "IGNORADA" : "PARA_REVISAR",
         company_principal_id: principal?.companyId ?? null,
-        confianca: resposta.confianca,
-        motivo_cliente: resposta.motivo_cliente,
+        confianca: manual ? null : resposta.confianca,
+        motivo_cliente: manual ? null : resposta.motivo_cliente,
         titulo: resposta.titulo.slice(0, 120),
         resumo: resposta.resumo,
         decisoes: resposta.decisoes,

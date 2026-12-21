@@ -14,6 +14,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { requirePermissao, requireUser } from "@/lib/auth";
 import { normalizarNome } from "@/lib/relacionamento";
 import { processarReuniao } from "@/lib/relacionamento-gemini";
+import { textoDaAta } from "@/lib/relacionamento-ata";
 import { uuidLike } from "@/lib/zod-helpers";
 
 type Resultado = { error?: string };
@@ -276,5 +277,104 @@ export async function reprocessarReuniao(reuniaoId: string): Promise<Resultado> 
   await admin.from("reunioes").update({ status: "PROCESSANDO", erro: null }).eq("id", reuniaoId);
   after(() => processarReuniao(admin, reuniaoId));
   await revalidar(reuniaoId);
+  return {};
+}
+
+// ------------------------------------------------- registrar à mão (Fase 2b)
+
+const registrarSchema = z.object({
+  companyId: uuidLike,
+  realizadaEm: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "Data inválida."),
+  formato: z.enum(["PRESENCIAL", "MEET", "TELEFONE", "VIDEO"]),
+  participantes: z.array(z.string().trim().min(2).max(80)).max(20),
+  texto: z.string().trim().max(400_000).optional(),
+  blobPathname: z.string().startsWith("reunioes/").max(500).optional(),
+  nomeArquivo: z.string().trim().max(200).optional(),
+});
+
+/**
+ * Reunião registrada na página da empresa, com a ata (arquivo e/ou texto colado).
+ * A empresa vem fixada; a IA lê a ata depois de responder e a reunião fica PARA_REVISAR.
+ */
+export async function registrarReuniao(input: z.input<typeof registrarSchema>): Promise<Resultado & { id?: string }> {
+  await requirePermissao("relacionamento.ver");
+  const user = await requireUser();
+  const p = registrarSchema.safeParse(input);
+  if (!p.success) return { error: p.error.issues[0]?.message ?? "Dados inválidos." };
+  const d = p.data;
+  if (!d.texto && !d.blobPathname) return { error: "Anexe a ata ou cole o texto." };
+
+  const supabase = await createClient();
+  const { data: pode } = await supabase.rpc("pode_ver_ficha_empresa", { p_company_id: d.companyId });
+  if (!pode) return { error: "Só os sócios e o responsável do cliente registram reuniões." };
+
+  let texto = d.texto ?? "";
+  if (d.blobPathname) {
+    const lido = await textoDaAta(d.blobPathname, d.nomeArquivo ?? "");
+    if ("error" in lido) {
+      if (!texto) return { error: lido.error };
+    } else {
+      texto = texto ? `${lido.texto}\n\n--- Observações de quem registrou ---\n${texto}` : lido.texto;
+    }
+  }
+  if (texto.replace(/\s+/g, " ").length < 40) return { error: "A ata está curta demais para a IA ler." };
+
+  const admin = createAdminClient();
+  const { data: empresa } = await admin.from("companies").select("trade_name, legal_name").eq("id", d.companyId).single();
+  const formatoNome = { PRESENCIAL: "presencial", MEET: "Google Meet", TELEFONE: "telefone", VIDEO: "vídeo" }[d.formato];
+  const { data: r, error } = await admin
+    .from("reunioes")
+    .insert({
+      origem: "MANUAL",
+      formato: d.formato,
+      titulo_original: `Reunião ${formatoNome} — ${empresa?.trade_name || empresa?.legal_name || "cliente"}`,
+      realizada_em: `${d.realizadaEm}:00-03:00`,
+      participantes: d.participantes,
+      texto,
+      company_principal_id: d.companyId,
+      ata_blob_pathname: d.blobPathname ?? null,
+      ata_nome_arquivo: d.blobPathname ? (d.nomeArquivo ?? "ata") : null,
+      criada_por: user.id,
+      status: "PROCESSANDO",
+    })
+    .select("id")
+    .single();
+  if (error || !r) return { error: `Não foi possível registrar: ${error?.message ?? ""}` };
+  await admin.from("reuniao_empresas").insert({ reuniao_id: r.id, company_id: d.companyId, principal: true });
+
+  after(() => processarReuniao(admin, r.id));
+  revalidatePath(`/admin/relacionamento/${d.companyId}`);
+  revalidatePath(`/admin/empresas/${d.companyId}/relacionamento`);
+  return { id: r.id };
+}
+
+// ------------------------------------------------------------- parecer
+
+const parecerSchema = z.object({
+  reuniaoId: uuidLike,
+  termometro: z.enum(["SATISFEITO", "NEUTRO", "ATENCAO", "RISCO"]).nullable(),
+  parecer: z.string().trim().max(5000).nullable(),
+  proximaEm: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+  proximaPauta: z.string().trim().max(2000).nullable(),
+});
+
+/** Parecer do sócio sobre a reunião. RLS: só quem vê a ficha (pode_ver_ficha_reuniao). */
+export async function salvarParecerReuniao(input: z.input<typeof parecerSchema>): Promise<Resultado> {
+  await requirePermissao("relacionamento.ver");
+  const user = await requireUser();
+  const p = parecerSchema.safeParse(input);
+  if (!p.success) return { error: p.error.issues[0]?.message ?? "Dados inválidos." };
+  const d = p.data;
+  const supabase = await createClient();
+  const { error } = await supabase.from("reuniao_pareceres").upsert({
+    reuniao_id: d.reuniaoId,
+    termometro: d.termometro,
+    parecer: d.parecer || null,
+    proxima_em: d.proximaEm,
+    proxima_pauta: d.proximaPauta || null,
+    autor_id: user.id,
+  });
+  if (error) return { error: "Só os sócios e o responsável do cliente escrevem o parecer." };
+  await revalidar(d.reuniaoId);
   return {};
 }

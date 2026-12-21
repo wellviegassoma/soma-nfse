@@ -7,7 +7,9 @@ import { ArrowUpRight, Eye, EyeOff, Pencil } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { salvarFichaEmpresa } from "@/lib/actions/relacionamento";
 import type { EmpresaCompleta } from "@/lib/relacionamento";
+import type { Termometro } from "@/lib/relacionamento-reunioes";
 import { BotaoTexto, campo, Erro, iniciais } from "./ui";
+import { SeloTermometro } from "./Parecer";
 
 const CLASSE_COR: Record<string, string> = {
   A: "border-success bg-success-soft text-success",
@@ -17,12 +19,15 @@ const CLASSE_COR: Record<string, string> = {
 
 export function Cabecalho({
   empresa,
+  termometro,
   equipe,
   modoReuniao,
   setModoReuniao,
   mostrarLinkEmpresa,
 }: {
   empresa: EmpresaCompleta;
+  /** Do parecer mais recente (só chega para quem vê a ficha). */
+  termometro: Termometro | null;
   equipe: { id: string; nome: string }[];
   modoReuniao: boolean;
   setModoReuniao: (v: boolean) => void;
@@ -90,6 +95,13 @@ export function Cabecalho({
             )}
           </div>
         </div>
+
+        {termometro && !modoReuniao && (
+          <div className="flex flex-col items-center gap-1 rounded-xl border border-border px-3 py-2" title="Do parecer da última reunião">
+            <span className="text-[11px] font-medium text-foreground/50">Termômetro</span>
+            <SeloTermometro valor={termometro} />
+          </div>
+        )}
 
         {ficha && !modoReuniao && (
           <div className="flex flex-col items-center gap-1 rounded-xl border border-border px-3 py-2">

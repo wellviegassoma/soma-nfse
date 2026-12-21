@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -12,6 +12,7 @@ import {
   ChevronDown,
   FileText,
   Lightbulb,
+  Paperclip,
   ListChecks,
   RefreshCw,
   Sparkles,
@@ -32,6 +33,9 @@ import {
 } from "@/lib/actions/relacionamento-reunioes";
 import type { ItemReuniao, ReuniaoCompleta, SinalReuniao } from "@/lib/relacionamento-reunioes";
 import { BuscaEmpresa, campo, Erro, Secao } from "../../_componentes/ui";
+import { BlocoParecer } from "../../_componentes/Parecer";
+
+const FORMATO: Record<string, string> = { PRESENCIAL: "Presencial", MEET: "Google Meet", VIDEO: "Chamada de vídeo", TELEFONE: "Telefone" };
 
 const TIPO_ITEM: Record<ItemReuniao["tipo"], { rotulo: string; cor: string }> = {
   TAREFA_EQUIPE: { rotulo: "Tarefa da equipe", cor: "bg-brand-soft text-brand" },
@@ -248,6 +252,14 @@ export function RevisaoReuniao({
   const [pendente, startTransition] = useTransition();
 
   const editavel = podeRevisar && reuniao.status === "PARA_REVISAR";
+  const manual = reuniao.origem === "MANUAL";
+
+  // Enquanto a IA lê a ata, a página se atualiza sozinha.
+  useEffect(() => {
+    if (reuniao.status !== "PROCESSANDO") return;
+    const t = setInterval(() => router.refresh(), 4000);
+    return () => clearInterval(t);
+  }, [reuniao.status, router]);
   const acoes = reuniao.itens.filter((i) => i.tipo !== "DECISAO");
 
   function mexerEmpresa(acao: () => Promise<{ error?: string }>) {
@@ -299,12 +311,24 @@ export function RevisaoReuniao({
           <div className="min-w-0">
             <h1 className="text-xl font-semibold text-foreground">{reuniao.titulo}</h1>
             <p className="text-sm text-foreground/60">
+              {manual ? `${FORMATO[reuniao.formato ?? ""] ?? "Registrada à mão"} · ` : ""}
               {dataHora(reuniao.realizadaEm)}
               {reuniao.duracaoMin ? ` · ${reuniao.duracaoMin} min` : ""}
               {reuniao.participantes.length ? ` · ${reuniao.participantes.join(", ")}` : ""}
             </p>
           </div>
           <div className="flex items-center gap-2">
+            {reuniao.ataNome && (
+              <a
+                href={`/api/relacionamento/reunioes/${reuniao.id}/ata`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex max-w-[220px] items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground/70 hover:bg-surface-muted"
+                title={reuniao.ataNome}
+              >
+                <Paperclip className="h-3 w-3 shrink-0" /> <span className="truncate">{reuniao.ataNome}</span>
+              </a>
+            )}
             {reuniao.link && (
               <a href={reuniao.link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground/70 hover:bg-surface-muted">
                 Gemini <ArrowUpRight className="h-3 w-3" />
@@ -318,7 +342,9 @@ export function RevisaoReuniao({
           </div>
         </div>
         {reuniao.status === "PROCESSANDO" && (
-          <p className="mt-3 rounded-lg bg-brand-soft px-3 py-2 text-sm text-brand">A IA está lendo esta reunião. Atualize a página em um minuto.</p>
+          <p className="mt-3 inline-flex items-center gap-2 rounded-lg bg-brand-soft px-3 py-2 text-sm text-brand">
+            <RefreshCw className="h-3.5 w-3.5 animate-spin" /> A IA está lendo {manual ? "a ata" : "esta reunião"}. A página se atualiza sozinha (leva cerca de meio minuto).
+          </p>
         )}
         {reuniao.status === "ERRO" && <p className="mt-3 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">Falhou: {reuniao.erro}</p>}
         {reuniao.status === "APROVADA" && (
@@ -446,11 +472,13 @@ export function RevisaoReuniao({
         </Secao>
       </div>
 
+      {podeRevisar && <BlocoParecer reuniaoId={reuniao.id} inicial={reuniao.parecer} />}
+
       {reuniao.texto && (
         <section className="rounded-xl border border-border bg-surface shadow-sm">
           <button type="button" onClick={() => setVerTexto((v) => !v)} className="flex w-full cursor-pointer items-center justify-between p-5 text-left">
             <span className="flex items-center gap-2 text-sm font-semibold text-foreground/80">
-              <FileText className="h-4 w-4 text-foreground/40" /> Documento do Gemini (resumo e transcrição)
+              <FileText className="h-4 w-4 text-foreground/40" /> {manual ? "Texto da ata" : "Documento do Gemini (resumo e transcrição)"}
             </span>
             <ChevronDown className={cn("h-4 w-4 text-foreground/40 transition-transform", verTexto && "rotate-180")} />
           </button>
@@ -475,7 +503,7 @@ export function RevisaoReuniao({
             Descartar reunião
           </button>
           <span className="text-xs text-foreground/50">
-            {reuniao.empresas.length === 0 ? "Escolha a empresa para aprovar." : "Itens e sinais descartados não entram."}
+            {reuniao.empresas.length === 0 ? "Escolha a empresa para aprovar." : "Itens e sinais descartados não entram. O parecer fica salvo à parte."}
           </span>
           <Erro texto={erro} />
         </div>

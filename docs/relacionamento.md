@@ -44,6 +44,23 @@ mesmos sócios" (pelo cadastro de pessoas ou QSA), `/admin/relacionamento/reunio
 - Apps Script: `scripts/apps-script-gemini/Codigo.gs` (instruções no topo do arquivo). Precisa do
   segredo também na Vercel antes de instalar.
 
+**Fase 2b — reunião registrada à mão + parecer (21/12/2026)** (migration `fase_dx_reuniao_ata_parecer`).
+Motivo: o Wellington foi registrar uma reunião presencial com a ata na mão e não havia como — o
+modelo só esperava a reunião "chegar" pelo Gemini. Decidido em 21/12:
+- Botão **"Registrar reunião"** na seção Reuniões da página da empresa (quem vê a ficha: sócios e o
+  responsável). A empresa já vem fixada — a IA não adivinha o cliente (as outras empresas do mesmo
+  sócio entram como sempre). Campos: data, formato (presencial, Meet, telefone, vídeo), quem
+  participou e a ata: **PDF, Word (.docx), .txt ou texto colado**. O arquivo fica no Blob privado
+  (`reunioes/…`) e abre por `/api/relacionamento/reunioes/[id]/ata`.
+- A IA lê a ata (mesma leitura do Gemini, com instrução de ata escrita: sem minuto) e a reunião vai
+  direto para a revisão, que se atualiza sozinha enquanto a IA lê.
+- **Meu parecer** (`reuniao_pareceres`, 1 por reunião): termômetro do cliente (Satisfeito, Neutro,
+  Atenção, Em risco), texto livre com a leitura do sócio, data sugerida da próxima conversa e pauta.
+  Só quem vê a ficha (RLS `pode_ver_ficha_reuniao`); a equipe vê só resumo e tarefas. Editável a
+  qualquer momento, também depois de aprovar. O termômetro mais recente aparece no cabeçalho da
+  empresa e a pauta/data em "Para a próxima reunião".
+- PDF escaneado (imagem) ainda não é lido: a tela pede para colar o texto.
+
 ## Objetivo em uma frase
 
 Antes de toda reunião, o Wellington abre **uma página do cliente** e em 30 segundos sabe com quem

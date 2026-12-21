@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Check, CheckCircle2, Clock, Hourglass, MessageSquareWarning, Quote, Sparkles, TrendingUp } from "lucide-react";
+import { AlertTriangle, CalendarClock, Check, CheckCircle2, Clock, Hourglass, MessageSquareWarning, Quote, Sparkles, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { atualizarSinalReuniao } from "@/lib/actions/relacionamento-reunioes";
 import type { EmpresaCompleta, TarefaAberta } from "@/lib/relacionamento";
@@ -84,7 +84,9 @@ function ProximaReuniao({
     });
   }
 
-  const vazio = visiveis.length === 0 && sinaisVisiveis.length === 0;
+  // Pauta combinada no parecer mais recente que tem uma (só para quem vê a ficha).
+  const comPauta = modoReuniao ? null : (reunioes.find((r) => r.parecer?.proximaPauta || r.parecer?.proximaEm) ?? null);
+  const vazio = visiveis.length === 0 && sinaisVisiveis.length === 0 && !comPauta;
 
   return (
     <section className="rounded-xl border-2 border-brand/30 bg-surface p-5 shadow-sm">
@@ -98,6 +100,23 @@ function ProximaReuniao({
         </span>
       </div>
       <p className="mb-4 text-xs text-foreground/50">O que está pendente com o cliente, o que prometemos e o que vale puxar na conversa.</p>
+      {comPauta?.parecer && (
+        <Link
+          href={`/admin/relacionamento/reunioes/${comPauta.id}`}
+          className="mb-3 flex items-start gap-3 rounded-lg border border-brand/25 bg-brand-soft/40 p-3 hover:bg-brand-soft/70"
+        >
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-soft">
+            <CalendarClock className="h-4 w-4 text-brand" aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-brand">
+              Pauta combinada{comPauta.parecer.proximaEm ? ` · conversar até ${dataBr(comPauta.parecer.proximaEm)}` : ""}
+            </p>
+            <p className="whitespace-pre-line text-sm text-foreground">{comPauta.parecer.proximaPauta || "Próxima conversa marcada no parecer."}</p>
+          </div>
+          {comPauta.realizadaEm && <SeloOrigem data={comPauta.realizadaEm} />}
+        </Link>
+      )}
       {vazio ? (
         <div className="flex items-center gap-2 rounded-lg bg-success-soft px-3 py-3 text-sm text-success">
           <CheckCircle2 className="h-4 w-4" /> Nada pendente para esta empresa.
@@ -186,6 +205,7 @@ export function RelacionamentoEmpresa({
     <div className="flex flex-col gap-5">
       <Cabecalho
         empresa={empresa}
+        termometro={reunioes.find((r) => r.parecer?.termometro)?.parecer?.termometro ?? null}
         equipe={equipe}
         modoReuniao={modoReuniao}
         setModoReuniao={setModoReuniao}
@@ -195,7 +215,13 @@ export function RelacionamentoEmpresa({
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="flex flex-col gap-5">
           <ProximaReuniao empresa={empresa} reunioes={reunioes} sinais={sinaisAbertos} modoReuniao={modoReuniao} />
-          <Reunioes reunioes={reunioes} />
+          <Reunioes
+            reunioes={reunioes}
+            companyId={empresa.id}
+            podeRegistrar={empresa.ficha !== null}
+            sugestoes={empresa.pessoas.map((p) => p.nome)}
+            modoReuniao={modoReuniao}
+          />
         </div>
 
         <div className="flex flex-col gap-5">
