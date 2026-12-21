@@ -31,8 +31,11 @@ export function transcricaoAtiva() {
 // gemini-2.5-flash saiu de linha e o flash mais novo não tinha cota grátis.
 
 const GEMINI_API = "https://generativelanguage.googleapis.com/v1beta";
-const GEMINI_MODELO_PADRAO = "gemini-2.5-flash";
-const MAX_TENTATIVAS = 6;
+// Apelidos que o Google mantém apontando para o modelo atual (21/12/2026: o
+// gemini-2.5-flash saiu de linha para contas novas; o próprio erro indicou o
+// gemini-3.5-flash-lite). Tenta nesta ordem; depois, os modelos da conta.
+const GEMINI_PREFERIDOS = ["gemini-flash-latest", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"];
+const MAX_TENTATIVAS = 8;
 let geminiModeloQueFunciona: string | null = null;
 
 /** Modelos da conta para tentar, na ordem de preferência. */
@@ -72,12 +75,17 @@ async function chamarGemini(chave: string, modelo: string, dados: Buffer, tipo: 
 
 async function transcreverComGemini(chave: string, dados: Buffer, tipo: string): Promise<string> {
   const fixo = process.env.WHATSAPP_TRANSCRICAO_GEMINI_MODELO;
-  let fila: string[] = fixo ? [fixo] : [geminiModeloQueFunciona ?? GEMINI_MODELO_PADRAO];
+  let fila: string[] = fixo ? [fixo] : [...new Set([...(geminiModeloQueFunciona ? [geminiModeloQueFunciona] : []), ...GEMINI_PREFERIDOS])];
   let listou = Boolean(fixo);
   const falhas: string[] = [];
   for (let i = 0; i < MAX_TENTATIVAS && fila.length; i++) {
     const modelo = fila.shift()!;
-    const r = await chamarGemini(chave, modelo, dados, tipo);
+    let r = await chamarGemini(chave, modelo, dados, tipo);
+    if (r.status === 503 || r.status === 500) {
+      // Sobrecarga momentânea: uma segunda chance no mesmo modelo.
+      await new Promise((ok) => setTimeout(ok, 1500));
+      r = await chamarGemini(chave, modelo, dados, tipo);
+    }
     if (r.ok) {
       geminiModeloQueFunciona = modelo;
       const j = (await r.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
@@ -89,12 +97,14 @@ async function transcreverComGemini(chave: string, dados: Buffer, tipo: string):
     const corpo = (await r.text().catch(() => "")).replace(/\s+/g, " ");
     falhas.push(`${modelo}: ${r.status} ${corpo.slice(0, 400)}`);
     if (geminiModeloQueFunciona === modelo) geminiModeloQueFunciona = null;
-    // Só 404 (fora de linha), 429 (sem cota) e 400/403 de modelo trocam de modelo.
-    if (![400, 403, 404, 429].includes(r.status)) break;
+    // Fora de linha (404), sem cota (429), sobrecarregado (500/503) ou recusa
+    // do modelo (400/403): passa para o próximo. Chave inválida (401) para.
+    if (![400, 403, 404, 429, 500, 503].includes(r.status)) break;
     if (!listou) {
+      // Depois dos preferidos, os modelos da conta que aceitam áudio.
       listou = true;
-      const tentados = new Set(falhas.map((f) => f.split(":")[0]));
-      fila = (await modelosCandidatos(chave)).filter((m) => !tentados.has(m));
+      const ja = new Set([...falhas.map((f) => f.split(":")[0]), ...fila]);
+      fila = [...fila, ...(await modelosCandidatos(chave)).filter((m) => !ja.has(m))];
     }
   }
   throw new Error(`Gemini não transcreveu. ${falhas.join(" | ")}`.slice(0, 1800));
