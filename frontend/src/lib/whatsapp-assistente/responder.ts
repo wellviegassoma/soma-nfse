@@ -243,7 +243,7 @@ const LIMITE_ECO = 400;
  */
 async function textoDoAudio(m: MensagemRecebida, t: Telemetria): Promise<string | null> {
   if (!transcricaoAtiva()) {
-    t.erro = "Áudio: transcrição desligada (falta WHATSAPP_TRANSCRICAO_API_KEY na Vercel).";
+    t.erro = "Áudio: transcrição desligada (falta WHATSAPP_TRANSCRICAO_GEMINI_KEY na Vercel).";
     await enviarTexto(m.de, "Ainda não estou ouvindo áudio por aqui. Manda por escrito, por favor.");
     return null;
   }
