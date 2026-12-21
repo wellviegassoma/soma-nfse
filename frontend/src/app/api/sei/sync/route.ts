@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { autorizarApi } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { sincronizarSeiVigilanciaTudo } from "@/lib/vigilancia";
 import {
   chaveAndamento,
   classificarSituacao,
@@ -155,7 +156,10 @@ export async function POST(request: Request) {
           })
           .eq("id", corpo.sincronizacao_id);
         if (error) throw error;
-        return NextResponse.json({ ok: true });
+        // Vigilância Sanitária: protocolo, exigência e licença emitida movem
+        // o passo das obrigações sozinhos (antes era só pelo botão da aba).
+        const vigilancia_atualizadas = await sincronizarSeiVigilanciaTudo();
+        return NextResponse.json({ ok: true, vigilancia_atualizadas });
       }
     }
   } catch (error) {

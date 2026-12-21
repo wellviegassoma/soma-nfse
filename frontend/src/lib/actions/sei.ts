@@ -9,6 +9,7 @@ import { createClient } from "@/lib/supabase/server";
 import { requirePermissao } from "@/lib/auth";
 import type { ActionState } from "@/lib/actions/auth";
 import { IBGE_PETROPOLIS } from "@/lib/sei-labels";
+import { sincronizarSeiVigilanciaTudo } from "@/lib/vigilancia";
 
 const SITUACOES = ["EM_ANDAMENTO", "EXIGENCIA", "LICENCA_EMITIDA", "CONCLUIDO"] as const;
 
@@ -120,7 +121,10 @@ export async function atualizarSituacaoManualSei(formData: FormData) {
     .eq("id", processoId)
     .is("sincronizado_em", null);
   if (error) throw error;
+  // A obrigação da Vigilância ligada a este processo acompanha a situação.
+  await sincronizarSeiVigilanciaTudo();
   revalidatePath("/legalizacao/sei", "layout");
+  revalidatePath("/legalizacao/vigilancia");
 }
 
 /** Andamento lançado à mão (ligação, ida ao balcão, exigência recebida por fora…). */

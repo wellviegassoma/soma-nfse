@@ -299,6 +299,26 @@ export async function sincronizarSeiVigilancia(ano: number): Promise<number> {
   return movidos;
 }
 
+/**
+ * Roda a atualização pelo SEI em todas as campanhas que podem ter obrigação
+ * aberta (ano anterior, atual e seguinte). Chamada sozinha ao fim de cada
+ * sincronização da extensão do SEI e quando a situação muda à mão. Nunca
+ * derruba quem chamou: erro vira 0.
+ */
+export async function sincronizarSeiVigilanciaTudo(): Promise<number> {
+  const hoje = hojeSaoPaulo();
+  const ano = +hoje.slice(5, 7) >= 10 ? +hoje.slice(0, 4) + 1 : +hoje.slice(0, 4);
+  let n = 0;
+  for (const a of [ano - 1, ano, ano + 1]) {
+    try {
+      n += await sincronizarSeiVigilancia(a);
+    } catch (e) {
+      console.error(`[vigilancia] sincronia SEI ${a} falhou:`, e);
+    }
+  }
+  return n;
+}
+
 // ---------------------------------------------------------------------------
 // Painel
 
