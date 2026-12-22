@@ -1,5 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { situacaoEquipe } from "@/lib/agentes/distribuir";
 import { TIPOS } from "@/lib/agentes/rui";
 import { emailConfigurado, enviarEmail } from "@/lib/email";
 import { enviarModelo, enviarTexto } from "@/lib/whatsapp-assistente/meta";
@@ -40,6 +41,7 @@ const dataBr = (iso: string | null | undefined) => (iso ? iso.slice(0, 10).split
 export type AchadoResumo = {
   id: string;
   agente: string;
+  chave: string;
   gravidade: string;
   titulo: string;
   primeira_vez: string;
@@ -105,7 +107,7 @@ export async function blocoAgentes(db: SupabaseClient, profileId: string): Promi
   for (let de = 0; ; de += 1000) {
     const { data, error } = await db
       .from("agente_achados")
-      .select("id, agente, gravidade, titulo, primeira_vez, feedback, company_id, tipo:evidencia->>tipo, prazo:evidencia->>prazo_mais_proximo")
+      .select("id, agente, chave, gravidade, titulo, primeira_vez, feedback, company_id, tipo:evidencia->>tipo, prazo:evidencia->>prazo_mais_proximo")
       .eq("status", "ABERTO")
       .order("id")
       .range(de, de + 999);
@@ -126,7 +128,11 @@ export async function blocoAgentes(db: SupabaseClient, profileId: string): Promi
   const quem = [...porAgente].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${nomes.get(k) ?? k} ${n}`).join(", ");
   const graves = abertos.filter((a) => a.gravidade === "CRITICA" || a.gravidade === "ALTA").length;
 
-  const decisoes = escolherDecisoes(abertos, desde, jaMostrados);
+  // O que já é tarefa de alguém não volta para o dono decidir; volta só se
+  // atrasar ou se a tarefa fechar e o problema continuar.
+  const equipeNoCaso = await situacaoEquipe(db);
+  const pool = abertos.filter((a) => !equipeNoCaso.achadosComTarefa.has(a.id) && !a.chave.endsWith(":/api/cron/alfred-resumo")); // se este resumo saiu, a rotina dele está viva
+  const decisoes = escolherDecisoes(pool, desde, jaMostrados);
   // O título de alguns agentes (Sherlock) não traz a empresa.
   const ids = decisoes.map((a) => a.company_id).filter((x): x is string => Boolean(x));
   const { data: empresas } = ids.length ? await db.from("companies").select("id, codigo_cliente, trade_name, legal_name").in("id", ids) : { data: [] };
@@ -146,10 +152,11 @@ export async function blocoAgentes(db: SupabaseClient, profileId: string): Promi
     decisoes.forEach((a, i) => linhas.push(`*${i + 1}.* ${nomes.get(a.agente) ?? a.agente}: ${itens[i].titulo}${a.primeira_vez > desde ? " 🆕" : ""}`));
     linhas.push("", "Responda por aqui, por exemplo: “1 procede”, “2 já sabia” ou “me explica o 3”.");
   } else linhas.push("Nada alto ou crítico para decidir hoje.");
+  if (equipeNoCaso.linhas.length) linhas.push("", ...equipeNoCaso.linhas, "");
   linhas.push(`Em aberto: ${abertos.length}, sendo ${graves} altos ou críticos. ${SITE}/admin/agentes`);
 
   const curto = `${novos.length} achado(s) novo(s) dos agentes e ${itens.length} para decidir`;
-  return { texto: linhas.join("\n"), itens, curto };
+  return { texto: linhas.join("\n").replace(/\n{3,}/g, "\n\n"), itens, curto };
 }
 
 // ---------------------------------------------------------------- alerta na hora

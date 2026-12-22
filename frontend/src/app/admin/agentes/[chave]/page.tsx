@@ -11,6 +11,9 @@ import { Avatar, Indicador, Ponto, SeloCarreira, haQuanto } from "../ui";
 import { AchadosLista, type AchadoTela } from "./AchadosLista";
 import { RodarAgora } from "./RodarAgora";
 import { ModelosMeta } from "./ModelosMeta";
+import { ResponsavelAgente } from "./ResponsavelAgente";
+import { AGENTES_DISTRIBUIDOS } from "@/lib/agentes/distribuir";
+import { listarEquipe } from "@/lib/tarefas";
 import { situacaoModelos, type SituacaoModelo } from "@/lib/whatsapp-assistente/modelos";
 
 export const metadata = { title: "Agente — Painel SOMA" };
@@ -42,7 +45,8 @@ export default async function AgentePage(props: PageProps<"/admin/agentes/[chave
   if (!b) notFound();
 
   // Agente da fábrica do Alfred: também roda pelo botão.
-  const { data: fabrica } = await supabase.from("agentes").select("configuravel").eq("chave", chave).maybeSingle();
+  const { data: fabrica } = await supabase.from("agentes").select("configuravel, dono_id").eq("chave", chave).maybeSingle();
+  const equipe = AGENTES_DISTRIBUIDOS.includes(chave) ? await listarEquipe() : null;
   const [{ data: abertosRaw }, { data: recentesRaw }, { data: execucoes }, crons, { data: acoes }] = await Promise.all([
     supabase
       .from("agente_achados")
@@ -131,6 +135,8 @@ export default async function AgentePage(props: PageProps<"/admin/agentes/[chave
           </Card>
         </section>
       )}
+
+      {equipe && <ResponsavelAgente chave={chave} atual={(fabrica?.dono_id as string | null) ?? null} equipe={equipe} />}
 
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-semibold text-foreground">Achados abertos ({abertos.length})</h2>

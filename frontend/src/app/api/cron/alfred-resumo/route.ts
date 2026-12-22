@@ -4,6 +4,7 @@ import { autorizarChamadaInterna } from "@/lib/internal-auth";
 import { hojeBrasilia } from "@/lib/competencia";
 import { comBatimento } from "@/lib/agentes/batimento";
 import { montarResumos, paraHtml } from "@/lib/agentes/resumo-combinados";
+import { blocoMinhasTarefas } from "@/lib/agentes/distribuir";
 import { blocoAgentes, enviarAviso, type EntregaAviso, type ItemAviso } from "@/lib/agentes/avisos";
 
 export const maxDuration = 60;
@@ -13,8 +14,8 @@ export const maxDuration = 60;
  * (docs/relacionamento.md) e, só para o dono, os achados dos agentes
  * (docs/orquestrador.md, "Avisos"). Quem falou com o Alfred nas últimas 24 h
  * recebe o texto; os outros, o modelo aprovado pela Meta com o botão "Ver
- * resumo"; por último, e-mail. Quem não tem nada vencendo não recebe — menos
- * o dono, que sempre recebe.
+ * resumo"; por último, e-mail. Quem não tem nada vencendo nem tarefa dos
+ * agentes não recebe — menos o dono, que sempre recebe.
  * `?previa=1` só monta e devolve, sem enviar.
  */
 async function executar(request: Request) {
@@ -30,6 +31,7 @@ async function executar(request: Request) {
     let itens: ItemAviso[] = [];
     let curto = "seus combinados com os clientes";
     let texto = r.texto;
+    let vazio = r.vazio;
     if (r.dono) {
       try {
         const b = await blocoAgentes(db, r.profileId);
@@ -41,8 +43,15 @@ async function executar(request: Request) {
         console.error("[alfred-resumo] agentes:", e instanceof Error ? e.message : e);
         texto = `${r.texto}\n\n⚠️ Não consegui ler os achados dos agentes hoje.`;
       }
+    } else {
+      const minhas = await blocoMinhasTarefas(db, r.profileId).catch(() => null);
+      if (minhas) {
+        texto = `${r.texto}\n\n${minhas}`;
+        vazio = false;
+        curto = `${curto} e suas tarefas dos agentes`;
+      }
     }
-    prontos.push({ ...r, texto, html: paraHtml(texto), itens, curto });
+    prontos.push({ ...r, texto, html: paraHtml(texto), itens, curto, vazio });
   }
 
   if (previa) {

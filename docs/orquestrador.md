@@ -197,7 +197,20 @@ estágio. Ninguém usa os achados por 30 dias → o Alfred propõe desligar.
   (`alfred_resumo_diario`, `alfred_alerta_urgente`) com botão "Ver…", que entrega o texto. Situação e envio dos
   modelos em `/admin/agentes/alfred`. Último recurso: e-mail (falta SMTP_USER/SMTP_PASS na Vercel).
 
-**Etapa 2 (falta):** responsável por área, achado vira tarefa da equipe e volta para o dono só se ficar parado.
+### Etapa 2: a equipe recebe (21/12/2026)
+
+`lib/agentes/distribuir.ts`, tabela `agente_tarefas` (fase_ea), dentro do cron `agentes-avisos`.
+
+- **Quem**: `agentes.dono_id`, trocável em `/admin/agentes/<agente>`. Hoje Douglas Camara em Sherlock, Rui e Norma.
+- **O quê**: achado alto ou crítico, com empresa, surgido depois de `distribuir_desde`. Decisão do Wellington: **só o
+  que for novo**; o estoque fica no painel e no resumo dele.
+- **Rui**: a tarefa nasce da mensagem (o achado é por empresa × tipo). **SITFIS**: só pendência nova em relação ao
+  mês anterior, então o primeiro relatório da carteira não vira tarefa.
+- **Prazo**: crítica 2 dias úteis, alta 5. Teto de 15 por dia; crítica não espera.
+- **Fecha sozinha** quando o problema some. "Não se aplica" = "Não procede" no achado (menos no Rui).
+- **Volta para o dono** no resumo das 8h se atrasar, ou se foi concluída há 3 dias e o problema continua.
+- Limite conhecido: achado agrupado por empresa × mês que já estava no estoque não abre tarefa se só crescer.
+- Heimdall (:45) e Rui (7h40) passaram a rodar antes do resumo das 8h.
 
 ## Fora do escopo (decisão já tomada em 10/12)
 Revelar senhas, certificados, usuários/permissões e apagar dados não passam por agente nenhum.

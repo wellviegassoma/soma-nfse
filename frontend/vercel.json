@@ -3,7 +3,7 @@
   "crons": [
     {
       "path": "/api/cron/heimdall",
-      "schedule": "5 * * * *"
+      "schedule": "45 * * * *"
     },
     {
       "path": "/api/cron/sherlock",
@@ -23,7 +23,7 @@
     },
     {
       "path": "/api/cron/rui",
-      "schedule": "45 11 * * *"
+      "schedule": "40 10 * * *"
     },
     {
       "path": "/api/cron/rui?sitfis=1",
