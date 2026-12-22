@@ -430,6 +430,7 @@ function PassoReducao({ detalhe, hoje, pendente, executar }: PropsPasso & { hoje
   const previa = s(ciclo.reducao_previa);
   const motivos = (ciclo.reducao_previa_motivos as string[]) ?? [];
   const jaPedido = s(ciclo.reducao_situacao) === "PEDIDO";
+  const aFazer = s(ciclo.reducao_situacao) === "A_FAZER";
   const [situacao, setSituacao] = useState<string>(jaPedido ? "DEFERIDO" : previa === "NAO_APTA" ? "NAO_APTA" : "PEDIDO");
   const [protocolo, setProtocolo] = useState("");
   const [pedidoEm, setPedidoEm] = useState(hojeLocal());
@@ -445,6 +446,7 @@ function PassoReducao({ detalhe, hoje, pendente, executar }: PropsPasso & { hoje
       ]
     : [
         ["PEDIDO", "Apta — pedido feito"],
+        ["A_FAZER", "Apta — ainda não feito"],
         ["NAO_PEDIR", "Apta — não vamos pedir"],
         ["NAO_APTA", "Não apta"],
       ];
@@ -463,6 +465,7 @@ function PassoReducao({ detalhe, hoje, pendente, executar }: PropsPasso & { hoje
         </div>
       ) : (
         <div className="rounded-md border border-border px-3 py-2 text-xs">
+          {aFazer && <div className="mb-2 font-semibold text-warning">Já conferida como apta: falta fazer o pedido de redução.</div>}
           <div className="font-semibold">
             Pré-classificação:{" "}
             <span className={cn(previa === "PROVAVEL_APTA" ? "text-success" : previa === "NAO_APTA" ? "text-danger" : "text-warning")}>
@@ -512,6 +515,9 @@ function PassoReducao({ detalhe, hoje, pendente, executar }: PropsPasso & { hoje
           executar(() => registrarReducao(ciclo.id, situacao as "PEDIDO", protocolo, pedidoEm, obs))
         }
       />
+      {situacao === "A_FAZER" && (
+        <p className="text-[11px] text-foreground/50">A empresa fica neste passo, marcada como apta, até você registrar o pedido.</p>
+      )}
       {situacao === "PEDIDO" && (
         <p className="text-[11px] text-foreground/50">Com o pedido feito, a empresa fica neste passo até você registrar se foi deferida ou indeferida.</p>
       )}

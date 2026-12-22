@@ -241,6 +241,8 @@ function Situacao({ l }: { l: LinhaCiclo }) {
     case "REDUCAO":
       return l.reducaoSituacao === "PEDIDO" ? (
         <span>Pedido feito{l.reducaoProtocolo ? ` · ${l.reducaoProtocolo}` : ""} — aguardando resultado</span>
+      ) : l.reducaoSituacao === "A_FAZER" ? (
+        <span className="text-warning">Apta — pedido ainda não feito</span>
       ) : (
         <span
           className={cn(

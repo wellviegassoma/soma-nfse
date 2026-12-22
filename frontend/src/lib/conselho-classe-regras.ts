@@ -162,6 +162,7 @@ export const PASSO_INSTRUCAO: Record<Passo, string> = {
 export const REDUCAO_SITUACAO_LABEL: Record<string, string> = {
   NAO_APTA: "Não apta",
   NAO_PEDIR: "Apta, não pedir",
+  A_FAZER: "Apta, pedido ainda não feito",
   PEDIDO: "Pedido feito, aguardando",
   DEFERIDO: "Deferida",
   INDEFERIDO: "Indeferida",

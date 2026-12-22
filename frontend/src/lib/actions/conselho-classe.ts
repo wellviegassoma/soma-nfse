@@ -309,14 +309,14 @@ async function aplicarConselhoNaAnalise(
 
 export async function registrarReducao(
   cicloId: string,
-  situacao: "NAO_APTA" | "NAO_PEDIR" | "PEDIDO" | "DEFERIDO" | "INDEFERIDO",
+  situacao: "NAO_APTA" | "NAO_PEDIR" | "A_FAZER" | "PEDIDO" | "DEFERIDO" | "INDEFERIDO",
   protocolo: string,
   pedidoEm: string,
   observacao: string,
 ): Promise<ResultadoAcao> {
   await requireLegalizacaoAccess();
   const user = await requireUser();
-  const sit = z.enum(["NAO_APTA", "NAO_PEDIR", "PEDIDO", "DEFERIDO", "INDEFERIDO"]).safeParse(situacao);
+  const sit = z.enum(["NAO_APTA", "NAO_PEDIR", "A_FAZER", "PEDIDO", "DEFERIDO", "INDEFERIDO"]).safeParse(situacao);
   if (!sit.success) return { ok: false, erro: "Escolha o resultado." };
   const { db, ciclo } = await carregar(cicloId);
   const bloqueio = exigirPasso(ciclo, "REDUCAO");
@@ -331,11 +331,13 @@ export async function registrarReducao(
   }
   if (sit.data === "NAO_PEDIR" && observacao.trim().length < 3) return { ok: false, erro: "Diga por que não vamos pedir." };
 
-  // Pedido feito = fica no passo esperando o resultado; o resto segue para o boleto.
-  const para: PassoOuFim | null = sit.data === "PEDIDO" ? null : "BOLETO";
+  // Pedido feito = fica no passo esperando o resultado; apta com o pedido ainda
+  // por fazer também fica no passo; o resto segue para o boleto.
+  const para: PassoOuFim | null = sit.data === "PEDIDO" || sit.data === "A_FAZER" ? null : "BOLETO";
   const textos: Record<string, string> = {
     NAO_APTA: "Não apta à redução",
     NAO_PEDIR: "Apta, não pedir",
+    A_FAZER: "Apta à redução — pedido ainda não feito",
     PEDIDO: `Pedido de redução feito (protocolo ${protocolo.trim()})`,
     DEFERIDO: "Redução deferida",
     INDEFERIDO: "Redução indeferida",
