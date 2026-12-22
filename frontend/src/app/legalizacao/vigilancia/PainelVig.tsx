@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { cn } from "@/lib/cn";
 import { formatarCpfCnpj } from "@/lib/formatters";
 import { dataBr } from "@/lib/conselho-classe-regras";
@@ -16,6 +16,7 @@ import {
   registrarEnvioCnes,
   desvincularSeiVig,
   dispensarVig,
+  lerLicencaAnexada,
   vincularSeiVig,
   marcarPendenciaVig,
   registrarDocumentos,
@@ -502,8 +503,43 @@ function Licenca({ tipo, ciclo, pendente, executar }: PropsPasso & { tipo: TipoC
   const [numero, setNumero] = useState("");
   const [emissao, setEmissao] = useState("");
   const [validade, setValidade] = useState("");
+  // Município de alvará indeterminado (ex.: Rio): já vem marcado, e continua
+  // marcado se o documento não trouxer uma data de validade.
+  const regraIndeterminada = alvara && (s(ciclo.vencimento_origem) ?? "").startsWith("Indeterminado");
+  const [indeterminado, setIndeterminado] = useState(regraIndeterminada);
   const [exig, setExig] = useState("");
   const [abrirExig, setAbrirExig] = useState(false);
+  const [lida, setLida] = useState<{ pathname: string; tom: "ok" | "aviso"; texto: string } | null>(null);
+
+  // Arquivo anexado: a IA lê o documento e preenche número, emissão e validade.
+  const pathname = up.arq?.pathname ?? null;
+  const leitura = lida && lida.pathname === pathname ? lida : null;
+  const lendo = !!pathname && !leitura;
+  useEffect(() => {
+    if (!pathname) return;
+    let ativo = true;
+    const falha = "Não consegui ler o documento. Preencha os campos à mão.";
+    lerLicencaAnexada(ciclo.id, pathname)
+      .then((r) => {
+        if (!ativo) return;
+        if (!r.ok) return setLida({ pathname, tom: "aviso", texto: r.erro });
+        if (r.numero) setNumero(r.numero);
+        if (r.emissao) setEmissao(r.emissao);
+        setValidade(r.validade ?? "");
+        setIndeterminado(alvara && (r.validadeIndeterminada || (!r.validade && regraIndeterminada)));
+        const achou = [r.numero && "número", r.emissao && "emissão", r.validade ? "validade" : alvara && (r.validadeIndeterminada || regraIndeterminada) ? "validade indeterminada" : null].filter(Boolean);
+        setLida(
+          r.aviso
+            ? { pathname, tom: "aviso", texto: `${achou.length ? `Li do documento: ${achou.join(", ")}. ` : ""}${r.aviso}` }
+            : { pathname, tom: "ok", texto: `Preenchido pelo documento (${achou.join(", ")}). Confira antes de concluir.` },
+        );
+      })
+      .catch(() => ativo && setLida({ pathname, tom: "aviso", texto: falha }));
+    return () => {
+      ativo = false;
+    };
+  }, [pathname, ciclo.id, alvara, regraIndeterminada]);
+
   return (
     <div className="flex flex-col gap-3">
       {s(ciclo.processo_numero) && (
@@ -513,24 +549,48 @@ function Licenca({ tipo, ciclo, pendente, executar }: PropsPasso & { tipo: TipoC
         </div>
       )}
       <Campo rotulo={alvara ? "Alvará (PDF ou imagem)" : "Licença emitida (PDF ou imagem)"}>{up.input}</Campo>
-      <div className="grid grid-cols-3 gap-2">
-        <Campo rotulo="Número">
-          <input className={inputCls} value={numero} onChange={(e) => setNumero(e.target.value)} />
-        </Campo>
+      {lendo && <div className="text-[11px] text-foreground/60">Lendo o documento para preencher os campos…</div>}
+      {leitura && <div className={cn("text-[11px]", leitura.tom === "ok" ? "text-success" : "text-warning")}>{leitura.texto}</div>}
+      <Campo rotulo="Número">
+        <input className={inputCls} value={numero} onChange={(e) => setNumero(e.target.value)} />
+      </Campo>
+      {/* Duas colunas: em três o campo de data cortava o ano e um ano digitado errado passava despercebido. */}
+      <div className="grid grid-cols-2 gap-2">
         <Campo rotulo="Emissão">
-          <input type="date" className={inputCls} value={emissao} onChange={(e) => setEmissao(e.target.value)} />
+          <input type="date" min="1950-01-01" max="9999-12-31" className={inputCls} value={emissao} onChange={(e) => setEmissao(e.target.value)} />
         </Campo>
-        <Campo rotulo={alvara ? "Validade (se tiver)" : "Validade"}>
-          <input type="date" className={inputCls} value={validade} onChange={(e) => setValidade(e.target.value)} />
+        <Campo rotulo="Validade">
+          <input
+            type="date"
+            min="1950-01-01"
+            max="9999-12-31"
+            className={cn(inputCls, indeterminado && "opacity-50")}
+            disabled={indeterminado}
+            value={indeterminado ? "" : validade}
+            onChange={(e) => setValidade(e.target.value)}
+          />
         </Campo>
       </div>
+      {alvara && (
+        <label className="flex items-center gap-2 text-xs text-foreground/70">
+          <input
+            type="checkbox"
+            checked={indeterminado}
+            onChange={(e) => setIndeterminado(e.target.checked)}
+            className="h-4 w-4 rounded border-border accent-brand"
+          />
+          Validade indeterminada (não vence)
+        </label>
+      )}
       <Botoes
-        pendente={pendente || up.subindo}
+        pendente={pendente || up.subindo || lendo}
         rotulo="Concluir"
         onSalvar={() =>
           executar(() =>
             up.arq
-              ? registrarLicenca(ciclo.id, numero, emissao, validade, up.arq)
+              ? alvara && !indeterminado && !validade
+                ? Promise.resolve({ ok: false, erro: "Informe a validade ou marque validade indeterminada." } as Resultado)
+                : registrarLicenca(ciclo.id, numero, emissao, indeterminado ? "" : validade, up.arq)
               : Promise.resolve({ ok: false, erro: `Anexe ${alvara ? "o alvará" : "a licença"}: sem ele a obrigação não fica concluída.` } as Resultado),
           )
         }

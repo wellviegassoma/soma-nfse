@@ -2,6 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { get } from "@vercel/blob";
+import { lerLicenca } from "@/lib/legalizacao-leitura-licenca";
 import { createClient } from "@/lib/supabase/server";
 import { requireLegalizacaoAccess, requirePermissao, requireUser } from "@/lib/auth";
 import { uuidLike } from "@/lib/zod-helpers";
@@ -300,6 +302,39 @@ export async function responderExigencia(id: string, em: string, observacao: str
 // ---------------------------------------------------------------------------
 // 6 Licença (conclui) — vira também a licença vigente do cliente
 
+export type LeituraLicencaResultado =
+  | { ok: true; numero: string | null; emissao: string | null; validade: string | null; validadeIndeterminada: boolean; aviso: string | null }
+  | { ok: false; erro: string };
+
+/** Lê o alvará/licença recém-anexado e devolve número, emissão e validade para preencher o formulário. */
+export async function lerLicencaAnexada(id: string, pathname: string): Promise<LeituraLicencaResultado> {
+  await requireLegalizacaoAccess();
+  const { db, ciclo } = await carregar(id);
+  if (!ciclo || ciclo.tipo === "CNES") return { ok: false, erro: "Obrigação não encontrada." };
+  // Só lê arquivo enviado para esta obrigação (o caminho leva o cliente e o ciclo).
+  if (!new RegExp(`^legalizacao/(alvara|vigilancia)/${ciclo.company_id}/${ciclo.id}-`).test(pathname)) return { ok: false, erro: "Arquivo inválido." };
+  try {
+    const blob = await get(pathname, { access: "private" });
+    if (!blob || blob.statusCode !== 200) return { ok: false, erro: "Não foi possível abrir o arquivo para leitura." };
+    const mediaType = blob.blob.contentType.split(";")[0].trim();
+    if (!["application/pdf", "image/jpeg", "image/png"].includes(mediaType)) return { ok: false, erro: "Tipo de arquivo não lido automaticamente." };
+    const dados = Buffer.from(await new Response(blob.stream).arrayBuffer());
+    const l = await lerLicenca({ dados, mediaType, nome: pathname.split("/").pop() ?? "documento" }, ciclo.tipo);
+
+    const avisos: string[] = [];
+    if (!l.ehODocumento) avisos.push(`O arquivo não parece ser ${ciclo.tipo === "ALVARA" ? "um alvará" : "uma licença sanitária"}.`);
+    if (l.documentoTitular) {
+      const { data: emp } = await db.from("companies").select("cnpj, cpf").eq("id", ciclo.company_id).maybeSingle();
+      const docs = [emp?.cnpj, emp?.cpf].map((d) => (d ?? "").replace(/\D/g, "")).filter(Boolean);
+      if (docs.length && !docs.includes(l.documentoTitular)) avisos.push("O CNPJ/CPF do documento é diferente do deste cliente.");
+    }
+    if (!l.emissao) avisos.push("Não achei a data de emissão: preencha à mão.");
+    return { ok: true, numero: l.numero, emissao: l.emissao, validade: l.validade, validadeIndeterminada: l.validadeIndeterminada, aviso: avisos.join(" ") || null };
+  } catch {
+    return { ok: false, erro: "Não consegui ler o documento. Preencha os campos à mão." };
+  }
+}
+
 export async function registrarLicenca(
   id: string,
   numero: string,
@@ -311,7 +346,8 @@ export async function registrarLicenca(
   const user = await requireUser();
   const a = arquivo.safeParse(arq);
   if (!a.success) return { ok: false, erro: "Anexe o documento: sem ele a obrigação não fica concluída." };
-  if (!data.safeParse(emissao).success) return { ok: false, erro: "Informe a data de emissão da licença." };
+  if (!emissao) return { ok: false, erro: "Informe a data de emissão." };
+  if (!data.safeParse(emissao).success) return { ok: false, erro: `Data de emissão inválida (${emissao.split("-").reverse().join("/")}): confira o ano, que deve ter 4 dígitos.` };
   if (validade && !data.safeParse(validade).success) return { ok: false, erro: "Validade inválida." };
   if (validade && validade < emissao) return { ok: false, erro: "A validade não pode ser antes da emissão." };
   const { db, ciclo } = await carregar(id);
@@ -335,7 +371,7 @@ export async function registrarLicenca(
       pendencia_motivo: null,
       pendencia_desde: null,
     },
-    `${CFG[ciclo!.tipo].Doc} anexad${ciclo!.tipo === "ALVARA" ? "o" : "a"}${numero.trim() ? ` nº ${numero.trim()}` : ""}, emitid${ciclo!.tipo === "ALVARA" ? "o" : "a"} em ${br(emissao)}${validade ? `, válid${ciclo!.tipo === "ALVARA" ? "o" : "a"} até ${br(validade)}` : ""}`,
+    `${CFG[ciclo!.tipo].Doc} anexad${ciclo!.tipo === "ALVARA" ? "o" : "a"}${numero.trim() ? ` nº ${numero.trim()}` : ""}, emitid${ciclo!.tipo === "ALVARA" ? "o" : "a"} em ${br(emissao)}${validade ? `, válid${ciclo!.tipo === "ALVARA" ? "o" : "a"} até ${br(validade)}` : ciclo!.tipo === "ALVARA" ? ", validade indeterminada" : ""}`,
   );
   if (!r.ok) return r;
 
