@@ -3,7 +3,7 @@
 Programa Windows que registra o uso do computador e envia para o painel
 `/admin/produtividade` do soma-nfse. Desenho completo em `docs/produtividade.md`.
 
-## O que faz (versão 0.2.0)
+## O que faz (versão 0.3.0)
 
 - A cada 5 s lê a janela em primeiro plano: programa, título e, no Chrome, Edge,
   Brave e Firefox, o endereço da aba (sem os parâmetros depois do `?`).
@@ -20,12 +20,21 @@ Programa Windows que registra o uso do computador e envia para o painel
   da lista de exclusão, captura o monitor em uso (JPEG, 1280 px de largura) e
   envia para `/api/produtividade/captura`. O servidor confere as mesmas travas
   de novo antes de guardar.
-- Sem internet, guarda blocos em `fila.json` e prints em `capturas\` e envia
-  depois.
+- **Inventário**, no primeiro minuto e uma vez por dia: fabricante, modelo,
+  série, processador, memória (pentes e encaixes), discos (tipo e saúde),
+  unidades, Windows, programas instalados, tempo do último boot e travamentos
+  dos últimos 7 dias.
+- **Saúde**: mede CPU, memória e espaço em disco a cada minuto e envia um
+  resumo por hora cheia (média e pico).
+- Sem internet, guarda blocos em `fila.json`, prints em `capturas\` e saúde em
+  `saude.json`, e envia depois.
 - Fica com ícone na bandeja; o menu "Situação" mostra o último envio.
 
-Ainda não faz: inventário e saúde da máquina (fase 3), atualização automática e
-instalador assinado (fase 4).
+Ainda não faz: atualização automática e instalador assinado (fase 4).
+
+Tudo roda como usuário comum, sem serviço e sem administrador. O que o Windows
+só entrega a administrador fica de fora: o desgaste detalhado do SSD (SMART) e,
+em algumas máquinas, o tempo de boot.
 
 ## Compilar
 
@@ -68,6 +77,7 @@ instalado na mesma máquina.
 | `%LOCALAPPDATA%\Programs\SomaAgente\config.json` | endereço do painel e token |
 | `%LOCALAPPDATA%\SomaAgente\fila.json` | blocos ainda não enviados |
 | `%LOCALAPPDATA%\SomaAgente\capturas\` | prints ainda não enviados |
+| `%LOCALAPPDATA%\SomaAgente\saude.json` | horas de saúde ainda não enviadas |
 | `%LOCALAPPDATA%\SomaAgente\config-servidor.json` | última configuração recebida |
 | `%LOCALAPPDATA%\SomaAgente\agente.log` | registro de erros (até 1 MB) |
 

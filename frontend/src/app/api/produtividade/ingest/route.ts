@@ -10,6 +10,9 @@ import { autenticarDispositivo, configParaAgente } from "@/lib/produtividade-ser
  * só o SHA-256 do token; ele é gerado em /admin/produtividade/dispositivos,
  * aparece uma vez e só serve para ENVIAR dados — não lê nada.
  *
+ * O mesmo envio pode trazer o resumo de saúde das últimas horas e, uma vez por
+ * dia, o inventário da máquina.
+ *
  * Idempotente por (dispositivo, início do bloco): se a resposta se perder e o
  * agente reenviar o lote, nada duplica.
  *
@@ -34,11 +37,72 @@ const Bloco = z.object({
   url: texto,
 });
 
+const pct = z.number().int().min(0).max(100);
+
+// Resumo de uma hora cheia de uso da máquina (fase 3).
+const Saude = z.object({
+  hora: z.string().datetime({ offset: true }),
+  amostras: z.number().int().min(1).max(120),
+  cpu_media: pct,
+  cpu_pico: pct,
+  mem_media: pct,
+  mem_pico: pct,
+  disco_livre_pct: pct.nullish(),
+});
+
+const curto = z
+  .string()
+  .max(400)
+  .nullish()
+  .transform((v) => (v ? v.slice(0, 200) : null));
+const inteiro = z.number().int().min(0).max(2_000_000_000).nullish();
+const data = z.string().datetime({ offset: true }).nullish();
+
+// Retrato da máquina (fase 3). Listas com teto, para um agente com defeito não encher o banco.
+const InventarioCorpo = z.object({
+  coletado_em: z.string().datetime({ offset: true }),
+  fabricante: curto,
+  modelo: curto,
+  numero_serie: curto,
+  cpu: curto,
+  cpu_nucleos: inteiro,
+  cpu_threads: inteiro,
+  ram_mb: inteiro,
+  ram_slots: inteiro,
+  memorias: z.array(z.object({ gb: z.number().min(0).max(4096), mhz: z.number().int().min(0).max(100_000) })).max(32).default([]),
+  so_nome: curto,
+  so_versao: curto,
+  so_instalado_em: data,
+  ultimo_boot: data,
+  boot_ms: inteiro,
+  travamentos_app_7d: inteiro,
+  travamentos_sistema_7d: inteiro,
+  discos: z
+    .array(
+      z.object({
+        modelo: curto,
+        tipo: z.enum(["NVMe", "SSD", "HDD", "?"]),
+        gb: z.number().int().min(0).max(1_000_000),
+        saude: z.enum(["ok", "alerta", "falha", "?"]),
+        sistema: z.boolean(),
+      }),
+    )
+    .max(16)
+    .default([]),
+  volumes: z
+    .array(z.object({ letra: z.string().max(10), total_gb: z.number().int().min(0).max(1_000_000), livre_gb: z.number().int().min(0).max(1_000_000) }))
+    .max(26)
+    .default([]),
+  programas: z.array(z.object({ nome: z.string().max(200), versao: curto, fabricante: curto })).max(1000).default([]),
+});
+
 const Corpo = z.object({
   agente_versao: z.string().max(40),
   nome_maquina: z.string().max(100).nullish(),
   usuario_windows: z.string().max(100).nullish(),
   blocos: z.array(Bloco).max(2000),
+  saude: z.array(Saude).max(500).optional(),
+  inventario: InventarioCorpo.optional(),
 });
 
 const UMA_HORA = 60 * 60 * 1000;
@@ -89,6 +153,24 @@ export async function POST(request: Request) {
       .from("produtividade_blocos")
       .upsert(linhas, { onConflict: "dispositivo_id,inicio", ignoreDuplicates: true });
     if (error) return NextResponse.json({ error: "erro ao gravar" }, { status: 500 });
+  }
+
+  // Saúde e inventário: se a migration fase_ee ainda não foi aplicada, o erro
+  // devolve 500 e o agente reenvia depois — nada se perde.
+  if (corpo.saude?.length) {
+    const horas = corpo.saude
+      .filter((h) => Date.parse(h.hora) <= agora && Date.parse(h.hora) >= agora - TRINTA_DIAS)
+      .map((h) => ({ ...h, hora: new Date(h.hora).toISOString(), disco_livre_pct: h.disco_livre_pct ?? null, dispositivo_id: dispositivo.id }));
+    if (horas.length) {
+      const { error } = await admin.from("produtividade_saude_horaria").upsert(horas, { onConflict: "dispositivo_id,hora" });
+      if (error) return NextResponse.json({ error: "erro ao gravar a saúde" }, { status: 500 });
+    }
+  }
+  if (corpo.inventario) {
+    const { error } = await admin
+      .from("produtividade_inventario")
+      .upsert({ ...corpo.inventario, dispositivo_id: dispositivo.id, updated_at: new Date().toISOString() }, { onConflict: "dispositivo_id" });
+    if (error) return NextResponse.json({ error: "erro ao gravar o inventário" }, { status: 500 });
   }
 
   await admin

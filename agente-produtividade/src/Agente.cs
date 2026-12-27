@@ -7,6 +7,9 @@
 //
 // NÃO registra o que é digitado: só mede há quanto tempo não há entrada.
 //
+// Fase 3 (Maquina.cs): inventário da máquina uma vez por dia e uso de CPU,
+// memória e disco resumido por hora.
+//
 // Fase 2: recebe do servidor as regras de categoria e a lista de exclusão.
 // O que está na lista com "ocultar" nem sai da máquina (vira "(privado)").
 // Uso improdutivo, no expediente e fora da lista, gera print da tela.
@@ -288,7 +291,7 @@ namespace SomaAgente
 
     class Agente
     {
-        public const string Versao = "0.2.0";
+        public const string Versao = "0.3.0";
         const int MaxCapturasPendentes = 60;
         const int AmostraMs = 5000;
         const int CorteSegundos = 300;
@@ -330,6 +333,14 @@ namespace SomaAgente
         TimeSpan expedienteFim = new TimeSpan(18, 0, 0);
         List<int> expedienteDias = new List<int>(new int[] { 1, 2, 3, 4, 5 });
 
+        // ---- inventário e saúde da máquina (fase 3, Maquina.cs)
+        readonly Medidor medidor = new Medidor();
+        readonly List<Dictionary<string, object>> saudePendente = new List<Dictionary<string, object>>();
+        readonly string arquivoSaude;
+        Dictionary<string, object> inventarioPendente;
+        DateTime horaAtual = DateTime.MinValue;
+        int nAmostras, somaCpu, picoCpu, somaMem, picoMem, discoLivre = -1;
+
         readonly string pastaCapturas;
         readonly string arquivoConfigServidor;
         DateTime improdutivoDesde = DateTime.MinValue;
@@ -347,6 +358,8 @@ namespace SomaAgente
             this.urlCaptura = url.Substring(0, url.LastIndexOf('/') + 1) + "captura";
             this.token = token;
             arquivoFila = Path.Combine(pasta, "fila.json");
+            arquivoSaude = Path.Combine(pasta, "saude.json");
+            CarregarSaude();
             pastaCapturas = Path.Combine(pasta, "capturas");
             arquivoConfigServidor = Path.Combine(pasta, "config-servidor.json");
             Directory.CreateDirectory(pastaCapturas);
@@ -722,6 +735,110 @@ namespace SomaAgente
             lock (trava)
             {
                 if (atual != null) Fechar(DateTime.UtcNow);
+                FecharHora();
+            }
+        }
+
+        // ----------------------------------------------------- saúde da máquina
+
+        /// <summary>Uma amostra por minuto; fecha um resumo a cada hora cheia. Inventário no início e uma vez por dia.</summary>
+        public void LacoSaude()
+        {
+            DateTime proximoInventario = DateTime.UtcNow.AddSeconds(30);
+            medidor.Cpu(); // a primeira leitura só marca o ponto de partida
+            for (;;)
+            {
+                Thread.Sleep(60000);
+                try
+                {
+                    DateTime agora = DateTime.UtcNow;
+                    int cpu = medidor.Cpu();
+                    int mem = medidor.Memoria();
+                    int disco = medidor.DiscoLivre();
+                    DateTime hora = new DateTime(agora.Year, agora.Month, agora.Day, agora.Hour, 0, 0, DateTimeKind.Utc);
+                    lock (trava)
+                    {
+                        if (hora != horaAtual)
+                        {
+                            FecharHora();
+                            horaAtual = hora;
+                        }
+                        if (cpu >= 0 && mem >= 0)
+                        {
+                            nAmostras++;
+                            somaCpu += cpu;
+                            somaMem += mem;
+                            picoCpu = Math.Max(picoCpu, cpu);
+                            picoMem = Math.Max(picoMem, mem);
+                            if (disco >= 0) discoLivre = disco;
+                        }
+                    }
+                    if (agora >= proximoInventario)
+                    {
+                        proximoInventario = agora.AddHours(24);
+                        Dictionary<string, object> inv = Inventario.Coletar();
+                        inv["coletado_em"] = Iso(agora);
+                        lock (trava) inventarioPendente = inv;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Registro.Escrever("saúde: " + ex.Message);
+                }
+            }
+        }
+
+        /// <summary>Fecha a hora em curso e põe na fila de envio. Chamar com a trava.</summary>
+        void FecharHora()
+        {
+            // Menos de 5 amostras (ligou no fim da hora) não representa a hora.
+            if (horaAtual != DateTime.MinValue && nAmostras >= 5)
+            {
+                Dictionary<string, object> h = new Dictionary<string, object>();
+                h["hora"] = Iso(horaAtual);
+                h["amostras"] = nAmostras;
+                h["cpu_media"] = (int)Math.Round(somaCpu / (double)nAmostras);
+                h["cpu_pico"] = picoCpu;
+                h["mem_media"] = (int)Math.Round(somaMem / (double)nAmostras);
+                h["mem_pico"] = picoMem;
+                h["disco_livre_pct"] = discoLivre >= 0 ? (object)discoLivre : null;
+                saudePendente.Add(h);
+                if (saudePendente.Count > 500) saudePendente.RemoveRange(0, saudePendente.Count - 500);
+                SalvarSaude();
+            }
+            nAmostras = 0;
+            somaCpu = 0;
+            somaMem = 0;
+            picoCpu = 0;
+            picoMem = 0;
+        }
+
+        void SalvarSaude()
+        {
+            try
+            {
+                File.WriteAllText(arquivoSaude, json.Serialize(saudePendente), Encoding.UTF8);
+            }
+            catch (Exception ex)
+            {
+                Registro.Escrever("saúde (fila): " + ex.Message);
+            }
+        }
+
+        void CarregarSaude()
+        {
+            try
+            {
+                if (!File.Exists(arquivoSaude)) return;
+                foreach (object o in json.Deserialize<object[]>(File.ReadAllText(arquivoSaude, Encoding.UTF8)))
+                {
+                    Dictionary<string, object> d = o as Dictionary<string, object>;
+                    if (d != null) saudePendente.Add(d);
+                }
+            }
+            catch (Exception ex)
+            {
+                Registro.Escrever("saúde (leitura): " + ex.Message);
             }
         }
 
@@ -822,8 +939,16 @@ namespace SomaAgente
             for (;;)
             {
                 List<Bloco> lote = new List<Bloco>();
+                List<object> saudeLote = new List<object>();
+                Dictionary<string, object> invLote;
                 lock (trava)
                 {
+                    foreach (Dictionary<string, object> h in saudePendente)
+                    {
+                        if (saudeLote.Count >= 200) break;
+                        saudeLote.Add(h);
+                    }
+                    invLote = inventarioPendente;
                     // Só blocos "assentados": os mais recentes ainda podem ser
                     // encurtados quando a ociosidade é detectada (RecuarOciosidade).
                     DateTime assentado = DateTime.UtcNow.AddSeconds(-(ociosoSegundos + 60));
@@ -841,6 +966,8 @@ namespace SomaAgente
                 List<object> itens = new List<object>();
                 foreach (Bloco b in lote) itens.Add(ParaJson(b));
                 corpo["blocos"] = itens;
+                if (saudeLote.Count > 0) corpo["saude"] = saudeLote;
+                if (invLote != null) corpo["inventario"] = invLote;
 
                 int status;
                 string resposta = Postar(json.Serialize(corpo), out status);
@@ -862,6 +989,12 @@ namespace SomaAgente
                     // A fila só cresce pelo fim, então o lote ainda é o começo dela.
                     fila.RemoveRange(0, Math.Min(lote.Count, fila.Count));
                     SalvarFila();
+                    if (saudeLote.Count > 0)
+                    {
+                        saudePendente.RemoveRange(0, Math.Min(saudeLote.Count, saudePendente.Count));
+                        SalvarSaude();
+                    }
+                    if (invLote != null && object.ReferenceEquals(inventarioPendente, invLote)) inventarioPendente = null;
                 }
                 UltimoEnvio = DateTime.Now;
                 Situacao = "Funcionando";
@@ -1059,6 +1192,10 @@ namespace SomaAgente
                 coleta.IsBackground = true;
                 coleta.SetApartmentState(ApartmentState.MTA);
                 coleta.Start();
+
+                Thread saude = new Thread(agente.LacoSaude);
+                saude.IsBackground = true;
+                saude.Start();
 
                 Thread envio = new Thread(agente.LacoEnvio);
                 envio.IsBackground = true;

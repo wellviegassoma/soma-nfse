@@ -9,6 +9,7 @@ const ABAS = [
   { href: "/admin/produtividade/jornada", label: "Jornada" },
   { href: "/admin/produtividade/prints", label: "Prints" },
   { href: "/admin/produtividade/categorias", label: "Categorias" },
+  { href: "/admin/produtividade/maquinas", label: "Máquinas" },
   { href: "/admin/produtividade/dispositivos", label: "Dispositivos" },
   { href: "/admin/produtividade/configuracoes", label: "Configurações" },
 ];

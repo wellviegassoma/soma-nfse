@@ -1,8 +1,9 @@
 # Produtividade — uso dos computadores, prints e saúde das máquinas
 
 Status: **fase 1 publicada** (27/12/2026, commit 01893a7) e com a primeira máquina enviando dados.
-**Fase 2 construída, ainda não publicada**: falta aplicar a migration fase_ed, publicar e reinstalar o
-agente 0.2.0. O que foi feito em cada fase está nas seções 11 e 12. Decisões na seção 2; em aberto, seção 9.
+**Fase 2 publicada** (27/12/2026, commit e56dd38, migration fase_ed aplicada); falta reinstalar o
+agente nas máquinas. **Fase 3 construída, ainda não publicada**: falta aplicar a migration fase_ee e
+publicar. O que foi feito em cada fase está nas seções 11, 12 e 13. Decisões na seção 2; em aberto, seção 9.
 
 ## 1. O que é
 
@@ -280,3 +281,47 @@ telas (só passa a importar quando houver blocos com mais de 90 dias); as máqui
 Testado: compilação; classificação, print, fila e envio contra um servidor local; captura com dois
 monitores de escalas diferentes (a primeira versão saía deslocada e quase preta; corrigido); tipos e
 lint. **Não testado**: a migration, a rota de captura real com o bucket, as telas novas e o cron.
+
+## 13. Fase 3 — o que foi construído (27/12/2026)
+
+| Peça | Onde |
+|---|---|
+| Inventário (um retrato por máquina), saúde por hora e o resumo por período | `supabase/migrations/20261227190000_fase_ee_produtividade_maquinas.sql` |
+| Ingestão aceitando `saude` e `inventario` no mesmo envio dos blocos | `frontend/src/app/api/produtividade/ingest/route.ts` |
+| Regra da nota e das candidatas a upgrade | `frontend/src/lib/produtividade-maquinas.ts` |
+| Aba Máquinas e a ficha de cada máquina | `frontend/src/app/admin/produtividade/maquinas/` |
+| Limpeza da saúde com mais de 12 meses | `frontend/src/app/api/cron/produtividade-limpeza/route.ts` |
+| Agente 0.3.0 (coleta em `src/Maquina.cs`) | `agente-produtividade/` |
+
+Nota de 0 a 100, cada achado tira pontos:
+
+| Achado | Pontos | Upgrade sugerido |
+|---|---|---|
+| Disco com alerta ou falha de saúde | 40 | Trocar o disco |
+| Windows em disco mecânico (HD) | 35 | Trocar por SSD |
+| Menos de 8 GB de memória | 25 | Aumentar a memória |
+| Memória acima de 85% em mais da metade das horas | 25 | Aumentar a memória |
+| Disco do sistema com menos de 5% livre | 25 | |
+| Memória acima de 85% em 20% a 50% das horas | 10 | |
+| Processador acima de 80% em mais de 30% das horas | 15 | |
+| Disco do sistema com menos de 15% livre | 15 | |
+| 2 ou mais desligamentos inesperados em 7 dias | 15 | |
+| Mais de 2 minutos para ligar | 10 | |
+| 10 ou mais travamentos de programa em 7 dias | 5 | |
+| Windows 10 | 5 | |
+
+Candidata a upgrade = tem pelo menos um upgrade a sugerir. O uso só entra na nota depois de 8 horas
+medidas.
+
+Mudanças em relação ao plano:
+
+- **Sem serviço do Windows.** O plano previa um serviço em conta do sistema para inventário e saúde.
+  Tudo que a tela precisa sai como usuário comum, então o agente continua um processo só e o instalador
+  não pede administrador. O preço: o desgaste detalhado do SSD (SMART) fica de fora; vale a saúde que o
+  Windows informa (ok, alerta, falha).
+- **Só o retrato mais recente do inventário**, sem histórico de mudanças.
+- **Saúde medida só com alguém logado**, que é quando o agente roda.
+
+Testado: compilação; inventário real desta máquina contra um servidor local (inclusive tempo de boot e
+travamentos, lidos sem administrador); tipos e lint. **Não testado**: a migration, a gravação real e as
+telas novas.

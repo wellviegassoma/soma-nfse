@@ -7,8 +7,8 @@ New-Item -ItemType Directory -Force "$raiz\bin" | Out-Null
 & "$fw\csc.exe" /nologo /target:winexe /optimize+ /platform:anycpu `
   "/out:$raiz\bin\SomaAgente.exe" `
   /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
-  /r:System.Web.Extensions.dll `
+  /r:System.Web.Extensions.dll /r:System.Management.dll `
   "/r:$fw\WPF\UIAutomationClient.dll" "/r:$fw\WPF\UIAutomationTypes.dll" "/r:$fw\WPF\WindowsBase.dll" `
-  "$raiz\src\Agente.cs"
+  "$raiz\src\Agente.cs" "$raiz\src\Maquina.cs"
 if ($LASTEXITCODE -ne 0) { throw "Falha na compilação." }
 Write-Host "OK: $raiz\bin\SomaAgente.exe"

@@ -8,11 +8,13 @@ export const maxDuration = 120;
 
 const DIAS_PRINTS = 30;
 const DIAS_BLOCOS = 90;
+const DIAS_SAUDE = 365;
 
 /**
  * Todo dia (docs/produtividade.md, retenção):
  *  1. apaga os prints com mais de 30 dias — a imagem no bucket e a linha;
- *  2. soma no resumo diário os blocos com mais de 90 dias e os apaga.
+ *  2. soma no resumo diário os blocos com mais de 90 dias e os apaga;
+ *  3. apaga a saúde por hora das máquinas com mais de 12 meses.
  * O registro de quem abriu cada print (capturas_acessos) fica para sempre.
  */
 async function executar(request: Request) {
@@ -47,6 +49,11 @@ async function executar(request: Request) {
   const limiteBlocos = new Date(instante(somarDias(hoje, -DIAS_BLOCOS), 0)).toISOString();
   const { data: blocosArquivados, error: erroBlocos } = await admin.rpc("produtividade_arquivar", { p_antes: limiteBlocos });
   if (erroBlocos) return NextResponse.json({ error: erroBlocos.message, printsApagados }, { status: 500 });
+
+  // 3. Saúde das máquinas.
+  const limiteSaude = new Date(instante(somarDias(hoje, -DIAS_SAUDE), 0)).toISOString();
+  const { error: erroSaude } = await admin.from("produtividade_saude_horaria").delete().lt("hora", limiteSaude);
+  if (erroSaude) return NextResponse.json({ error: erroSaude.message, printsApagados }, { status: 500 });
 
   return NextResponse.json({ ok: true, printsApagados, blocosArquivados: Number(blocosArquivados ?? 0) });
 }
