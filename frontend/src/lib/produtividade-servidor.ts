@@ -9,6 +9,34 @@ import { COLUNAS_CONFIG, CONFIG_PADRAO, type ConfigProdutividade, type Exclusao,
 
 export const BUCKET_CAPTURAS = "produtividade-capturas";
 
+// ---- instalação por código (fase 4)
+
+// Sem 0/O, 1/I: o código é lido na tela e digitado em outra máquina.
+const ALFABETO_CODIGO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+export const CODIGO_VALIDADE_MIN = 30;
+
+export function sha256(texto: string): string {
+  return crypto.createHash("sha256").update(texto).digest("hex");
+}
+
+/** Código de instalação: 8 caracteres (40 bits), válido por 30 minutos e de uso único. */
+export function novoCodigoInstalacao(): { codigo: string; hash: string; expira: string } {
+  const bytes = crypto.randomBytes(8);
+  let codigo = "";
+  for (const b of bytes) codigo += ALFABETO_CODIGO[b % 32];
+  return {
+    codigo: `${codigo.slice(0, 4)}-${codigo.slice(4)}`,
+    hash: sha256(codigo),
+    expira: new Date(Date.now() + CODIGO_VALIDADE_MIN * 60_000).toISOString(),
+  };
+}
+
+/** Aceita o código como a pessoa digitar: minúsculas, com ou sem traço e espaços. */
+export function normalizarCodigo(texto: string): string | null {
+  const limpo = texto.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return limpo.length === 8 ? limpo : null;
+}
+
 export type DispositivoAutenticado = { id: string; user_id: string };
 
 /**
@@ -26,7 +54,7 @@ export async function autenticarDispositivo(
   const { data, error } = await admin
     .from("produtividade_dispositivos")
     .select("id, user_id, ativo")
-    .eq("token_hash", crypto.createHash("sha256").update(token).digest("hex"))
+    .eq("token_hash", sha256(token))
     .maybeSingle();
   if (error) return "erro";
   if (!data || !data.ativo) return "nao_autorizado";

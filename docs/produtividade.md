@@ -2,8 +2,8 @@
 
 Status: **fase 1 publicada** (27/12/2026, commit 01893a7) e com a primeira máquina enviando dados.
 **Fase 2 publicada** (27/12/2026, commit e56dd38, migration fase_ed aplicada); falta reinstalar o
-agente nas máquinas. **Fase 3 construída, ainda não publicada**: falta aplicar a migration fase_ee e
-publicar. O que foi feito em cada fase está nas seções 11, 12 e 13. Decisões na seção 2; em aberto, seção 9.
+agente nas máquinas. **Fase 3 publicada** (27/12/2026, commit 36174f6, fase_ee aplicada); agente 0.3.0 instalado e inventário gravando (correção 8d6a466). **Fase 4 publicada** (27/12/2026, fase_ef aplicada); falta reinstalar o agente 0.4.0 pelo código e as minutas passarem pelo advogado. Texto anterior: falta reinstalar o agente 0.3.0 e
+conferir o inventário real. O que foi feito em cada fase está nas seções 11, 12 e 13. Decisões na seção 2; em aberto, seção 9.
 
 ## 1. O que é
 
@@ -325,3 +325,37 @@ Mudanças em relação ao plano:
 Testado: compilação; inventário real desta máquina contra um servidor local (inclusive tempo de boot e
 travamentos, lidos sem administrador); tipos e lint. **Não testado**: a migration, a gravação real e as
 telas novas.
+
+## 14. Fase 4 — o que foi construído (27/12/2026)
+
+| Peça | Onde |
+|---|---|
+| Migration (código de instalação) | `supabase/migrations/20261227230000_fase_ef_produtividade_instalacao.sql` |
+| Troca do código pelo token | `frontend/src/app/api/produtividade/parear/route.ts` (rota pública) |
+| Versão publicada do agente | `frontend/public/agente/SomaAgente.exe` + `frontend/src/lib/produtividade-agente.json`; vai em toda resposta do ingest |
+| Painel | Dispositivos: "Gerar código de instalação", "Código de instalação" por máquina, aviso de máquina parada |
+| Instalador e atualização | `agente-produtividade/src/Instalacao.cs`; agente 0.4.0 |
+| Minutas | `docs/produtividade/` — política de uso e termo de ciência (Word) |
+
+Decisões desta fase:
+
+- **O instalador é o próprio agente.** Aberto fora de `%LOCALAPPDATA%\Programs\SomaAgente`, mostra a
+  janela que pede o código. Um arquivo só para baixar, instalar e atualizar.
+- **Código de 8 caracteres, 30 minutos, uso único**, guardado só como SHA-256. O dispositivo nasce com um
+  hash de token que nenhum token produz; o token de verdade nasce no pareamento. Gerar código para uma
+  máquina existente não derruba o token atual: ele só é trocado quando o código é usado.
+- **Início com o Windows pela chave Run do usuário**, que não exige administrador. A tarefa agendada das
+  fases 1 a 3 é removida na instalação.
+- **Atualização só do mesmo servidor e com SHA-256 conferido.** O agente monta o endereço do download a
+  partir do endereço para o qual já envia; o servidor informa apenas versão e SHA-256.
+- **Sem assinatura digital por enquanto** (decisão do Wellington): avaliar depois de instalar em duas ou
+  três máquinas, conforme o antivírus e o SmartScreen se comportarem.
+- **Máquina parada**: ativa e com pelo menos um dia de expediente inteiro sem envio. Não conhece feriado
+  nem férias; é aviso, não acusação.
+
+Testado contra um servidor local: código errado (recusado, com a mensagem), código certo (config.json
+gravado, envio com o token), atualização com SHA-256 errado (recusada, nada trocado) e atualização de
+verdade 0.4.0 → 0.4.1 (baixou, trocou, reiniciou, apagou o executável anterior). Tipos e lint limpos.
+**Não testado**: a migration, a rota de pareamento de verdade, as telas, a janela do instalador, a cópia
+para a pasta de instalação e a chave Run (dependem de rodar o instalador na máquina), e a aparência das
+minutas (sem LibreOffice aqui para renderizar).

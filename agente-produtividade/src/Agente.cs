@@ -10,6 +10,9 @@
 // Fase 3 (Maquina.cs): inventário da máquina uma vez por dia e uso de CPU,
 // memória e disco resumido por hora.
 //
+// Fase 4 (Instalacao.cs): o próprio executável é o instalador (código de
+// instalação) e se atualiza sozinho quando o servidor publica versão nova.
+//
 // Fase 2: recebe do servidor as regras de categoria e a lista de exclusão.
 // O que está na lista com "ocultar" nem sai da máquina (vira "(privado)").
 // Uso improdutivo, no expediente e fora da lista, gera print da tela.
@@ -291,7 +294,7 @@ namespace SomaAgente
 
     class Agente
     {
-        public const string Versao = "0.3.0";
+        public const string Versao = "0.4.0";
         const int MaxCapturasPendentes = 60;
         const int AmostraMs = 5000;
         const int CorteSegundos = 300;
@@ -347,6 +350,10 @@ namespace SomaAgente
         DateTime proximoPrint = DateTime.MaxValue;
         DateTime diaDosPrints = DateTime.MinValue;
         int printsHoje = 0;
+
+        /// <summary>Argumentos para reiniciar depois de uma atualização (Main preenche).</summary>
+        public string ArgsReinicio = "--pos-atualizacao";
+        DateTime proximaAtualizacao = DateTime.MinValue;
 
         public string Situacao = "Iniciando";
         public DateTime UltimoEnvio = DateTime.MinValue;
@@ -999,7 +1006,43 @@ namespace SomaAgente
                 UltimoEnvio = DateTime.Now;
                 Situacao = "Funcionando";
                 LerConfig(resposta);
+                VerificarAtualizacao(resposta);
                 if (lote.Count < LotePorEnvio) return true;
+            }
+        }
+
+        /// <summary>
+        /// A resposta traz a versão publicada do agente. Se for mais nova, baixa,
+        /// confere, troca o executável e reinicia. Falhou: tenta de novo em 1 hora.
+        /// </summary>
+        void VerificarAtualizacao(string resposta)
+        {
+            try
+            {
+                Dictionary<string, object> r = json.Deserialize<Dictionary<string, object>>(resposta);
+                Dictionary<string, object> a = Obj(r, "agente");
+                if (a == null) return;
+                string versao = Texto(a, "versao");
+                string sha = Texto(a, "sha256");
+                if (string.IsNullOrEmpty(sha) || !Instalacao.MaisNova(versao, Versao)) return;
+                if (DateTime.UtcNow < proximaAtualizacao) return;
+                proximaAtualizacao = DateTime.UtcNow.AddHours(1);
+
+                Registro.Escrever("atualização: baixando a versão " + versao);
+                if (!Instalacao.BaixarETrocar(url, sha)) return;
+                Encerrar();
+                lock (trava)
+                {
+                    SalvarFila();
+                    SalvarSaude();
+                }
+                Registro.Escrever("atualização: reiniciando na versão " + versao);
+                Process.Start(Application.ExecutablePath, ArgsReinicio);
+                Environment.Exit(0);
+            }
+            catch (Exception ex)
+            {
+                Registro.Escrever("atualização: " + ex.Message);
             }
         }
 
@@ -1147,14 +1190,63 @@ namespace SomaAgente
         [STAThread]
         static void Main(string[] args)
         {
+            // Sem argumentos: o agente instalado — ou, aberto de outro lugar (download),
+            // o instalador. "--instalar <código>": instala sem janela.
             // "--teste <pasta>": instância de desenvolvimento, com dados e config.json
-            // nessa pasta, que convive com o agente instalado na mesma máquina.
+            // nessa pasta, que convive com o agente instalado na mesma máquina
+            // (e aceita "--servidor <url>"). "--pos-atualizacao": reinício depois de se atualizar.
             Win32.CoordenadasReais();
-            string pastaTeste = args.Length == 2 && args[0] == "--teste" ? args[1] : null;
-            bool novo;
-            using (Mutex unico = new Mutex(true, "Local\\SomaAgenteProdutividade" + (pastaTeste == null ? "" : "Teste"), out novo))
+            ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; // TLS 1.2
+            string pastaTeste = null;
+            string servidor = null;
+            string codigo = null;
+            bool posAtualizacao = false;
+            for (int i = 0; i < args.Length; i++)
             {
-                if (!novo) return;
+                if (args[i] == "--teste" && i + 1 < args.Length) pastaTeste = args[++i];
+                else if (args[i] == "--servidor" && i + 1 < args.Length) servidor = args[++i];
+                else if (args[i] == "--instalar" && i + 1 < args.Length) codigo = args[++i];
+                else if (args[i] == "--pos-atualizacao") posAtualizacao = true;
+            }
+            if (pastaTeste == null || servidor == null) servidor = Instalacao.ServidorPadrao;
+
+            if (codigo != null)
+            {
+                string erro;
+                if (!Instalacao.Instalar(codigo, servidor, pastaTeste, out erro))
+                {
+                    try
+                    {
+                        File.WriteAllText(Path.Combine(pastaTeste ?? Path.GetTempPath(), "SomaAgente-instalacao.log"), erro, Encoding.UTF8);
+                    }
+                    catch
+                    {
+                    }
+                    Environment.ExitCode = 1;
+                }
+                return;
+            }
+            if (pastaTeste == null &&
+                (!Instalacao.RodandoDaInstalacao() || !File.Exists(Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "config.json"))))
+            {
+                Instalacao.Janela(servidor);
+                return;
+            }
+
+            using (Mutex unico = new Mutex(false, "Local\\SomaAgenteProdutividade" + (pastaTeste == null ? "" : "Teste")))
+            {
+                // Depois de uma atualização a versão anterior ainda está encerrando: espera por ela.
+                bool tem;
+                try
+                {
+                    tem = unico.WaitOne(posAtualizacao ? 30000 : 0);
+                }
+                catch (AbandonedMutexException)
+                {
+                    tem = true;
+                }
+                if (!tem) return;
+                Instalacao.LimparAntigo();
 
                 string pastaExe = pastaTeste ?? Path.GetDirectoryName(Application.ExecutablePath);
                 string pastaDados = pastaTeste ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SomaAgente");
@@ -1183,10 +1275,10 @@ namespace SomaAgente
                     return;
                 }
 
-                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; // TLS 1.2
-                Registro.Escrever("iniciado, versão " + Agente.Versao);
+                Registro.Escrever("iniciado, versão " + Agente.Versao + (posAtualizacao ? " (depois de se atualizar)" : ""));
 
                 Agente agente = new Agente(pastaDados, url, token);
+                if (pastaTeste != null) agente.ArgsReinicio += " --teste \"" + pastaTeste + "\"";
 
                 Thread coleta = new Thread(agente.LacoColeta);
                 coleta.IsBackground = true;

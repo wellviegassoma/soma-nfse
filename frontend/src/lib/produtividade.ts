@@ -262,3 +262,19 @@ export function noExpediente(cfg: ConfigProdutividade, instanteMs: number): bool
   const hhmm = `${String(local.getUTCHours()).padStart(2, "0")}:${String(local.getUTCMinutes()).padStart(2, "0")}`;
   return cfg.expediente_dias.includes(isodow) && hhmm >= cfg.expediente_inicio.slice(0, 5) && hhmm < cfg.expediente_fim.slice(0, 5);
 }
+
+/**
+ * Dias de expediente inteiros sem nenhum envio: os que ficam entre o dia do
+ * último contato e hoje, sem contar nenhum dos dois. Não conhece feriado nem
+ * férias — é um aviso para o sócio olhar, não uma acusação.
+ */
+export function diasUteisSemContato(ultimoMs: number, agoraMs: number, diasExpediente: number[]): number {
+  const hoje = diaBrasilia(agoraMs);
+  let n = 0;
+  let dia = somarDias(diaBrasilia(ultimoMs), 1);
+  for (let i = 0; i < 400 && dia < hoje; i++, dia = somarDias(dia, 1)) {
+    const isodow = new Date(`${dia}T12:00:00Z`).getUTCDay() || 7;
+    if (diasExpediente.includes(isodow)) n++;
+  }
+  return n;
+}

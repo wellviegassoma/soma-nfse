@@ -28,6 +28,10 @@ const PUBLIC_ROUTES = [
   "/api/produtividade/ingest",
   // Prints enviados pelo agente — mesmo token do dispositivo.
   "/api/produtividade/captura",
+  // Instalação do agente: troca o código de instalação pelo token (quem chama
+  // ainda não tem token) e baixa o executável, na instalação e na atualização.
+  "/api/produtividade/parear",
+  "/agente/SomaAgente.exe",
 ];
 // /api/cron/ e /api/rotina-fechamento/ não usam sessão de usuário — se
 // autenticam sozinhas via CRON_SECRET (ver route.ts de cada uma, e

@@ -9,6 +9,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { requirePermissao, requireUser } from "@/lib/auth";
 import { uuidLike } from "@/lib/zod-helpers";
+import { novoCodigoInstalacao, sha256 } from "@/lib/produtividade-servidor";
 
 const Novo = z.object({
   userId: uuidLike,
@@ -16,26 +17,50 @@ const Novo = z.object({
 });
 
 /**
- * Cria o dispositivo e devolve o token — é a ÚNICA vez que ele aparece. O
- * banco guarda só o SHA-256; perdeu o token, revoga e cria outro.
+ * Cria o dispositivo e devolve o código de instalação (30 minutos, uso único).
+ * O token nasce só quando o instalador troca o código, em
+ * /api/produtividade/parear; até lá o dispositivo tem um hash que nenhum token
+ * produz, então não aceita envio.
  */
-export async function criarDispositivo(input: { userId: string; apelido: string }): Promise<{ error?: string; token?: string }> {
+export async function criarDispositivo(input: { userId: string; apelido: string }): Promise<{ error?: string; codigo?: string }> {
   await requirePermissao("produtividade.ver");
   const user = await requireUser();
   const parsed = Novo.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
 
-  const token = crypto.randomBytes(32).toString("base64url");
+  const novo = novoCodigoInstalacao();
   const supabase = await createClient();
   const { error } = await supabase.from("produtividade_dispositivos").insert({
     user_id: parsed.data.userId,
     apelido: parsed.data.apelido,
-    token_hash: crypto.createHash("sha256").update(token).digest("hex"),
+    token_hash: sha256(crypto.randomBytes(32).toString("base64url")),
+    codigo_hash: novo.hash,
+    codigo_expira: novo.expira,
     created_by: user.id,
   });
   if (error) return { error: "Não consegui criar o dispositivo." };
   revalidatePath("/admin/produtividade", "layout");
-  return { token };
+  return { codigo: novo.codigo };
+}
+
+/**
+ * Novo código para uma máquina que já existe (reinstalação, troca de Windows).
+ * O token atual continua valendo até o código ser usado; aí é trocado.
+ */
+export async function gerarCodigoInstalacao(id: string): Promise<{ error?: string; codigo?: string }> {
+  await requirePermissao("produtividade.ver");
+  if (!uuidLike.safeParse(id).success) return { error: "Dispositivo inválido." };
+  const novo = novoCodigoInstalacao();
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("produtividade_dispositivos")
+    .update({ codigo_hash: novo.hash, codigo_expira: novo.expira })
+    .eq("id", id)
+    .eq("ativo", true)
+    .select("id");
+  if (error || !data?.length) return { error: "Não consegui gerar o código." };
+  revalidatePath("/admin/produtividade", "layout");
+  return { codigo: novo.codigo };
 }
 
 /** Revogar não apaga o histórico: só faz o servidor recusar o token dali em diante. */
@@ -45,7 +70,7 @@ export async function revogarDispositivo(id: string): Promise<{ error?: string }
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("produtividade_dispositivos")
-    .update({ ativo: false, revogado_em: new Date().toISOString() })
+    .update({ ativo: false, revogado_em: new Date().toISOString(), codigo_hash: null, codigo_expira: null })
     .eq("id", id)
     .eq("ativo", true)
     .select("id");

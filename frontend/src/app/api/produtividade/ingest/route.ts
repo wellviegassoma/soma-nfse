@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import agentePublicado from "@/lib/produtividade-agente.json";
 import { z } from "zod";
 import { autenticarDispositivo, configParaAgente } from "@/lib/produtividade-servidor";
 
@@ -195,5 +196,8 @@ export async function POST(request: Request) {
     gravados: linhas.length,
     descartados,
     config: await configParaAgente(admin, dispositivo.user_id),
+    // Versão publicada do agente (fase 4): se for mais nova que a dele, o agente
+    // baixa /agente/SomaAgente.exe, confere o SHA-256 e se troca sozinho.
+    agente: { versao: agentePublicado.versao, sha256: agentePublicado.sha256 },
   });
 }
