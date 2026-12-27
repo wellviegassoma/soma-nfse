@@ -50,11 +50,14 @@ const Saude = z.object({
   disco_livre_pct: pct.nullish(),
 });
 
+// O Postgres recusa texto com caractere nulo (alguns programas gravam o nome assim no registro
+// do Windows): corta no primeiro nulo e tira os demais caracteres de controle.
+const limpar = (v: string) => v.split("\u0000")[0].replace(/[\u0001-\u001f\u007f]/g, "").trim();
 const curto = z
   .string()
   .max(400)
   .nullish()
-  .transform((v) => (v ? v.slice(0, 200) : null));
+  .transform((v) => (v ? limpar(v).slice(0, 200) || null : null));
 const inteiro = z.number().int().min(0).max(2_000_000_000).nullish();
 const data = z.string().datetime({ offset: true }).nullish();
 
@@ -90,10 +93,14 @@ const InventarioCorpo = z.object({
     .max(16)
     .default([]),
   volumes: z
-    .array(z.object({ letra: z.string().max(10), total_gb: z.number().int().min(0).max(1_000_000), livre_gb: z.number().int().min(0).max(1_000_000) }))
+    .array(z.object({ letra: z.string().max(10).transform(limpar), total_gb: z.number().int().min(0).max(1_000_000), livre_gb: z.number().int().min(0).max(1_000_000) }))
     .max(26)
     .default([]),
-  programas: z.array(z.object({ nome: z.string().max(200), versao: curto, fabricante: curto })).max(1000).default([]),
+  programas: z
+    .array(z.object({ nome: z.string().max(200).transform(limpar), versao: curto, fabricante: curto }))
+    .max(1000)
+    .default([])
+    .transform((lista) => lista.filter((p) => p.nome)),
 });
 
 const Corpo = z.object({

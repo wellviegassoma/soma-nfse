@@ -13,6 +13,7 @@ using System.Globalization;
 using System.IO;
 using System.Management;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
@@ -127,11 +128,23 @@ namespace SomaAgente
             return linhas;
         }
 
+        // O registro e o WMI às vezes devolvem texto com caracteres nulos no meio (o Foxit grava o nome assim);
+        // o banco recusa. Corta no primeiro nulo e tira os demais caracteres de controle.
+        internal static string Limpar(string s)
+        {
+            if (s == null) return null;
+            int nulo = s.IndexOf('\0');
+            if (nulo >= 0) s = s.Substring(0, nulo);
+            StringBuilder sb = new StringBuilder(s.Length);
+            foreach (char c in s) if (!char.IsControl(c)) sb.Append(c);
+            return sb.ToString().Trim();
+        }
+
         static string Txt(Dictionary<string, object> d, string chave)
         {
             object v;
             if (!d.TryGetValue(chave, out v) || v == null) return null;
-            string s = Convert.ToString(v, CultureInfo.InvariantCulture).Trim();
+            string s = Limpar(Convert.ToString(v, CultureInfo.InvariantCulture));
             return s.Length == 0 ? null : (s.Length > 200 ? s.Substring(0, 200) : s);
         }
 
@@ -288,7 +301,7 @@ namespace SomaAgente
                             using (RegistryKey k = lista.OpenSubKey(nomeChave))
                             {
                                 if (k == null) continue;
-                                string nome = k.GetValue("DisplayName") as string;
+                                string nome = Limpar(k.GetValue("DisplayName") as string);
                                 if (string.IsNullOrWhiteSpace(nome)) continue;
                                 object componente = k.GetValue("SystemComponent");
                                 if (componente is int && (int)componente == 1) continue;
@@ -298,9 +311,9 @@ namespace SomaAgente
                                 if (vistos.ContainsKey(nome)) continue;
                                 Dictionary<string, object> p = new Dictionary<string, object>();
                                 p["nome"] = nome;
-                                string versao = k.GetValue("DisplayVersion") as string;
+                                string versao = Limpar(k.GetValue("DisplayVersion") as string);
                                 p["versao"] = versao == null ? null : (versao.Length > 40 ? versao.Substring(0, 40) : versao);
-                                string fabricante = k.GetValue("Publisher") as string;
+                                string fabricante = Limpar(k.GetValue("Publisher") as string);
                                 p["fabricante"] = fabricante == null ? null : (fabricante.Length > 80 ? fabricante.Substring(0, 80) : fabricante);
                                 vistos[nome] = p;
                             }
