@@ -26,6 +26,8 @@ const PUBLIC_ROUTES = [
   // Blocos de uso enviados pelo agente de cada máquina (Produtividade) — se
   // autentica pelo token do dispositivo (ver app/api/produtividade/ingest/route.ts).
   "/api/produtividade/ingest",
+  // Prints enviados pelo agente — mesmo token do dispositivo.
+  "/api/produtividade/captura",
 ];
 // /api/cron/ e /api/rotina-fechamento/ não usam sessão de usuário — se
 // autenticam sozinhas via CRON_SECRET (ver route.ts de cada uma, e

@@ -1,8 +1,8 @@
 # Produtividade — uso dos computadores, prints e saúde das máquinas
 
-Status: **fase 1 construída, ainda não publicada** (27/12/2026). Falta aplicar a migration
-`20261227100000_fase_ec_produtividade.sql`, publicar e instalar o agente na primeira máquina. O que
-foi feito e o que mudou em relação ao plano está na seção 11. Decisões na seção 2; em aberto, seção 9.
+Status: **fase 1 publicada** (27/12/2026, commit 01893a7) e com a primeira máquina enviando dados.
+**Fase 2 construída, ainda não publicada**: falta aplicar a migration fase_ed, publicar e reinstalar o
+agente 0.2.0. O que foi feito em cada fase está nas seções 11 e 12. Decisões na seção 2; em aberto, seção 9.
 
 ## 1. O que é
 
@@ -246,3 +246,37 @@ Mudanças em relação ao plano:
 Testado: compilação; coleta, ociosidade retroativa, corte de 5 minutos e envio contra um servidor
 local; leitura do endereço no Chrome; tipos e lint do painel. **Não testado**: a migration (não há
 Postgres local) e a ingestão real com o banco.
+
+## 12. Fase 2 — o que foi construído (27/12/2026)
+
+| Peça | Onde |
+|---|---|
+| Regras, exclusões, capturas, registro de acessos, resumo diário, bucket privado, classificação e arquivamento | `supabase/migrations/20261227150000_fase_ed_produtividade_categorias_prints.sql` |
+| Ingestão devolvendo regras, exclusões, expediente e ritmo dos prints | `frontend/src/app/api/produtividade/ingest/route.ts` |
+| Recebimento de print, com as travas conferidas de novo | `frontend/src/app/api/produtividade/captura/route.ts` |
+| Limpeza diária (prints 30 dias; blocos 90 dias, depois de somar no resumo) | `frontend/src/app/api/cron/produtividade-limpeza/route.ts` |
+| Abas Jornada, Prints, Categorias e Configurações; classes na Equipe e na Pessoa | `frontend/src/app/admin/produtividade/` |
+| Agente 0.2.0 | `agente-produtividade/` |
+
+Como ficou:
+
+- **A classe não é gravada no bloco.** É aplicada na leitura, pelas regras do momento: mudar uma regra
+  reclassifica o histórico. A mesma lógica existe em três lugares, que precisam mudar juntos:
+  `produtividade_classificar` (SQL), `classificar` (`lib/produtividade.ts`) e `Classificar` (`Agente.cs`).
+- **Regra por pessoa no lugar de regra por setor.** A equipe não tem cadastro de setor; a exceção é por
+  pessoa e ganha da regra geral.
+- **Dois níveis na lista "Nunca capturar".** "Ocultar" (bancos, saúde, senhas): nem o nome sai da
+  máquina, o tempo aparece como `(privado)`. Sem ocultar (gov.br): registra normalmente, por ser
+  ferramenta de trabalho, mas nunca captura.
+- **Travas do print em dois lugares.** O agente decide; o servidor confere de novo expediente, exclusão,
+  classe improdutiva e teto diário, e recusa o que não passar.
+- **Registro de acesso.** Abrir a galeria de uma pessoa grava uma linha por print mostrado, por sócio e
+  por dia. A lista geral do dia mostra só a contagem, sem abrir imagem.
+
+Limites conhecidos: janela anônima do Chrome não é detectável; o resumo diário ainda não é lido pelas
+telas (só passa a importar quando houver blocos com mais de 90 dias); as máquinas precisam do agente
+0.2.0 reinstalado à mão, porque atualização automática é da fase 4.
+
+Testado: compilação; classificação, print, fila e envio contra um servidor local; captura com dois
+monitores de escalas diferentes (a primeira versão saía deslocada e quase preta; corrigido); tipos e
+lint. **Não testado**: a migration, a rota de captura real com o bucket, as telas novas e o cron.

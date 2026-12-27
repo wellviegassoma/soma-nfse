@@ -1,4 +1,4 @@
-# Instala o SOMA Agente para o usuário atual do Windows (fase 1, sem MSI).
+﻿# Instala o SOMA Agente para o usuário atual do Windows (fase 1, sem MSI).
 #
 # Uso, no PowerShell do próprio usuário da máquina (não precisa ser administrador):
 #   .\instalar.ps1 -Config C:\caminho\config.json

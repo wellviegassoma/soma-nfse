@@ -17,6 +17,10 @@ export type ResumoDia = {
   ativo_expediente_s: number;
   ocioso_expediente_s: number;
   ativo_fora_s: number;
+  produtivo_s?: number;
+  improdutivo_s?: number;
+  neutro_s?: number;
+  nao_classificado_s?: number;
   primeiro_uso: string | null;
   ultimo_uso: string | null;
 };
@@ -152,4 +156,109 @@ export function deduzirAlmoco(blocos: BlocoUso[], dia: string, almocoMinutos: nu
   const usouDurante = ativos.some((a) => a.fim > janelaIni && a.ini < janelaFim);
   const usouDepois = ativos.some((a) => a.fim > janelaFim);
   return usouAntes && usouDurante && usouDepois ? { situacao: "sem_pausa" } : { situacao: "indefinido" };
+}
+
+// ---------------------------------------------------------------- categorias
+
+export type Classe = "produtivo" | "improdutivo" | "neutro" | "nao_classificado";
+
+export const CLASSE_ROTULO: Record<Classe, string> = {
+  produtivo: "Produtivo",
+  improdutivo: "Improdutivo",
+  neutro: "Neutro",
+  nao_classificado: "Não classificado",
+};
+
+/** Cores das classes (fundo da barra / texto do selo). */
+export const CLASSE_COR: Record<Classe, { barra: string; texto: string }> = {
+  produtivo: { barra: "bg-success", texto: "text-success" },
+  improdutivo: { barra: "bg-danger", texto: "text-danger" },
+  neutro: { barra: "bg-foreground/35", texto: "text-foreground/60" },
+  nao_classificado: { barra: "bg-warning", texto: "text-warning" },
+};
+
+export type Regra = { tipo: "programa" | "dominio"; valor: string; classe: Exclude<Classe, "nao_classificado">; user_id: string | null };
+export type Exclusao = { tipo: "programa" | "dominio" | "titulo"; valor: string; ocultar: boolean };
+
+function dominioBate(dominio: string, valor: string): boolean {
+  return dominio === valor || dominio.endsWith(`.${valor}`);
+}
+
+/**
+ * Espelho de public.produtividade_classificar (migration fase_ed) e do
+ * agente (Agente.cs → Classificar). Mudou num, muda nos três.
+ */
+export function classificar(regras: Regra[], userId: string, programa: string | null, dominio: string | null): Classe {
+  let melhor: Regra | null = null;
+  for (const r of regras) {
+    if (r.user_id && r.user_id !== userId) continue;
+    const bate = dominio ? r.tipo === "dominio" && dominioBate(dominio, r.valor) : r.tipo === "programa" && r.valor === programa;
+    if (!bate) continue;
+    if (
+      !melhor ||
+      (!!r.user_id && !melhor.user_id) ||
+      (!!r.user_id === !!melhor.user_id && r.valor.length > melhor.valor.length)
+    ) {
+      melhor = r;
+    }
+  }
+  return melhor ? melhor.classe : "nao_classificado";
+}
+
+/** A exclusão mais específica que bate, ou null. Espelho de Agente.cs → Excluido. */
+export function exclusaoQueBate(
+  exclusoes: Exclusao[],
+  programa: string | null,
+  dominio: string | null,
+  titulo: string | null,
+): Exclusao | null {
+  let melhor: Exclusao | null = null;
+  const t = (titulo ?? "").toLowerCase();
+  for (const e of exclusoes) {
+    const bate =
+      e.tipo === "dominio"
+        ? !!dominio && dominioBate(dominio, e.valor)
+        : e.tipo === "programa"
+          ? e.valor === programa
+          : t.includes(e.valor);
+    if (bate && (!melhor || e.valor.length > melhor.valor.length)) melhor = e;
+  }
+  return melhor;
+}
+
+export type ConfigProdutividade = {
+  expediente_inicio: string;
+  expediente_fim: string;
+  expediente_dias: number[];
+  almoco_minutos: number;
+  ocioso_segundos: number;
+  envio_segundos: number;
+  print_ativo: boolean;
+  print_primeiro_s: number;
+  print_intervalo_s: number;
+  print_max_dia: number;
+};
+
+export const CONFIG_PADRAO: ConfigProdutividade = {
+  expediente_inicio: "08:00",
+  expediente_fim: "18:00",
+  expediente_dias: [1, 2, 3, 4, 5],
+  almoco_minutos: 60,
+  ocioso_segundos: 180,
+  envio_segundos: 300,
+  print_ativo: true,
+  print_primeiro_s: 60,
+  print_intervalo_s: 300,
+  print_max_dia: 30,
+};
+
+export const COLUNAS_CONFIG =
+  "expediente_inicio, expediente_fim, expediente_dias, almoco_minutos, ocioso_segundos, envio_segundos, print_ativo, print_primeiro_s, print_intervalo_s, print_max_dia";
+
+/** O instante cai no expediente? (dia da semana e hora de Brasília) */
+export function noExpediente(cfg: ConfigProdutividade, instanteMs: number): boolean {
+  const local = new Date(instanteMs - 3 * 3_600_000); // UTC-3 fixo
+  const isodow = local.getUTCDay() === 0 ? 7 : local.getUTCDay();
+  const hhmm = `${String(local.getUTCHours()).padStart(2, "0")}:${String(local.getUTCMinutes()).padStart(2, "0")}`;
+  return cfg.expediente_dias.includes(isodow) && hhmm >= cfg.expediente_inicio.slice(0, 5) && hhmm < cfg.expediente_fim.slice(0, 5);
 }

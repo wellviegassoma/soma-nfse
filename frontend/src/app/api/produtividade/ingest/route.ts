@@ -1,7 +1,6 @@
-import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { autenticarDispositivo, configParaAgente } from "@/lib/produtividade-servidor";
 
 /**
  * Recebe os blocos de uso do agente instalado em cada máquina
@@ -14,7 +13,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
  * Idempotente por (dispositivo, início do bloco): se a resposta se perder e o
  * agente reenviar o lote, nada duplica.
  *
- * Responde com a configuração vigente, que o agente passa a usar.
+ * Responde com a configuração vigente, que o agente passa a usar: limites,
+ * expediente, parâmetros do print, regras de categoria e lista de exclusão.
  */
 
 const LIMITE_TEXTO = 300;
@@ -44,26 +44,12 @@ const Corpo = z.object({
 const UMA_HORA = 60 * 60 * 1000;
 const TRINTA_DIAS = 30 * 24 * UMA_HORA;
 
-function hashToken(token: string): string {
-  return crypto.createHash("sha256").update(token).digest("hex");
-}
-
 export async function POST(request: Request) {
-  const cabecalho = request.headers.get("authorization") ?? "";
-  const token = cabecalho.startsWith("Bearer ") ? cabecalho.slice(7).trim() : "";
-  if (token.length < 32 || token.length > 200) {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  }
-
-  const admin = createAdminClient();
-  const { data: dispositivo, error: erroDispositivo } = await admin
-    .from("produtividade_dispositivos")
-    .select("id, user_id, ativo")
-    .eq("token_hash", hashToken(token))
-    .maybeSingle();
-  if (erroDispositivo) return NextResponse.json({ error: "erro ao validar o dispositivo" }, { status: 500 });
+  const auth = await autenticarDispositivo(request);
+  if (auth === "erro") return NextResponse.json({ error: "erro ao validar o dispositivo" }, { status: 500 });
   // 401 também para revogado: o agente para de tentar e avisa no ícone.
-  if (!dispositivo || !dispositivo.ativo) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  if (auth === "nao_autorizado") return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const { admin, dispositivo } = auth;
 
   const parsed = Corpo.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
@@ -115,18 +101,10 @@ export async function POST(request: Request) {
     })
     .eq("id", dispositivo.id);
 
-  const { data: cfg } = await admin
-    .from("produtividade_configuracao")
-    .select("ocioso_segundos, envio_segundos")
-    .maybeSingle();
-
   return NextResponse.json({
     ok: true,
     gravados: linhas.length,
     descartados,
-    config: {
-      ocioso_segundos: cfg?.ocioso_segundos ?? 180,
-      envio_segundos: cfg?.envio_segundos ?? 300,
-    },
+    config: await configParaAgente(admin, dispositivo.user_id),
   });
 }

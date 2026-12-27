@@ -1,4 +1,4 @@
-# Remove o SOMA Agente do usuário atual. Os dados já enviados continuam no painel.
+﻿# Remove o SOMA Agente do usuário atual. Os dados já enviados continuam no painel.
 $ErrorActionPreference = "SilentlyContinue"
 Unregister-ScheduledTask -TaskName "SOMA Agente" -Confirm:$false
 Get-Process SomaAgente | Stop-Process -Force

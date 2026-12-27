@@ -4,7 +4,18 @@ import { createClient } from "@/lib/supabase/server";
 import { Card } from "@/components/ui/Card";
 import { Alert } from "@/components/ui/Alert";
 import { cn } from "@/lib/cn";
-import { diaBrasilia, diaPorExtenso, diaValido, duracao, hora, somarDias, type ResumoDia } from "@/lib/produtividade";
+import {
+  CLASSE_COR,
+  CLASSE_ROTULO,
+  diaBrasilia,
+  diaPorExtenso,
+  diaValido,
+  duracao,
+  hora,
+  somarDias,
+  type Classe,
+  type ResumoDia,
+} from "@/lib/produtividade";
 
 export const metadata = { title: "Produtividade — Painel SOMA" };
 
@@ -20,13 +31,18 @@ type Linha = {
   ativo: number;
   ocioso: number;
   fora: number;
+  produtivo: number;
+  improdutivo: number;
+  neutro: number;
+  naoClassificado: number;
   primeiro: string | null;
   ultimo: string | null;
 };
 
 /**
  * Produtividade → Equipe (docs/produtividade.md): por pessoa, no período,
- * quanto tempo de uso ativo e ocioso no expediente e quanto fora dele.
+ * quanto tempo de uso ativo no expediente, dividido em produtivo, improdutivo,
+ * neutro e não classificado, quanto ocioso e quanto fora do expediente.
  * Só sócios (produtividade.ver).
  */
 export default async function ProdutividadePage(props: PageProps<"/admin/produtividade">) {
@@ -49,7 +65,7 @@ export default async function ProdutividadePage(props: PageProps<"/admin/produti
   const linhaDe = (userId: string) => {
     let l = linhas.get(userId);
     if (!l) {
-      l = { userId, nome: userId, dias: 0, ativo: 0, ocioso: 0, fora: 0, primeiro: null, ultimo: null };
+      l = { userId, nome: userId, dias: 0, ativo: 0, ocioso: 0, fora: 0, produtivo: 0, improdutivo: 0, neutro: 0, naoClassificado: 0, primeiro: null, ultimo: null };
       linhas.set(userId, l);
     }
     return l;
@@ -61,6 +77,11 @@ export default async function ProdutividadePage(props: PageProps<"/admin/produti
     l.ativo += Number(r.ativo_expediente_s);
     l.ocioso += Number(r.ocioso_expediente_s);
     l.fora += Number(r.ativo_fora_s);
+    // Colunas da fase 2; ausentes enquanto a migration fase_ed não for aplicada.
+    l.produtivo += Number(r.produtivo_s ?? 0);
+    l.improdutivo += Number(r.improdutivo_s ?? 0);
+    l.neutro += Number(r.neutro_s ?? 0);
+    l.naoClassificado += Number(r.nao_classificado_s ?? 0);
     if (r.primeiro_uso && (!l.primeiro || r.primeiro_uso < l.primeiro)) l.primeiro = r.primeiro_uso;
     if (r.ultimo_uso && (!l.ultimo || r.ultimo_uso > l.ultimo)) l.ultimo = r.ultimo_uso;
   }
@@ -89,9 +110,13 @@ export default async function ProdutividadePage(props: PageProps<"/admin/produti
             Uso dos computadores da equipe. {umDia ? `Dia: ${diaPorExtenso(de)}.` : `Período: ${diaPorExtenso(de)} a ${diaPorExtenso(ate)}.`}
           </p>
         </div>
-        <Link href="/admin/produtividade/dispositivos" className="text-sm font-medium text-brand hover:underline">
-          Dispositivos →
-        </Link>
+        <div className="flex flex-wrap items-center gap-3 text-xs text-foreground/60">
+          {(["produtivo", "neutro", "nao_classificado", "improdutivo"] as Classe[]).map((c) => (
+            <span key={c} className="flex items-center gap-1.5">
+              <span className={cn("h-2.5 w-2.5 rounded-sm", CLASSE_COR[c].barra)} /> {CLASSE_ROTULO[c]}
+            </span>
+          ))}
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -137,8 +162,10 @@ export default async function ProdutividadePage(props: PageProps<"/admin/produti
               <tr className="border-b border-border text-left text-xs text-foreground/55">
                 <th className="px-4 py-3 font-medium">Pessoa</th>
                 <th className="px-4 py-3 text-right font-medium">Ativo no expediente</th>
+                <th className="px-4 py-3 font-medium">Como usou</th>
+                <th className="px-4 py-3 text-right font-medium">Produtivo</th>
+                <th className="px-4 py-3 text-right font-medium">Improdutivo</th>
                 <th className="px-4 py-3 text-right font-medium">Ocioso no expediente</th>
-                <th className="px-4 py-3 text-right font-medium">% ativo</th>
                 <th className="px-4 py-3 text-right font-medium">Ativo fora do expediente</th>
                 {umDia ? (
                   <>
@@ -152,7 +179,13 @@ export default async function ProdutividadePage(props: PageProps<"/admin/produti
             </thead>
             <tbody>
               {lista.map((l) => {
-                const total = l.ativo + l.ocioso;
+                const partes: { classe: Classe; seg: number }[] = [
+                  { classe: "produtivo", seg: l.produtivo },
+                  { classe: "neutro", seg: l.neutro },
+                  { classe: "nao_classificado", seg: l.naoClassificado },
+                  { classe: "improdutivo", seg: l.improdutivo },
+                ];
+                const pct = (seg: number) => (l.ativo ? `${Math.round((seg / l.ativo) * 100)}%` : "—");
                 return (
                   <tr key={l.userId} className="border-b border-border/60 last:border-0 hover:bg-surface-muted/50">
                     <td className="px-4 py-3">
@@ -161,14 +194,33 @@ export default async function ProdutividadePage(props: PageProps<"/admin/produti
                       </Link>
                     </td>
                     {l.dias === 0 ? (
-                      <td colSpan={umDia ? 6 : 5} className="px-4 py-3 text-right text-foreground/45">
+                      <td colSpan={umDia ? 8 : 7} className="px-4 py-3 text-right text-foreground/45">
                         Sem registro no período
                       </td>
                     ) : (
                       <>
                         <td className="px-4 py-3 text-right tabular-nums">{duracao(l.ativo)}</td>
+                        <td className="px-4 py-3">
+                          <div className="flex h-2.5 w-40 overflow-hidden rounded-full bg-surface-muted">
+                            {partes.map((p) =>
+                              p.seg > 0 && l.ativo > 0 ? (
+                                <div
+                                  key={p.classe}
+                                  title={`${CLASSE_ROTULO[p.classe]}: ${duracao(p.seg)} (${pct(p.seg)})`}
+                                  className={CLASSE_COR[p.classe].barra}
+                                  style={{ width: `${(p.seg / l.ativo) * 100}%` }}
+                                />
+                              ) : null,
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums text-success">
+                          {duracao(l.produtivo)} <span className="text-xs text-foreground/45">{pct(l.produtivo)}</span>
+                        </td>
+                        <td className={cn("px-4 py-3 text-right tabular-nums", l.improdutivo >= 600 ? "font-medium text-danger" : "text-foreground/65")}>
+                          {duracao(l.improdutivo)} <span className="text-xs text-foreground/45">{pct(l.improdutivo)}</span>
+                        </td>
                         <td className="px-4 py-3 text-right tabular-nums text-foreground/65">{duracao(l.ocioso)}</td>
-                        <td className="px-4 py-3 text-right tabular-nums">{total ? `${Math.round((l.ativo / total) * 100)}%` : "—"}</td>
                         <td className={cn("px-4 py-3 text-right tabular-nums", l.fora >= 600 ? "font-medium text-warning" : "text-foreground/65")}>
                           {duracao(l.fora)}
                         </td>
@@ -191,7 +243,8 @@ export default async function ProdutividadePage(props: PageProps<"/admin/produti
       )}
 
       <p className="text-xs text-foreground/45">
-        Ativo = houve teclado ou mouse. Ocioso = mais de 3 minutos sem entrada (ligação, leitura e reunião também caem aqui). O agente não
+        Produtivo, improdutivo e neutro vêm das regras em Categorias; o que não tem regra aparece como não classificado. Ativo = houve
+        teclado ou mouse. Ocioso = mais de 3 minutos sem entrada (ligação, leitura e reunião também caem aqui). O agente não
         registra o que é digitado.
       </p>
     </div>

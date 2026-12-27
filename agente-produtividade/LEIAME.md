@@ -3,7 +3,7 @@
 Programa Windows que registra o uso do computador e envia para o painel
 `/admin/produtividade` do soma-nfse. Desenho completo em `docs/produtividade.md`.
 
-## O que faz (fase 1, versão 0.1.0)
+## O que faz (versão 0.2.0)
 
 - A cada 5 s lê a janela em primeiro plano: programa, título e, no Chrome, Edge,
   Brave e Firefox, o endereço da aba (sem os parâmetros depois do `?`).
@@ -11,11 +11,21 @@ Programa Windows que registra o uso do computador e envia para o painel
   bloco "ocioso". **Não registra o que é digitado.**
 - Junta em blocos, cortados nos múltiplos de 5 minutos do relógio, e envia a
   cada 5 minutos para `/api/produtividade/ingest` com o token do dispositivo.
-- Sem internet, guarda em `%LOCALAPPDATA%\SomaAgente\fila.json` e envia depois.
+- Recebe do servidor, a cada envio, as regras de categoria, a lista "Nunca
+  capturar", o expediente e o ritmo dos prints. Guarda uma cópia em disco para
+  valer também quando o dia começa sem internet.
+- **Lista de exclusão**: item marcado com "ocultar" (bancos, saúde, senhas) vira
+  `(privado)` ainda na máquina — programa, título e endereço não são enviados.
+- **Print**: em uso classificado como improdutivo, dentro do expediente e fora
+  da lista de exclusão, captura o monitor em uso (JPEG, 1280 px de largura) e
+  envia para `/api/produtividade/captura`. O servidor confere as mesmas travas
+  de novo antes de guardar.
+- Sem internet, guarda blocos em `fila.json` e prints em `capturas\` e envia
+  depois.
 - Fica com ícone na bandeja; o menu "Situação" mostra o último envio.
 
-Ainda não faz: print, categorias, lista de exclusão, inventário e saúde da
-máquina (fases 2 e 3).
+Ainda não faz: inventário e saúde da máquina (fase 3), atualização automática e
+instalador assinado (fase 4).
 
 ## Compilar
 
@@ -41,6 +51,15 @@ Por isso o código é C# 5: sem interpolação de string, sem `?.`, sem `out var
 Para remover: `.\desinstalar.ps1`. Para cortar o envio sem ir até a máquina:
 "Revogar" no painel.
 
+## Testar sem mexer no agente instalado
+
+```powershell
+.\bin\SomaAgente.exe --teste C:\pasta\de\teste
+```
+
+Usa o `config.json` e guarda os dados nessa pasta, e convive com o agente
+instalado na mesma máquina.
+
 ## Arquivos na máquina
 
 | Caminho | O que é |
@@ -48,6 +67,8 @@ Para remover: `.\desinstalar.ps1`. Para cortar o envio sem ir até a máquina:
 | `%LOCALAPPDATA%\Programs\SomaAgente\SomaAgente.exe` | o agente |
 | `%LOCALAPPDATA%\Programs\SomaAgente\config.json` | endereço do painel e token |
 | `%LOCALAPPDATA%\SomaAgente\fila.json` | blocos ainda não enviados |
+| `%LOCALAPPDATA%\SomaAgente\capturas\` | prints ainda não enviados |
+| `%LOCALAPPDATA%\SomaAgente\config-servidor.json` | última configuração recebida |
 | `%LOCALAPPDATA%\SomaAgente\agente.log` | registro de erros (até 1 MB) |
 
 ## Limites conhecidos
@@ -55,5 +76,10 @@ Para remover: `.\desinstalar.ps1`. Para cortar o envio sem ir até a máquina:
 - O executável não é assinado: o SmartScreen pode avisar na primeira execução.
   Assinatura e MSI entram na fase 4.
 - Aplicativos da Microsoft Store aparecem como `applicationframehost`.
+- Janela anônima do Chrome não é detectável (o título não muda); a do Edge é,
+  pelo "InPrivate" no título.
+- O expediente é conferido pelo relógio da máquina, que precisa estar no
+  horário de Brasília. O servidor confere de novo pelo horário real.
+- Atualizar o agente = rodar o `instalar.ps1` de novo na máquina.
 - Ler o endereço liga o modo de acessibilidade do navegador, o que pode deixá-lo
   um pouco mais lento em páginas muito pesadas.

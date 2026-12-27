@@ -1,4 +1,4 @@
-// SOMA Agente — registro de uso do computador (docs/produtividade.md, fase 1).
+// SOMA Agente — registro de uso do computador (docs/produtividade.md, fases 1 e 2).
 //
 // Roda na sessão do usuário, com ícone na bandeja. A cada 5 s olha a janela em
 // primeiro plano (programa, título e, no navegador, o endereço) e se houve
@@ -7,13 +7,20 @@
 //
 // NÃO registra o que é digitado: só mede há quanto tempo não há entrada.
 //
+// Fase 2: recebe do servidor as regras de categoria e a lista de exclusão.
+// O que está na lista com "ocultar" nem sai da máquina (vira "(privado)").
+// Uso improdutivo, no expediente e fora da lista, gera print da tela.
+//
 // Compila com o csc.exe do .NET Framework 4.x que já vem no Windows (C# 5:
 // sem interpolação de string, sem "?.", sem "out var"). Ver build.ps1.
 
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Collections;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -72,6 +79,61 @@ namespace SomaAgente
         [DllImport("user32.dll")]
         public static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
 
+        [DllImport("user32.dll")]
+        public static extern bool SetProcessDPIAware();
+
+        [DllImport("user32.dll")]
+        public static extern bool SetProcessDpiAwarenessContext(IntPtr contexto);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left, Top, Right, Bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MONITORINFO
+        {
+            public int cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public uint dwFlags;
+        }
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint flags);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO info);
+
+        /// <summary>
+        /// Sem isto o Windows "mente" as coordenadas para o processo quando os
+        /// monitores têm escalas diferentes (notebook a 250% + monitor a 100%), e
+        /// o print sai deslocado, quase todo preto. Chamar antes de criar janela.
+        /// </summary>
+        public static void CoordenadasReais()
+        {
+            try
+            {
+                // -4 = por monitor, v2 (Windows 10 1703 em diante).
+                if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return;
+            }
+            catch (EntryPointNotFoundException)
+            {
+            }
+            SetProcessDPIAware();
+        }
+
+        /// <summary>Retângulo, em pixels reais, do monitor onde a janela está (ou o mais próximo).</summary>
+        public static Rectangle MonitorDaJanela(IntPtr hWnd)
+        {
+            MONITORINFO mi = new MONITORINFO();
+            mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+            IntPtr monitor = MonitorFromWindow(hWnd, hWnd == IntPtr.Zero ? 1u : 2u); // 1 = primário, 2 = mais próximo
+            if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref mi)) return Screen.PrimaryScreen.Bounds;
+            return Rectangle.FromLTRB(mi.rcMonitor.Left, mi.rcMonitor.Top, mi.rcMonitor.Right, mi.rcMonitor.Bottom);
+        }
+
         /// <summary>Segundos desde o último teclado/mouse. Não diz o que foi digitado.</summary>
         public static double SegundosSemEntrada()
         {
@@ -90,6 +152,8 @@ namespace SomaAgente
 
         readonly Dictionary<uint, string> nomes = new Dictionary<uint, string>();
         IntPtr ultimaJanela = IntPtr.Zero;
+        /// <summary>Janela lida na última amostra (para o print saber qual monitor capturar).</summary>
+        public IntPtr Janela = IntPtr.Zero;
         string ultimoTitulo;
         string ultimoDominio;
         string ultimaUrl;
@@ -99,6 +163,7 @@ namespace SomaAgente
             Estado e = new Estado();
             e.Tipo = "ativo";
             IntPtr h = Win32.GetForegroundWindow();
+            Janela = h;
             if (h == IntPtr.Zero)
             {
                 e.Programa = "(sem janela)";
@@ -223,7 +288,8 @@ namespace SomaAgente
 
     class Agente
     {
-        public const string Versao = "0.1.0";
+        public const string Versao = "0.2.0";
+        const int MaxCapturasPendentes = 60;
         const int AmostraMs = 5000;
         const int CorteSegundos = 300;
         const int MaxFila = 20000;
@@ -235,6 +301,7 @@ namespace SomaAgente
         readonly JavaScriptSerializer json = new JavaScriptSerializer();
         readonly string arquivoFila;
         readonly string url;
+        readonly string urlCaptura;
         readonly string token;
 
         Bloco atual;
@@ -242,16 +309,59 @@ namespace SomaAgente
         int ociosoSegundos = 180;
         int envioSegundos = 300;
 
+        // ---- configuração vinda do servidor (fase 2). As listas são trocadas
+        // inteiras, nunca alteradas no lugar: a coleta lê sem trava.
+        class Regra
+        {
+            public char T; // d = domínio, p = programa, t = título contém (só exclusão)
+            public string V;
+            public char C; // p = produtivo, i = improdutivo, n = neutro
+            public bool U; // exceção desta pessoa (ganha da regra geral)
+            public bool O; // exclusão: ocultar programa, título e endereço
+        }
+
+        volatile List<Regra> regras = new List<Regra>();
+        volatile List<Regra> exclusoes = new List<Regra>();
+        bool printAtivo = false;
+        int printPrimeiroS = 60;
+        int printIntervaloS = 300;
+        int printMaxDia = 30;
+        TimeSpan expedienteInicio = new TimeSpan(8, 0, 0);
+        TimeSpan expedienteFim = new TimeSpan(18, 0, 0);
+        List<int> expedienteDias = new List<int>(new int[] { 1, 2, 3, 4, 5 });
+
+        readonly string pastaCapturas;
+        readonly string arquivoConfigServidor;
+        DateTime improdutivoDesde = DateTime.MinValue;
+        DateTime proximoPrint = DateTime.MaxValue;
+        DateTime diaDosPrints = DateTime.MinValue;
+        int printsHoje = 0;
+
         public string Situacao = "Iniciando";
         public DateTime UltimoEnvio = DateTime.MinValue;
 
         public Agente(string pasta, string url, string token)
         {
             this.url = url;
+            // .../api/produtividade/ingest → .../api/produtividade/captura
+            this.urlCaptura = url.Substring(0, url.LastIndexOf('/') + 1) + "captura";
             this.token = token;
             arquivoFila = Path.Combine(pasta, "fila.json");
+            pastaCapturas = Path.Combine(pasta, "capturas");
+            arquivoConfigServidor = Path.Combine(pasta, "config-servidor.json");
+            Directory.CreateDirectory(pastaCapturas);
             json.MaxJsonLength = 64 * 1024 * 1024;
             CarregarFila();
+            // Última configuração conhecida: a lista de exclusão vale desde o
+            // primeiro segundo, mesmo começando o dia sem internet.
+            try
+            {
+                if (File.Exists(arquivoConfigServidor)) AplicarConfig(File.ReadAllText(arquivoConfigServidor, Encoding.UTF8));
+            }
+            catch (Exception ex)
+            {
+                Registro.Escrever("config salva: " + ex.Message);
+            }
         }
 
         public int TamanhoFila()
@@ -296,6 +406,8 @@ namespace SomaAgente
             {
                 e = leitor.Ler();
             }
+            if (e.Tipo == "ativo") AplicarRegras(e, agora);
+            else improdutivoDesde = DateTime.MinValue;
 
             lock (trava)
             {
@@ -342,6 +454,192 @@ namespace SomaAgente
                     }
                 }
                 ultimaAmostra = agora;
+            }
+        }
+
+        // ------------------------------------------------- categorias e print
+
+        static bool DominioBate(string dominio, string valor)
+        {
+            return dominio == valor || dominio.EndsWith("." + valor, StringComparison.Ordinal);
+        }
+
+        /// <summary>A exclusão mais específica que bate, ou null. Espelho de exclusaoQueBate (lib/produtividade.ts).</summary>
+        Regra Excluido(Estado e)
+        {
+            Regra melhor = null;
+            string titulo = e.Titulo == null ? "" : e.Titulo.ToLowerInvariant();
+            foreach (Regra x in exclusoes)
+            {
+                bool bate;
+                if (x.T == 'd') bate = e.Dominio != null && DominioBate(e.Dominio, x.V);
+                else if (x.T == 'p') bate = x.V == e.Programa;
+                else bate = titulo.IndexOf(x.V, StringComparison.Ordinal) >= 0;
+                if (bate && (melhor == null || x.V.Length > melhor.V.Length)) melhor = x;
+            }
+            return melhor;
+        }
+
+        /// <summary>
+        /// p, i, n ou '?' (não classificado). Espelho de
+        /// public.produtividade_classificar (SQL) e classificar (lib/produtividade.ts).
+        /// </summary>
+        char Classificar(Estado e)
+        {
+            Regra melhor = null;
+            bool temDominio = !string.IsNullOrEmpty(e.Dominio);
+            foreach (Regra r in regras)
+            {
+                bool bate = temDominio ? (r.T == 'd' && DominioBate(e.Dominio, r.V)) : (r.T == 'p' && r.V == e.Programa);
+                if (!bate) continue;
+                if (melhor == null || (r.U && !melhor.U) || (r.U == melhor.U && r.V.Length > melhor.V.Length)) melhor = r;
+            }
+            return melhor == null ? '?' : melhor.C;
+        }
+
+        bool NoExpediente(DateTime local)
+        {
+            int isodow = local.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)local.DayOfWeek;
+            return expedienteDias.Contains(isodow) && local.TimeOfDay >= expedienteInicio && local.TimeOfDay < expedienteFim;
+        }
+
+        /// <summary>
+        /// Aplica a lista de exclusão ao que foi lido e decide o print. Tudo
+        /// acontece aqui, na máquina: item com "ocultar" nunca chega ao servidor.
+        /// </summary>
+        void AplicarRegras(Estado e, DateTime agora)
+        {
+            Regra ex = Excluido(e);
+            char classe = ex != null ? 'x' : Classificar(e);
+
+            if (ex != null || classe != 'i')
+            {
+                improdutivoDesde = DateTime.MinValue;
+            }
+            else
+            {
+                if (improdutivoDesde == DateTime.MinValue)
+                {
+                    improdutivoDesde = agora;
+                    proximoPrint = agora.AddSeconds(printPrimeiroS);
+                }
+                DateTime local = DateTime.Now;
+                if (local.Date != diaDosPrints)
+                {
+                    diaDosPrints = local.Date;
+                    printsHoje = 0;
+                }
+                if (printAtivo && agora >= proximoPrint && printsHoje < printMaxDia && NoExpediente(local))
+                {
+                    proximoPrint = agora.AddSeconds(printIntervaloS);
+                    try
+                    {
+                        Capturar(e, agora);
+                        printsHoje++;
+                    }
+                    catch (Exception err)
+                    {
+                        Registro.Escrever("print: " + err.Message);
+                    }
+                }
+            }
+
+            if (ex != null && ex.O)
+            {
+                e.Programa = "(privado)";
+                e.Titulo = null;
+                e.Dominio = null;
+                e.Url = null;
+            }
+        }
+
+        /// <summary>Captura o monitor da janela em uso, reduz para 1280 px de largura e guarda em JPEG para envio.</summary>
+        void Capturar(Estado e, DateTime agora)
+        {
+            Rectangle area = Win32.MonitorDaJanela(leitor.Janela);
+            int largura = Math.Min(1280, area.Width);
+            int altura = (int)Math.Round(area.Height * (largura / (double)area.Width));
+            string nome = agora.Ticks.ToString(CultureInfo.InvariantCulture);
+            using (Bitmap cheio = new Bitmap(area.Width, area.Height, PixelFormat.Format24bppRgb))
+            {
+                using (Graphics g = Graphics.FromImage(cheio))
+                {
+                    g.CopyFromScreen(area.Left, area.Top, 0, 0, area.Size, CopyPixelOperation.SourceCopy);
+                }
+                using (Bitmap menor = new Bitmap(largura, altura, PixelFormat.Format24bppRgb))
+                {
+                    using (Graphics g = Graphics.FromImage(menor))
+                    {
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.DrawImage(cheio, 0, 0, largura, altura);
+                    }
+                    ImageCodecInfo jpeg = null;
+                    foreach (ImageCodecInfo c in ImageCodecInfo.GetImageEncoders())
+                    {
+                        if (c.FormatID == ImageFormat.Jpeg.Guid) jpeg = c;
+                    }
+                    EncoderParameters ps = new EncoderParameters(1);
+                    ps.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 60L);
+                    menor.Save(Path.Combine(pastaCapturas, nome + ".jpg"), jpeg, ps);
+                }
+            }
+            Dictionary<string, object> meta = new Dictionary<string, object>();
+            meta["momento"] = Iso(agora);
+            meta["programa"] = e.Programa;
+            meta["dominio"] = e.Dominio;
+            meta["titulo"] = e.Titulo;
+            // O .json por último: é ele que marca a captura como pronta para envio.
+            File.WriteAllText(Path.Combine(pastaCapturas, nome + ".json"), json.Serialize(meta), Encoding.UTF8);
+        }
+
+        /// <summary>Envia os prints pendentes. Devolve false se o servidor recusou o token.</summary>
+        bool EnviarCapturas()
+        {
+            string[] metas = Directory.GetFiles(pastaCapturas, "*.json");
+            Array.Sort(metas, StringComparer.Ordinal);
+            // Muito tempo sem internet: guarda só os mais recentes.
+            for (int i = 0; i < metas.Length - MaxCapturasPendentes; i++) ApagarCaptura(metas[i]);
+
+            foreach (string metaArq in metas)
+            {
+                if (!File.Exists(metaArq)) continue;
+                string imgArq = Path.ChangeExtension(metaArq, ".jpg");
+                if (!File.Exists(imgArq))
+                {
+                    ApagarCaptura(metaArq);
+                    continue;
+                }
+                Dictionary<string, object> meta = json.Deserialize<Dictionary<string, object>>(File.ReadAllText(metaArq, Encoding.UTF8));
+                Dictionary<string, string> cab = new Dictionary<string, string>();
+                cab["x-momento"] = Texto(meta, "momento");
+                cab["x-programa"] = Uri.EscapeDataString(Texto(meta, "programa") ?? "");
+                cab["x-dominio"] = Uri.EscapeDataString(Texto(meta, "dominio") ?? "");
+                string titulo = Texto(meta, "titulo") ?? "";
+                cab["x-titulo"] = Uri.EscapeDataString(titulo.Length > 200 ? titulo.Substring(0, 200) : titulo);
+
+                int status;
+                string resposta = Postar(urlCaptura, File.ReadAllBytes(imgArq), "image/jpeg", cab, out status);
+                if (status == 401) return false;
+                if (status != 200)
+                {
+                    Registro.Escrever("print: HTTP " + status + " " + resposta);
+                    return true; // tenta de novo no próximo ciclo
+                }
+                // 200 = recebido ou recusado de vez (fora do expediente, excluído…): não reenviar.
+                ApagarCaptura(metaArq);
+            }
+            return true;
+        }
+
+        static void ApagarCaptura(string metaArq)
+        {
+            try
+            {
+                File.Delete(Path.ChangeExtension(metaArq, ".jpg"));
+                File.Delete(metaArq);
+            }
+            catch
+            {
             }
         }
 
@@ -503,10 +801,11 @@ namespace SomaAgente
             Thread.Sleep(20000);
             for (;;)
             {
-                int espera = envioSegundos;
+                int espera = 300;
                 try
                 {
-                    if (!EnviarTudo()) espera = 3600; // token recusado: tenta de novo em 1 h
+                    bool aceito = EnviarTudo() && EnviarCapturas();
+                    espera = aceito ? envioSegundos : 3600; // token recusado: tenta de novo em 1 h
                 }
                 catch (Exception ex)
                 {
@@ -575,14 +874,8 @@ namespace SomaAgente
         {
             try
             {
-                Dictionary<string, object> r = json.Deserialize<Dictionary<string, object>>(resposta);
-                object c;
-                if (!r.TryGetValue("config", out c)) return;
-                Dictionary<string, object> cfg = c as Dictionary<string, object>;
-                if (cfg == null) return;
-                object v;
-                if (cfg.TryGetValue("ocioso_segundos", out v)) ociosoSegundos = Math.Max(30, Convert.ToInt32(v));
-                if (cfg.TryGetValue("envio_segundos", out v)) envioSegundos = Math.Max(60, Convert.ToInt32(v));
+                AplicarConfig(resposta);
+                File.WriteAllText(arquivoConfigServidor, resposta, Encoding.UTF8);
             }
             catch (Exception ex)
             {
@@ -590,13 +883,99 @@ namespace SomaAgente
             }
         }
 
+        static Dictionary<string, object> Obj(Dictionary<string, object> d, string chave)
+        {
+            object v;
+            return d.TryGetValue(chave, out v) ? v as Dictionary<string, object> : null;
+        }
+
+        static int Inteiro(Dictionary<string, object> d, string chave, int padrao)
+        {
+            object v;
+            return d.TryGetValue(chave, out v) && v != null ? Convert.ToInt32(v, CultureInfo.InvariantCulture) : padrao;
+        }
+
+        static List<Regra> LerRegras(Dictionary<string, object> cfg, string chave)
+        {
+            List<Regra> lista = new List<Regra>();
+            object v;
+            if (!cfg.TryGetValue(chave, out v)) return lista;
+            IEnumerable itens = v as IEnumerable;
+            if (itens == null) return lista;
+            foreach (object o in itens)
+            {
+                Dictionary<string, object> d = o as Dictionary<string, object>;
+                if (d == null) continue;
+                string t = Texto(d, "t");
+                string val = Texto(d, "v");
+                if (string.IsNullOrEmpty(t) || string.IsNullOrEmpty(val)) continue;
+                Regra r = new Regra();
+                r.T = t[0];
+                r.V = val;
+                string c = Texto(d, "c");
+                r.C = string.IsNullOrEmpty(c) ? '?' : c[0];
+                object b;
+                r.U = d.TryGetValue("u", out b) && b is bool && (bool)b;
+                r.O = d.TryGetValue("o", out b) && b is bool && (bool)b;
+                lista.Add(r);
+            }
+            return lista;
+        }
+
+        /// <summary>Lê o bloco "config" da resposta do servidor (ou da cópia salva em disco).</summary>
+        void AplicarConfig(string resposta)
+        {
+            Dictionary<string, object> r = json.Deserialize<Dictionary<string, object>>(resposta);
+            Dictionary<string, object> cfg = Obj(r, "config");
+            if (cfg == null) return;
+            ociosoSegundos = Math.Max(30, Inteiro(cfg, "ocioso_segundos", ociosoSegundos));
+            envioSegundos = Math.Max(60, Inteiro(cfg, "envio_segundos", envioSegundos));
+
+            Dictionary<string, object> exp = Obj(cfg, "expediente");
+            if (exp != null)
+            {
+                TimeSpan t;
+                if (TimeSpan.TryParse(Texto(exp, "inicio"), CultureInfo.InvariantCulture, out t)) expedienteInicio = t;
+                if (TimeSpan.TryParse(Texto(exp, "fim"), CultureInfo.InvariantCulture, out t)) expedienteFim = t;
+                object dias;
+                if (exp.TryGetValue("dias", out dias) && dias is IEnumerable)
+                {
+                    List<int> nova = new List<int>();
+                    foreach (object d in (IEnumerable)dias) nova.Add(Convert.ToInt32(d, CultureInfo.InvariantCulture));
+                    expedienteDias = nova;
+                }
+            }
+
+            Dictionary<string, object> pr = Obj(cfg, "print");
+            if (pr != null)
+            {
+                object ativo;
+                printAtivo = pr.TryGetValue("ativo", out ativo) && ativo is bool && (bool)ativo;
+                printPrimeiroS = Math.Max(10, Inteiro(pr, "primeiro_s", printPrimeiroS));
+                printIntervaloS = Math.Max(30, Inteiro(pr, "intervalo_s", printIntervaloS));
+                printMaxDia = Math.Max(0, Inteiro(pr, "max_dia", printMaxDia));
+            }
+
+            // Servidor antigo (sem estas chaves) não apaga as listas já conhecidas.
+            if (cfg.ContainsKey("regras")) regras = LerRegras(cfg, "regras");
+            if (cfg.ContainsKey("exclusoes")) exclusoes = LerRegras(cfg, "exclusoes");
+        }
+
         string Postar(string corpo, out int status)
         {
-            byte[] dados = Encoding.UTF8.GetBytes(corpo);
-            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            return Postar(url, Encoding.UTF8.GetBytes(corpo), "application/json; charset=utf-8", null, out status);
+        }
+
+        string Postar(string destino, byte[] dados, string tipo, Dictionary<string, string> cabecalhos, out int status)
+        {
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(destino);
             req.Method = "POST";
-            req.ContentType = "application/json; charset=utf-8";
+            req.ContentType = tipo;
             req.Headers["Authorization"] = "Bearer " + token;
+            if (cabecalhos != null)
+            {
+                foreach (KeyValuePair<string, string> c in cabecalhos) req.Headers[c.Key] = c.Value;
+            }
             req.UserAgent = "SomaAgente/" + Versao;
             req.Timeout = 30000;
             req.ReadWriteTimeout = 30000;
@@ -633,15 +1012,19 @@ namespace SomaAgente
     static class Programa
     {
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
+            // "--teste <pasta>": instância de desenvolvimento, com dados e config.json
+            // nessa pasta, que convive com o agente instalado na mesma máquina.
+            Win32.CoordenadasReais();
+            string pastaTeste = args.Length == 2 && args[0] == "--teste" ? args[1] : null;
             bool novo;
-            using (Mutex unico = new Mutex(true, "Local\\SomaAgenteProdutividade", out novo))
+            using (Mutex unico = new Mutex(true, "Local\\SomaAgenteProdutividade" + (pastaTeste == null ? "" : "Teste"), out novo))
             {
                 if (!novo) return;
 
-                string pastaExe = Path.GetDirectoryName(Application.ExecutablePath);
-                string pastaDados = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SomaAgente");
+                string pastaExe = pastaTeste ?? Path.GetDirectoryName(Application.ExecutablePath);
+                string pastaDados = pastaTeste ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SomaAgente");
                 Directory.CreateDirectory(pastaDados);
                 Registro.Pasta = pastaDados;
 
@@ -693,7 +1076,8 @@ namespace SomaAgente
                         string ultimo = agente.UltimoEnvio == DateTime.MinValue ? "ainda não enviou" : agente.UltimoEnvio.ToString("dd/MM HH:mm");
                         MessageBox.Show(
                             "SOMA Agente " + Agente.Versao + "\n\n" +
-                            "Registra o programa e o site em uso neste computador da empresa.\n" +
+                            "Registra o programa e o site em uso neste computador da empresa\n" +
+                            "e pode capturar a tela, conforme a política de uso da SOMA.\n" +
                             "Não registra o que é digitado.\n\n" +
                             "Situação: " + agente.Situacao + "\n" +
                             "Último envio: " + ultimo + "\n" +

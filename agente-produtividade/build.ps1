@@ -1,4 +1,4 @@
-# Compila o SOMA Agente com o csc.exe do .NET Framework 4.x (já vem no Windows).
+﻿# Compila o SOMA Agente com o csc.exe do .NET Framework 4.x (já vem no Windows).
 # Saída: bin\SomaAgente.exe — roda em qualquer Windows 10/11 sem instalar nada.
 $ErrorActionPreference = "Stop"
 $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"

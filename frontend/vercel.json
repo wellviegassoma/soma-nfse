@@ -38,6 +38,10 @@
       "schedule": "0 6 * * *"
     },
     {
+      "path": "/api/cron/produtividade-limpeza",
+      "schedule": "30 6 * * *"
+    },
+    {
       "path": "/api/cron/busca-notas-fila",
       "schedule": "* * * * *"
     },

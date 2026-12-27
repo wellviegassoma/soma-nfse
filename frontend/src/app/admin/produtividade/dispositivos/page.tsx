@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { requirePermissao } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { listarEquipe } from "@/lib/tarefas";
@@ -49,9 +48,6 @@ export default async function DispositivosPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <Link href="/admin/produtividade" className="text-sm text-foreground/55 hover:text-brand">
-          ← Equipe
-        </Link>
         <h1 className="text-xl font-semibold text-foreground">Dispositivos</h1>
         <p className="text-sm text-foreground/60">
           Cada máquina monitorada tem um token próprio, que só serve para enviar dados. Trocou ou perdeu a máquina: revogue.
