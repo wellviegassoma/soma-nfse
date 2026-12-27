@@ -29,6 +29,7 @@ export default async function AdminLayout({
     podeVerComercial,
     podeVerIrpf,
     podeVerCarneLeao,
+    podeVerProdutividade,
     // Selo da aba Pedidos de Nota (o AdminNav atualiza sozinho a cada
     // minuto); contarPedidosPendentes já devolve 0 sem notas.emitir.
     pedidosPendentes,
@@ -47,6 +48,7 @@ export default async function AdminLayout({
     temPermissao("comercial.ver"),
     temPermissao("irpf.ver"),
     temPermissao("carne_leao.ver"),
+    temPermissao("produtividade.ver"),
     contarPedidosPendentes().catch(() => 0),
     contarIntimacoesNovas(supabase).catch(() => 0),
     contarTarefasUrgentes(supabase, user.id).catch(() => 0),
@@ -125,6 +127,7 @@ export default async function AdminLayout({
           isSuperAdmin={superAdmin}
           podeGerenciarUsuarios={podeGerenciarUsuarios}
           podeEmitirNotas={podeEmitirNotas}
+          podeVerProdutividade={podeVerProdutividade}
           pedidosPendentes={pedidosPendentes}
           intimacoesNovas={intimacoesNovas}
           tarefasUrgentes={tarefasUrgentes}

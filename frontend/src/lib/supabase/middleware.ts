@@ -23,6 +23,9 @@ const PUBLIC_ROUTES = [
   // Anotações do Gemini vindas do Apps Script (Relacionamento) — se autentica por
   // RELACIONAMENTO_GEMINI_SECRET (ver app/api/relacionamento/gemini/route.ts).
   "/api/relacionamento/gemini",
+  // Blocos de uso enviados pelo agente de cada máquina (Produtividade) — se
+  // autentica pelo token do dispositivo (ver app/api/produtividade/ingest/route.ts).
+  "/api/produtividade/ingest",
 ];
 // /api/cron/ e /api/rotina-fechamento/ não usam sessão de usuário — se
 // autenticam sozinhas via CRON_SECRET (ver route.ts de cada uma, e

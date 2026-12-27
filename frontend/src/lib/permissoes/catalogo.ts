@@ -46,7 +46,8 @@ export type Permissao =
   | "carne_leao.editar"
   | "relacionamento.ver"
   | "relacionamento.editar"
-  | "relacionamento.ficha";
+  | "relacionamento.ficha"
+  | "produtividade.ver";
 
 export type EscopoPermissao = "GLOBAL" | "EMPRESA" | "AMBOS";
 
@@ -83,6 +84,7 @@ export const MODULOS_EQUIPE = [
   "irpf",
   "carne_leao",
   "relacionamento",
+  "produtividade",
 ] as const;
 
 export const MODULO_LABELS: Record<string, string> = {
@@ -106,6 +108,7 @@ export const MODULO_LABELS: Record<string, string> = {
   irpf: "IRPF",
   carne_leao: "Carnê-Leão",
   relacionamento: "Relacionamento",
+  produtividade: "Produtividade",
 };
 
 export const PERMISSOES: Record<Permissao, PermissaoInfo> = {
@@ -517,6 +520,15 @@ export const PERMISSOES: Record<Permissao, PermissaoInfo> = {
     escopo: "GLOBAL",
     irreversivel: false,
     implica: ["relacionamento.ver"],
+  },
+  "produtividade.ver": {
+    chave: "produtividade.ver",
+    modulo: "produtividade",
+    moduloLabel: "Produtividade",
+    label: "Ver a Produtividade da equipe",
+    descricao: "Ver o que cada pessoa usa no computador (programas, sites, horários) e gerenciar os dispositivos monitorados. Dado sensível: só para sócios.",
+    escopo: "GLOBAL",
+    irreversivel: false,
   },
 };
 

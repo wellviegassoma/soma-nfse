@@ -45,6 +45,8 @@ const TAB_USUARIOS: Tab = { href: "/admin/usuarios", label: "Usuários" };
 const TAB_SUPER_ADMIN: Tab = { href: "/admin/configuracoes", label: "Configurações" };
 // Equipe de agentes do Alfred (docs/orquestrador.md) — só super admin.
 const TAB_AGENTES: Tab = { href: "/admin/agentes", label: "Agentes" };
+// Uso dos computadores da equipe (docs/produtividade.md) — só sócios.
+const TAB_PRODUTIVIDADE: Tab = { href: "/admin/produtividade", label: "Produtividade" };
 
 // Selo de pendências da aba Pedidos de Nota: começa com o número que o layout
 // (server) contou e atualiza a cada minuto, ao voltar para a aba do navegador
@@ -86,6 +88,7 @@ export function AdminNav({
   isSuperAdmin,
   podeGerenciarUsuarios,
   podeEmitirNotas,
+  podeVerProdutividade = false,
   pedidosPendentes = 0,
   intimacoesNovas = 0,
   tarefasUrgentes = 0,
@@ -95,6 +98,7 @@ export function AdminNav({
   isSuperAdmin: boolean;
   podeGerenciarUsuarios: boolean;
   podeEmitirNotas: boolean;
+  podeVerProdutividade?: boolean;
   pedidosPendentes?: number;
   intimacoesNovas?: number;
   /** Minhas tarefas atrasadas + risco de multa (selo da aba Tarefas). */
@@ -121,6 +125,7 @@ export function AdminNav({
     TAB_CERTIFICADOS,
     TAB_AUTOMACAO,
     ...(podeGerenciarUsuarios ? [TAB_USUARIOS] : []),
+    ...(podeVerProdutividade ? [TAB_PRODUTIVIDADE] : []),
     ...(isSuperAdmin ? [TAB_AGENTES, TAB_SUPER_ADMIN] : []),
   ];
 
