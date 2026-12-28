@@ -6,11 +6,12 @@
 // A IA NÃO tem ferramenta nenhuma: só devolve o JSON abaixo. Emitir é sempre
 // outro passo, com aprovação humana (Fase 3).
 
-import { generateText, Output, type ModelMessage, type UserContent } from "ai";
+import { generateText, NoObjectGeneratedError, Output, type ModelMessage, type UserContent } from "ai";
 import { anthropic } from "@ai-sdk/anthropic";
 import { z } from "zod";
 
 export const MODELO_PADRAO = "claude-opus-5-5";
+const MAX_TOKENS_SAIDA = 32_000;
 
 // ---------------------------------------------------------------------------
 // Entrada
@@ -189,13 +190,26 @@ export type ResultadoIA = {
 };
 
 export async function chamarIA(e: EntradaExtracao, modelo = MODELO_PADRAO): Promise<ResultadoIA> {
-  const r = await generateText({
-    model: anthropic(modelo),
-    output: Output.object({ schema: RespostaIA }),
-    instructions: montarInstrucoes(e),
-    messages: montarMensagens(e),
-    maxOutputTokens: 8000,
-  });
+  // Cada nota ocupa ~300 tokens no JSON: 8.000 cortava pedidos com ~25+ notas
+  // (visto em 28/12/2026, lista de 31) e o JSON cortado virava "could not
+  // parse the response".
+  let r;
+  let resposta: RespostaIA;
+  try {
+    r = await generateText({
+      model: anthropic(modelo),
+      output: Output.object({ schema: RespostaIA }),
+      instructions: montarInstrucoes(e),
+      messages: montarMensagens(e),
+      maxOutputTokens: MAX_TOKENS_SAIDA,
+    });
+    resposta = r.output;
+  } catch (erro) {
+    if (NoObjectGeneratedError.isInstance(erro) && erro.finishReason === "length") {
+      throw new Error("Pedido grande demais para ler de uma vez: divida a lista em mensagens menores (até umas 80 notas cada) e peça de novo.");
+    }
+    throw erro;
+  }
   const u = r.usage;
   const cacheLeitura = u.inputTokenDetails?.cacheReadTokens ?? 0;
   const cacheEscrita = u.inputTokenDetails?.cacheWriteTokens ?? 0;
@@ -205,7 +219,7 @@ export async function chamarIA(e: EntradaExtracao, modelo = MODELO_PADRAO): Prom
     ? (semCache * p.entrada + cacheLeitura * p.cacheLeitura + cacheEscrita * p.cacheEscrita + (u.outputTokens ?? 0) * p.saida) / 1e6
     : null;
   return {
-    resposta: r.output,
+    resposta,
     modelo,
     tokensEntrada: u.inputTokens ?? null,
     tokensSaida: u.outputTokens ?? null,

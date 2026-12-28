@@ -12,6 +12,9 @@ import { EscolherEmpresa, AcoesPedido, ColarMensagem, ReativarPedido } from "./A
 import { ItemRascunho, type ItemView } from "./ItemRascunho";
 
 export const metadata = { title: "Pedido de nota — Painel SOMA" };
+// "Ler de novo" e "Usar esta empresa" rodam a IA dentro desta página: um
+// pedido com dezenas de notas leva minutos.
+export const maxDuration = 300;
 
 type Mensagem = { id: string; timestamp: string; tipo: string; texto: string | null; anexo_index: number | null };
 type Anexo = { nome: string | null; mimetype: string | null };
