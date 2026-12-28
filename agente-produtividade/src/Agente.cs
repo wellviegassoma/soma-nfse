@@ -5,7 +5,8 @@
 // teclado/mouse. Consolida em blocos, cortados nos múltiplos de 5 minutos do
 // relógio, e envia para /api/produtividade/ingest com o token do dispositivo.
 //
-// NÃO registra o que é digitado: só mede há quanto tempo não há entrada.
+// NÃO registra o que é digitado: mede há quanto tempo não há entrada e, desde
+// a fase 5 (Entrada.cs), QUANTAS teclas, cliques e cópias houve em cada bloco.
 //
 // Fase 3 (Maquina.cs): inventário da máquina uma vez por dia e uso de CPU,
 // memória e disco resumido por hora.
@@ -48,6 +49,10 @@ namespace SomaAgente
         public string Titulo;
         public string Dominio;
         public string Url;
+        // Fase 5: quantidades, nunca o conteúdo (Entrada.cs).
+        public int Teclas;
+        public int Cliques;
+        public int Copias;
     }
 
     class Estado
@@ -294,7 +299,7 @@ namespace SomaAgente
 
     class Agente
     {
-        public const string Versao = "0.4.0";
+        public const string Versao = "0.5.0";
         const int MaxCapturasPendentes = 60;
         const int AmostraMs = 5000;
         const int CorteSegundos = 300;
@@ -472,6 +477,16 @@ namespace SomaAgente
                         Fechar(corte);
                         Abrir(e, corte);
                     }
+                }
+                // Fase 5: o que foi contado desde a última amostra vai para o bloco em
+                // uso. No que a lista de exclusão oculta, nem a quantidade é guardada.
+                int nt, nc, nk;
+                ContadorEntrada.Retirar(out nt, out nc, out nk);
+                if (atual != null && atual.Tipo == "ativo" && atual.Programa != "(privado)")
+                {
+                    atual.Teclas += nt;
+                    atual.Cliques += nc;
+                    atual.Copias += nk;
                 }
                 ultimaAmostra = agora;
             }
@@ -727,6 +742,12 @@ namespace SomaAgente
                 if (ant.Tipo == "ativo" && ant.Fim == b.Inicio && Piso5Min(ant.Inicio) == Piso5Min(b.Inicio))
                 {
                     ant.Fim = b.Fim;
+                    if (ant.Programa != "(privado)")
+                    {
+                        ant.Teclas += b.Teclas;
+                        ant.Cliques += b.Cliques;
+                        ant.Copias += b.Copias;
+                    }
                     SalvarFila();
                     return;
                 }
@@ -866,7 +887,21 @@ namespace SomaAgente
             d["titulo"] = b.Titulo;
             d["dominio"] = b.Dominio;
             d["url"] = b.Url;
+            if (b.Tipo == "ativo" && b.Programa != "(privado)")
+            {
+                d["teclas"] = b.Teclas;
+                d["cliques"] = b.Cliques;
+                d["copias"] = b.Copias;
+            }
             return d;
+        }
+
+        static int Inteiro(Dictionary<string, object> d, string chave)
+        {
+            object v;
+            if (!d.TryGetValue(chave, out v) || v == null) return 0;
+            try { return Convert.ToInt32(v, CultureInfo.InvariantCulture); }
+            catch { return 0; }
         }
 
         static string Texto(Dictionary<string, object> d, string chave)
@@ -909,6 +944,9 @@ namespace SomaAgente
                     b.Titulo = Texto(d, "titulo");
                     b.Dominio = Texto(d, "dominio");
                     b.Url = Texto(d, "url");
+                    b.Teclas = Inteiro(d, "teclas");
+                    b.Cliques = Inteiro(d, "cliques");
+                    b.Copias = Inteiro(d, "copias");
                     fila.Add(b);
                 }
             }
@@ -1294,6 +1332,7 @@ namespace SomaAgente
                 envio.Start();
 
                 Application.EnableVisualStyles();
+                ContadorEntrada contador = ContadorEntrada.Iniciar();
                 using (NotifyIcon icone = new NotifyIcon())
                 {
                     icone.Icon = SystemIcons.Information;
@@ -1307,7 +1346,8 @@ namespace SomaAgente
                             "SOMA Agente " + Agente.Versao + "\n\n" +
                             "Registra o programa e o site em uso neste computador da empresa\n" +
                             "e pode capturar a tela, conforme a política de uso da SOMA.\n" +
-                            "Não registra o que é digitado.\n\n" +
+                            "Conta teclas, cliques e cópias, mas não registra o que é\n" +
+                            "digitado nem o que é copiado.\n\n" +
                             "Situação: " + agente.Situacao + "\n" +
                             "Último envio: " + ultimo + "\n" +
                             "Blocos aguardando envio: " + agente.TamanhoFila(),
@@ -1318,6 +1358,7 @@ namespace SomaAgente
                     Application.ApplicationExit += delegate { agente.Encerrar(); };
                     Microsoft.Win32.SystemEvents.SessionEnding += delegate { agente.Encerrar(); };
                     Application.Run();
+                    GC.KeepAlive(contador);
                 }
             }
         }

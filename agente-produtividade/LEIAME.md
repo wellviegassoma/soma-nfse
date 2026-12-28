@@ -3,12 +3,15 @@
 Programa Windows que registra o uso do computador e envia para o painel
 `/admin/produtividade` do soma-nfse. Desenho completo em `docs/produtividade.md`.
 
-## O que faz (versão 0.4.0)
+## O que faz (versão 0.5.0)
 
 - A cada 5 s lê a janela em primeiro plano: programa, título e, no Chrome, Edge,
   Brave e Firefox, o endereço da aba (sem os parâmetros depois do `?`).
 - Mede há quanto tempo não há teclado nem mouse; passou do limite (3 min), vira
   bloco "ocioso". **Não registra o que é digitado.**
+- Conta quantas teclas, cliques e cópias houve em cada bloco (`src/Entrada.cs`,
+  Raw Input, sem gancho de teclado). Só a quantidade: nunca qual tecla nem o
+  que foi copiado, e nada no que a lista de exclusão oculta.
 - Junta em blocos, cortados nos múltiplos de 5 minutos do relógio, e envia a
   cada 5 minutos para `/api/produtividade/ingest` com o token do dispositivo.
 - Recebe do servidor, a cada envio, as regras de categoria, a lista "Nunca

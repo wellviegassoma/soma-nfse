@@ -28,6 +28,13 @@ const texto = z
   .nullish()
   .transform((v) => (v ? v.slice(0, LIMITE_TEXTO) : null));
 
+const contagem = z
+  .number()
+  .int()
+  .min(0)
+  .nullish()
+  .transform((v) => (v == null ? null : Math.min(v, 100_000)));
+
 const Bloco = z.object({
   inicio: z.string().datetime({ offset: true }),
   fim: z.string().datetime({ offset: true }),
@@ -36,6 +43,10 @@ const Bloco = z.object({
   titulo: texto,
   dominio: texto,
   url: texto,
+  // Fase 5: quantidades contadas pelo agente 0.5.0 (nunca o conteúdo). Ausentes no agente antigo.
+  teclas: contagem,
+  cliques: contagem,
+  copias: contagem,
 });
 
 const pct = z.number().int().min(0).max(100);
@@ -153,6 +164,9 @@ export async function POST(request: Request) {
       titulo: ocioso ? null : b.titulo,
       dominio: ocioso ? null : b.dominio?.toLowerCase() ?? null,
       url: ocioso ? null : b.url,
+      teclas: ocioso ? null : b.teclas,
+      cliques: ocioso ? null : b.cliques,
+      copias: ocioso ? null : b.copias,
     });
   }
 

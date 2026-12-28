@@ -5,6 +5,8 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/cn";
 
 const ABAS = [
+  { href: "/admin/produtividade/gestao", label: "Gestão" },
+  { href: "/admin/produtividade/automacao", label: "Automação" },
   { href: "/admin/produtividade", label: "Equipe", exata: true },
   { href: "/admin/produtividade/jornada", label: "Jornada" },
   { href: "/admin/produtividade/prints", label: "Prints" },

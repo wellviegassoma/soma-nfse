@@ -2,7 +2,7 @@
 
 Status: **fase 1 publicada** (27/12/2026, commit 01893a7) e com a primeira máquina enviando dados.
 **Fase 2 publicada** (27/12/2026, commit e56dd38, migration fase_ed aplicada); falta reinstalar o
-agente nas máquinas. **Fase 3 publicada** (27/12/2026, commit 36174f6, fase_ee aplicada); agente 0.3.0 instalado e inventário gravando (correção 8d6a466). **Fase 4 publicada** (27/12/2026, fase_ef aplicada); falta reinstalar o agente 0.4.0 pelo código e as minutas passarem pelo advogado. Texto anterior: falta reinstalar o agente 0.3.0 e
+agente nas máquinas. **Fase 3 publicada** (27/12/2026, commit 36174f6, fase_ee aplicada); agente 0.3.0 instalado e inventário gravando (correção 8d6a466). **Fase 4 publicada** (27/12/2026, fase_ef aplicada); agente 0.4.0 instalado pelo código na máquina do Wellington; falta as minutas passarem pelo advogado. **Fase 5 construída** (27/12/2026, seção 15): telas Gestão e Automação e agente 0.5.0 com contagem de teclas, cliques e cópias; falta aplicar a fase_eg e publicar. Texto anterior: falta reinstalar o agente 0.3.0 e
 conferir o inventário real. O que foi feito em cada fase está nas seções 11, 12 e 13. Decisões na seção 2; em aberto, seção 9.
 
 ## 1. O que é
@@ -359,3 +359,55 @@ verdade 0.4.0 → 0.4.1 (baixou, trocou, reiniciou, apagou o executável anterio
 **Não testado**: a migration, a rota de pareamento de verdade, as telas, a janela do instalador, a cópia
 para a pasta de instalação e a chave Run (dependem de rodar o instalador na máquina), e a aparência das
 minutas (sem LibreOffice aqui para renderizar).
+
+## 15. Fase 5 — o que foi construído (27/12/2026)
+
+Pedido: um painel para decidir como gestor e a identificação de trabalho manual
+que dá para automatizar (ex.: muita digitação → IA no lugar).
+
+**Agente 0.5.0** (`src/Entrada.cs`). Conta QUANTAS teclas, cliques e cópias
+houve em cada bloco; nunca qual tecla nem o conteúdo copiado. Usa Raw Input
+(`RegisterRawInputDevices` com janela invisível) e `AddClipboardFormatListener`
+— sem gancho de teclado (`SetWindowsHookEx`), que é o que antivírus costuma
+marcar. Do teclado só lê o indicador apertou/soltou. Avisos de cópia a menos de
+250 ms do anterior não contam (uma cópia gera mais de um aviso). No que a
+lista de exclusão oculta (`(privado)`), nem a quantidade é guardada. As
+contagens entram no bloco em uso a cada amostra de 5 s.
+
+**Banco** (`20261228010000_fase_eg_produtividade_gestao.sql`). Colunas
+`teclas`, `cliques`, `copias` em `produtividade_blocos` e no resumo diário
+(nulo = agente antigo, sem medição); `produtividade_arquivar` passa a levá-las.
+Funções de leitura, todas security invoker:
+
+- `produtividade_trechos` — tempo ativo seguido no mesmo programa/site, com a
+  marca de troca de janela;
+- `produtividade_gestao_dias` — por pessoa e dia: trocas e concentração no
+  expediente, pausa do almoço (mesma regra de `deduzirAlmoco`) e contagens;
+- `produtividade_atividades` — por programa/site na equipe: tempo, pessoas,
+  telas diferentes e contagens;
+- `produtividade_alternancias` — pares A ↔ B com vai e volta (A, B, A sem pausa).
+
+**Telas** (`lib/produtividade-gestao.ts`, só funções puras).
+
+- **Gestão** (`/admin/produtividade/gestao`): quatro indicadores da equipe com
+  a variação contra o período anterior; "Precisa da sua atenção" (queda de
+  tempo produtivo, jornada curta, sobrecarga, almoço, improdutivo, trabalho
+  fragmentado, sem registro); carga e ritmo por pessoa contra a mediana; para
+  onde vai o tempo do escritório, com projeção de horas por mês.
+- **Automação** (`/admin/produtividade/automacao`): ranking por horas no mês,
+  pesado pelos sinais (digitação pesada, muito copiar e colar, muitos cliques,
+  muitas telas por dia, vai e volta); tabela de vai e volta; maiores
+  consumidores de tempo sem sinal.
+
+Os limites dos alertas e dos sinais estão em `LIMITES`
+(`lib/produtividade-gestao.ts`). Foram escolhidos antes de haver dados da
+equipe: rever depois de algumas semanas. Período máximo das duas telas: 31 dias.
+
+**Limites conhecidos.** Mede uso de ferramenta, não entrega. Concentração é
+"15 min ou mais no mesmo programa", o que penaliza quem trabalha alternando
+dois sistemas. "Telas por dia" usa o título da janela, que em alguns programas
+não muda de um cliente para outro. Usuário com duas máquinas ao mesmo tempo
+mistura os trechos.
+
+**Minutas.** Política e termo passaram a citar a contagem de teclas, cliques e
+cópias (somente a quantidade).
