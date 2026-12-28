@@ -25,6 +25,9 @@ export const LIMITES = {
   /** Trocas de janela por hora: acima de 1,5x a mediana e deste piso. */
   trocasHoraPiso: 20,
   naoClassificadoPct: 25,
+  /** Parte do expediente parada (fora o almoço) que conta como ociosidade. */
+  ociosoPct: 35,
+  ociosoGravePct: 50,
   // Automação
   teclasPorMin: 40,
   cliquesPorMin: 10,
@@ -210,7 +213,7 @@ export function variacao(agora: number | null, antes: number | null): number | n
 export type Alerta = {
   userId: string;
   nome: string;
-  tipo: "queda" | "jornada_curta" | "sobrecarga" | "almoco" | "improdutivo" | "fragmentacao" | "sem_registro";
+  tipo: "queda" | "jornada_curta" | "sobrecarga" | "almoco" | "improdutivo" | "fragmentacao" | "ociosidade" | "sem_registro";
   gravidade: "alta" | "media";
   texto: string;
 };
@@ -259,6 +262,17 @@ export function gerarAlertas(atual: Pessoa[], anterior: Map<string, Pessoa>): Al
     }
 
     if (p.dias < L.diasMinimos) continue;
+
+    // O almoço é contado como ocioso (decisão do escritório): sai da conta.
+    const parado = Math.max(0, p.ocioso - p.almocoMinutos * 60);
+    const paradoPct = p.ativo + parado > 0 ? (parado / (p.ativo + parado)) * 100 : 0;
+    if (paradoPct >= L.ociosoPct) {
+      novo(
+        "ociosidade",
+        paradoPct >= L.ociosoGravePct ? "alta" : "media",
+        `${Math.round(paradoPct)}% do expediente sem uso do computador, fora o almoço (${horas(parado / p.dias)} por dia). Pode ser reunião, telefone ou papel.`,
+      );
+    }
 
     const ant = anterior.get(p.userId);
     if (ant && ant.dias >= L.diasMinimos) {

@@ -39,6 +39,7 @@ const CORES_AVATAR: Record<string, string> = {
   sherlock: "bg-stone-700",
   norma: "bg-teal-700",
   rui: "bg-indigo-700",
+  drucker: "bg-violet-700",
   serena: "bg-rose-600",
   newton: "bg-sky-700",
   aslan: "bg-yellow-700",

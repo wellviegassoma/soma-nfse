@@ -15,6 +15,7 @@ import {
   type InventarioMaquina,
   type SaudeResumo,
 } from "@/lib/produtividade-maquinas";
+import { AnaliseDrucker, lerParecer } from "../Drucker";
 
 export const metadata = { title: "Máquinas — Produtividade — Painel SOMA" };
 
@@ -71,6 +72,8 @@ export default async function MaquinasPage() {
           {semInventario > 0 && ` · ${semInventario} ainda sem inventário`}
         </p>
       </div>
+
+      <AnaliseDrucker parecer={await lerParecer(supabase)} secoes={["maquinas"]} />
 
       {linhas.length === 0 ? (
         <Card className="p-6 text-sm text-foreground/60">Nenhuma máquina cadastrada.</Card>

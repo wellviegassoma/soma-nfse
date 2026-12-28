@@ -19,6 +19,7 @@ import {
   type Pessoa,
 } from "@/lib/produtividade-gestao";
 import { SeletorPeriodo, lerPeriodo } from "../Periodo";
+import { AnaliseDrucker, lerParecer } from "../Drucker";
 
 export const metadata = { title: "Gestão — Produtividade — Painel SOMA" };
 
@@ -141,6 +142,8 @@ export default async function GestaoPage(props: PageProps<"/admin/produtividade/
       </div>
 
       <SeletorPeriodo base="/admin/produtividade/gestao" periodo={periodo} />
+
+      <AnaliseDrucker parecer={await lerParecer(supabase)} secoes={["equipe", "pessoas"]} passos />
 
       {erro ? (
         <Alert>

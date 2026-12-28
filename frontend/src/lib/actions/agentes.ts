@@ -10,6 +10,7 @@ import { rodarAgente } from "@/lib/agentes/fabrica";
 import { rodarSherlock } from "@/lib/agentes/sherlock";
 import { rodarNorma } from "@/lib/agentes/norma";
 import { rodarRui } from "@/lib/agentes/rui";
+import { rodarDrucker } from "@/lib/agentes/drucker";
 
 // Ações do painel /admin/agentes (só super admin, como as tabelas).
 
@@ -117,6 +118,14 @@ export async function rodarAgenteAgora(chave: string): Promise<{ error?: string;
     revalidatePath("/admin/agentes/rui");
     if (r.status === "ERRO") return { error: `A rodada deu erro: ${r.erro ?? "veja as execuções"}` };
     return { ok: `${r.classificadas} mensagem(ns) classificada(s), ${r.informativosResolvidos} informativa(s) resolvida(s) · ${r.achados} achado(s): ${r.novos} novo(s), ${r.resolvidos} resolvido(s).` };
+  }
+  if (chave === "drucker") {
+    // Botão: só as regras. O parecer (IA) é pedido em Produtividade → Drucker.
+    const r = await rodarDrucker(createAdminClient(), "MANUAL", { pedidoPor: user.id });
+    revalidatePath("/admin/agentes");
+    revalidatePath("/admin/agentes/drucker");
+    if (r.status === "ERRO") return { error: `A rodada deu erro: ${r.erro ?? "veja as execuções"}` };
+    return { ok: `${r.achados} achado(s): ${r.novos} novo(s), ${r.resolvidos} resolvido(s).` };
   }
   if (chave === "norma") {
     const r = await rodarNorma(createAdminClient(), "MANUAL", user.id, 100_000);

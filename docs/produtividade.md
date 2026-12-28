@@ -2,7 +2,7 @@
 
 Status: **fase 1 publicada** (27/12/2026, commit 01893a7) e com a primeira máquina enviando dados.
 **Fase 2 publicada** (27/12/2026, commit e56dd38, migration fase_ed aplicada); falta reinstalar o
-agente nas máquinas. **Fase 3 publicada** (27/12/2026, commit 36174f6, fase_ee aplicada); agente 0.3.0 instalado e inventário gravando (correção 8d6a466). **Fase 4 publicada** (27/12/2026, fase_ef aplicada); agente 0.4.0 instalado pelo código na máquina do Wellington; falta as minutas passarem pelo advogado. **Fase 5 construída** (27/12/2026, seção 15): telas Gestão e Automação e agente 0.5.0 com contagem de teclas, cliques e cópias; falta aplicar a fase_eg e publicar. Texto anterior: falta reinstalar o agente 0.3.0 e
+agente nas máquinas. **Fase 3 publicada** (27/12/2026, commit 36174f6, fase_ee aplicada); agente 0.3.0 instalado e inventário gravando (correção 8d6a466). **Fase 4 publicada** (27/12/2026, fase_ef aplicada); agente 0.4.0 instalado pelo código na máquina do Wellington; falta as minutas passarem pelo advogado. **Fase 5 publicada** (28/12/2026, commit c36c70d, fase_eg aplicada; seção 15): telas Gestão e Automação e agente 0.5.0 com contagem de teclas, cliques e cópias; a máquina do Wellington se atualizou sozinha. **Drucker construído** (28/12/2026, seção 16); falta aplicar a fase_eh e publicar. Texto anterior: falta reinstalar o agente 0.3.0 e
 conferir o inventário real. O que foi feito em cada fase está nas seções 11, 12 e 13. Decisões na seção 2; em aberto, seção 9.
 
 ## 1. O que é
@@ -411,3 +411,34 @@ mistura os trechos.
 
 **Minutas.** Política e termo passaram a citar a contagem de teclas, cliques e
 cópias (somente a quantidade).
+
+## 16. Drucker — o gestor de produtividade (28/12/2026)
+
+Agente da equipe do Alfred (`docs/orquestrador.md`), no molde do Heimdall, Sherlock, Norma e Rui. Pedido do Wellington: "analisa, sugere, identifica anomalias, melhorias, análise dos equipamentos, pessoas improdutivas, ociosas, sobrecarregadas", avisando pelo Alfred no WhatsApp e com a análise dele no painel.
+
+**O que faz**
+
+- **Regras, todo dia útil às 7h15** (`/api/cron/drucker`, sem IA): lê os últimos 7 dias (até ontem) com as mesmas funções das telas Gestão, Automação e Máquinas e grava as exceções em `agente_achados`:
+  - `equipe`: os alertas de `gerarAlertas` (queda, jornada curta, sobrecarga, almoço, improdutivo, fragmentação, sem registro e, novo nesta fase, **ociosidade**: 35% ou mais do expediente sem uso, fora o almoço; 50% é alta);
+  - `maquinas`: máquina candidata a upgrade (nota abaixo de 40 é alta);
+  - `automacao`: até 3 atividades com sinal de trabalho manual e 10 h/mês ou mais.
+  O que deixa de aparecer é resolvido sozinho pelo registro único.
+- **Parecer, toda segunda-feira** (ou `?parecer=1`, ou o botão "Pedir análise agora"): a IA (`claude-sonnet-5-5`, variável `DRUCKER_MODELO`) recebe só os números já calculados e devolve manchete, equipe, pessoas, automação, máquinas e até 5 próximos passos. Fica em `produtividade_pareceres`, junto com os dados enviados (a prova do parecer). Custo medido no teste: US$ 0,04 por parecer.
+
+**Onde aparece**
+
+- Aba **Drucker** (`/admin/produtividade/drucker`): análise completa, achados em aberto com "Tratado" e "Não procede", análises anteriores e o botão de pedir análise.
+- Cartão "Análise do Drucker" no topo de **Gestão** (equipe, pessoas e o que decidir), **Automação** e **Máquinas** (a seção de cada uma).
+- **Alfred**: achado alto entra em "Para o senhor decidir" do resumo das 8h; parecer novo entra como bloco próprio, com a manchete e 3 passos (`blocoDrucker` em `lib/agentes/drucker.ts`, chamado por `blocoAgentes`). Só o dono recebe.
+- `/admin/agentes/drucker`: ficha, execuções, custo e "Rodar agora" (só as regras).
+
+**Cuidados**
+
+- Os achados falam de pessoas: política restritiva em `agente_achados` e `agente_execucoes` exige `produtividade.ver` para as linhas do Drucker, além de super admin.
+- Não viram tarefa de ninguém: `lib/agentes/distribuir.ts` só distribui Sherlock, Rui e Norma.
+- Ele aponta com a evidência e não rotula; não fala com funcionário e não muda configuração.
+- A IA recebe nome e números de uso de cada pessoa. As minutas da política e do termo ainda não citam análise por IA: ponto para o advogado.
+
+**Arquivos**: `supabase/migrations/20261228120000_fase_eh_drucker.sql`, `frontend/src/lib/agentes/drucker.ts`, `frontend/src/lib/produtividade-drucker.ts`, `frontend/src/app/api/cron/drucker/route.ts`, `frontend/src/app/admin/produtividade/Drucker.tsx`, `frontend/src/app/admin/produtividade/drucker/`, ações em `frontend/src/lib/actions/produtividade.ts`.
+
+**Testado em 28/12**: migration em produção dentro de transação desfeita; leitura dos dados reais (1 pessoa, nenhum achado); regras e parecer com equipe simulada de 6 pessoas. Não testado: telas abertas logado, gravação real de achados e parecer, mensagem do Alfred.

@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { situacaoEquipe } from "@/lib/agentes/distribuir";
+import { blocoDrucker } from "@/lib/agentes/drucker";
 import { TIPOS } from "@/lib/agentes/rui";
 import { emailConfigurado, enviarEmail } from "@/lib/email";
 import { enviarModelo, enviarTexto } from "@/lib/whatsapp-assistente/meta";
@@ -153,6 +154,9 @@ export async function blocoAgentes(db: SupabaseClient, profileId: string): Promi
     linhas.push("", "Responda por aqui, por exemplo: “1 procede”, “2 já sabia” ou “me explica o 3”.");
   } else linhas.push("Nada alto ou crítico para decidir hoje.");
   if (equipeNoCaso.linhas.length) linhas.push("", ...equipeNoCaso.linhas, "");
+  // O parecer do Drucker é texto, não achado: entra à parte quando há um novo.
+  const parecer = await blocoDrucker(db, desde).catch(() => "");
+  if (parecer) linhas.push("", parecer, "");
   linhas.push(`Em aberto: ${abertos.length}, sendo ${graves} altos ou críticos. ${SITE}/admin/agentes`);
 
   const curto = `${novos.length} achado(s) novo(s) dos agentes e ${itens.length} para decidir`;

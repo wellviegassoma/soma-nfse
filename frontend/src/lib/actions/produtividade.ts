@@ -7,6 +7,8 @@ import crypto from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { rodarDrucker } from "@/lib/agentes/drucker";
 import { requirePermissao, requireUser } from "@/lib/auth";
 import { uuidLike } from "@/lib/zod-helpers";
 import { novoCodigoInstalacao, sha256 } from "@/lib/produtividade-servidor";
@@ -205,5 +207,57 @@ export async function salvarConfiguracao(input: z.input<typeof ConfigInput>): Pr
     .select("id");
   if (error || !data?.length) return { error: "Não consegui salvar a configuração." };
   revalidatePath("/admin/produtividade", "layout");
+  return {};
+}
+
+// ------------------------------------------------------------------ Drucker
+// Gestor de produtividade (lib/agentes/drucker.ts). Os achados ficam no
+// registro único dos agentes (RLS de super admin); aqui o sócio os trata pela
+// própria Produtividade, por isso a gravação é com a service role, depois da
+// checagem de permissão e sempre presa a agente = 'drucker'.
+
+/** Pede o parecer agora: roda as regras até hoje e escreve a análise (IA, ~1 min). */
+export async function pedirAnaliseDrucker(): Promise<{ error?: string; ok?: string }> {
+  await requirePermissao("produtividade.ver");
+  const user = await requireUser();
+  const r = await rodarDrucker(createAdminClient(), "MANUAL", { pedidoPor: user.id, parecer: true });
+  revalidatePath("/admin/produtividade", "layout");
+  if (r.status === "ERRO") return { error: `A análise deu erro: ${r.erro ?? "veja as execuções do Drucker"}` };
+  if (r.semParecer) return { error: r.semParecer };
+  if (!r.parecerId) return { error: `As regras rodaram, mas o parecer não foi escrito: ${r.erro ?? "erro na IA"}` };
+  return { ok: "Análise pronta." };
+}
+
+const TratarAchado = z.object({ id: uuidLike, decisao: z.enum(["TRATADO", "NAO_PROCEDE"]) });
+
+/**
+ * "Tratado": fecha o achado (volta se o problema continuar na próxima rodada).
+ * "Não procede": silencia — o Drucker não aponta mais isso para essa pessoa ou máquina.
+ */
+export async function tratarAchadoDrucker(input: z.input<typeof TratarAchado>): Promise<Resultado> {
+  await requirePermissao("produtividade.ver");
+  const user = await requireUser();
+  const p = TratarAchado.safeParse(input);
+  if (!p.success) return { error: "Achado inválido." };
+  const agora = new Date().toISOString();
+  const { data, error } = await createAdminClient()
+    .from("agente_achados")
+    .update({
+      status: p.data.decisao === "TRATADO" ? "RESOLVIDO" : "SILENCIADO",
+      resolvido_por: "PESSOA",
+      resolvido_em: agora,
+      feedback: p.data.decisao === "TRATADO" ? "PROCEDE" : "NAO_PROCEDE",
+      feedback_por: user.id,
+      feedback_em: agora,
+    })
+    .eq("id", p.data.id)
+    .eq("agente", "drucker")
+    .eq("status", "ABERTO")
+    .select("id")
+    .maybeSingle();
+  if (error) return { error: error.message };
+  if (!data) return { error: "Esse achado já foi tratado. Atualize a página." };
+  revalidatePath("/admin/produtividade", "layout");
+  revalidatePath("/admin/agentes/drucker");
   return {};
 }

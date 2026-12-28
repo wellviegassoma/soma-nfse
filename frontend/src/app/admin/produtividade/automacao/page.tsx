@@ -5,6 +5,7 @@ import { Alert } from "@/components/ui/Alert";
 import { diaPorExtenso, duracao, type ResumoDia } from "@/lib/produtividade";
 import { LIMITES, SINAL_ROTULO, SINAL_SUGESTAO, oportunidades, type Alternancia, type Atividade } from "@/lib/produtividade-gestao";
 import { SeletorPeriodo, lerPeriodo } from "../Periodo";
+import { AnaliseDrucker, lerParecer } from "../Drucker";
 
 export const metadata = { title: "Automação — Produtividade — Painel SOMA" };
 
@@ -55,6 +56,8 @@ export default async function AutomacaoPage(props: PageProps<"/admin/produtivida
       </div>
 
       <SeletorPeriodo base="/admin/produtividade/automacao" periodo={periodo} />
+
+      <AnaliseDrucker parecer={await lerParecer(supabase)} secoes={["automacao"]} />
 
       {erro ? (
         <Alert>

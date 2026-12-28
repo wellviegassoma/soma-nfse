@@ -18,6 +18,10 @@
       "schedule": "50 11-23 * * *"
     },
     {
+      "path": "/api/cron/drucker",
+      "schedule": "15 10 * * 1-5"
+    },
+    {
       "path": "/api/cron/norma",
       "schedule": "0 9 * * *"
     },
